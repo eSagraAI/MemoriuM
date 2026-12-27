@@ -9,6 +9,7 @@
 
 - `memorium mcp [--profile core|agent|admin] [--data-dir <ruta>]` sirve MCP **stdio** con el SDK oficial `@modelcontextprotocol/sdk` (`Server` de bajo nivel; validación propia con Zod y JSON Schema generado desde el mismo esquema).
 - **MCP Streamable HTTP:** `memorium serve` expone `POST/GET/DELETE /mcp` con el mismo contrato y `StreamableHTTPServerTransport` del SDK (sesiones stateful con `mcp-session-id` ligadas a workspace+actor). Autenticación por `Authorization: Bearer mrm_...` o cookie de sesión + `x-memorium-csrf`; sin auth/revocado → `401`; sesión de otra identidad → `403`. El perfil se deriva del rol (`owner|approver|metrics` → `admin`; `member|reader` → `agent`) o de `scopes.profile`; `scopes.tools`/`scopes.projects` restringen llamadas; `reader` no puede llamar tools mutantes; `metrics` solo health/doctor/stats/team_metrics. Tool `memory_health` devuelve salud real (sonda de ledger + audit + backup); `team_metrics` solo `metrics|owner`.
+- **Instrucciones, recursos y prompts MCP:** el servidor declara `instructions` con el texto de [agent-protocol.md](agent-protocol.md) (flujo de bandeja, leases y límites). Recursos: `memorium://protocol/agent`, `memorium://automation/policy`, `memorium://automation/inbox`. Prompts: `memorium_work_triage` (`queue?`) y `memorium_work_item` (`queue`, `id`). Son de solo lectura y respetan rol/scopes/proyectos; el contenido siempre va redactado.
 - Perfil por defecto en stdio: `agent` (o `MEMORIUM_PROFILE`). Cambiar de perfil o actualizar MemoriuM cambia `tools/list`: **reinicia el host MCP** (no basta un chat nuevo).
 - El servidor stdio no escribe logs ni contenido en stdout; solo JSON-RPC. No depende de ningún host ni de red. El servidor HTTP escribe logs JSON de request sin contenido.
 - Actor local opcional: `MEMORIUM_ACTOR_KEY` / `MEMORIUM_ACTOR_NAME` atribuyen operaciones y outcomes a un actor distinto (base local multi-actor; en servidor manda el token/sesión; por defecto `local-user`).
@@ -16,8 +17,8 @@
 | Perfil | Tools | Lista exacta |
 |---|---:|---|
 | `core` | 8 (≤ 8) | `memory_assist`, `memory_search`, `memory_get`, `memory_context`, `memory_save`, `memory_session_finalize`, `skill_create`, `skill_report_outcome` |
-| `agent` | 31 | `core` + `memory_timeline`, `memory_update`, `memory_review`, `memory_session_start`, `memory_session_end`, `memory_session_summary`, `memory_current_project`, `memory_list_projects`, `memory_stats`, `memory_doctor`, `memory_save_prompt`, `skill_update`, `skill_get`, `skill_search`, `skill_test`, `skill_candidates`, `skill_promote`, `skill_deprecate`, `project_context_get`, `project_context_save`, `decision_evaluate`, `memory_judge`, `memory_compare` |
-| `admin` | 57 | Todas las anteriores + `memory_delete`, `memory_export`, `memory_import`, `memory_ledger` + `approval_list`, `approval_decide`, `privacy_review`, `memory_forget_subject`, `memory_health`, `audit_log`, `team_metrics`, `workspace_create`, `workspace_list`, `workspace_update_settings`, `workspace_bootstrap_token`, `token_create`, `token_list`, `token_revoke`, `membership_add`, `membership_list`, `membership_remove` + `memory_consolidate`, `obsidian_export`, `obsidian_index`, `embeddings_status`, `embeddings_reindex` |
+| `agent` | 38 | `core` + `memory_timeline`, `memory_update`, `memory_review`, `memory_session_start`, `memory_session_end`, `memory_session_summary`, `memory_current_project`, `memory_list_projects`, `memory_stats`, `memory_doctor`, `memory_save_prompt`, `skill_update`, `skill_get`, `skill_search`, `skill_test`, `skill_candidates`, `skill_promote`, `skill_deprecate`, `project_context_get`, `project_context_save`, `decision_evaluate`, `memory_judge`, `memory_compare` + `work_inbox`, `work_inspect`, `work_claim`, `work_release`, `work_resolve`, `work_status`, `work_automation_run` |
+| `admin` | 64 | Todas las anteriores + `memory_delete`, `memory_export`, `memory_import`, `memory_ledger` + `approval_list`, `approval_decide`, `privacy_review`, `memory_forget_subject`, `memory_health`, `audit_log`, `team_metrics`, `workspace_create`, `workspace_list`, `workspace_update_settings`, `workspace_bootstrap_token`, `token_create`, `token_list`, `token_revoke`, `membership_add`, `membership_list`, `membership_remove` + `memory_consolidate`, `obsidian_export`, `obsidian_index`, `embeddings_status`, `embeddings_reindex` (las work tools ya están en `agent` y por tanto en `admin`) |
 
 Llamar a una tool fuera del perfil devuelve `forbidden` con `{tool, profile}`. `memory_ledger` sigue en `admin`; el CLI `memorium ledger` está disponible sin MCP.
 
@@ -64,7 +65,7 @@ Respuesta correcta (`structuredContent`, además del mismo contenido en `content
 ```
 
 - Sin stack traces, sin rutas absolutas sensibles y sin secretos en errores (se eliminan líneas `at ...` y se sustituyen rutas Windows/POSIX/`file://` por `<path>`).
-- Códigos base: `invalid_argument`, `not_found`, `project_ambiguous`, `project_required`, `owner_mismatch`, `revision_conflict`, `session_already_ended`, `approval_required`, `gate_failed`, `privacy_blocked`, `secret_detected`, `scope_forbidden`, `token_revoked`, `unauthorized`, `forbidden`, `budget_exceeded`, `sync_conflict`, `unavailable`; extensiones del núcleo listadas en `mcp-v0.json` (`import_failed`, `unsupported_version`, `ambiguous_id`, `database_error`, `migration_failed`, `integrity_failed`, `export_failed`). `unauthorized`: token mal formado, secreto incorrecto, sesión UI inexistente o autenticación ausente → HTTP 401; `token_revoked` cubre revocado/expirado/bootstrap usado → HTTP 401; `forbidden` es rol/scope/perfil insuficiente; `scope_forbidden`/`privacy_blocked` aplican política de transporte compartido.
+- Códigos base: `invalid_argument`, `not_found`, `project_ambiguous`, `project_required`, `owner_mismatch`, `revision_conflict`, `lease_conflict`, `session_already_ended`, `approval_required`, `gate_failed`, `privacy_blocked`, `secret_detected`, `scope_forbidden`, `token_revoked`, `unauthorized`, `forbidden`, `budget_exceeded`, `sync_conflict`, `unavailable`; extensiones del núcleo listadas en `mcp-v0.json` (`import_failed`, `unsupported_version`, `ambiguous_id`, `database_error`, `migration_failed`, `integrity_failed`, `export_failed`). `unauthorized`: token mal formado, secreto incorrecto, sesión UI inexistente o autenticación ausente → HTTP 401; `token_revoked` cubre revocado/expirado/bootstrap usado → HTTP 401; `forbidden` es rol/scope/perfil insuficiente; `scope_forbidden`/`privacy_blocked` aplican política de transporte compartido.
 
 ## Presupuestos y truncado
 
@@ -158,6 +159,20 @@ Respuesta correcta (`structuredContent`, además del mismo contenido en `content
 
 Campos de entrada en snake_case; `scopes` de token y `overrides` de settings son objetos JSON validados con Zod en el núcleo. La lista definitiva de esquemas está en [mcp-v0.json](mcp-v0.json) / [mcp-v1.json](mcp-v1.json).
 
+## Bandeja de trabajo y automatización (perfil `agent` + `admin`)
+
+Guía operativa completa: [automation.md](../automation.md). Las siete tools nuevas mantienen `core` en 8 y llevan `agent` a 38 y `admin` a 64.
+
+- `work_inbox`: `{queues?, project?, limit?}`. Bandeja derivada en vivo de aprobaciones, promociones de skill, revisiones de privacidad, relaciones pendientes, conflictos de sync, revisiones vencidas, borradores huérfanos, candidatos y skills `needs_refresh`. Devuelve política, conteos, ítems con `mode`, `actions`, `claimable`, lease, intentos, `exhausted`/`needs_human` y `restricted_queues`. Filtra por rol, scopes y proyectos del token; en vista de agente excluye categorías `human`/`off`.
+- `work_inspect`: `{queue, id}`. Contexto/evidencia redactados y truncados (`trust: "untrusted_data"`), política de la categoría y acciones permitidas. En `privacy_reviews` sólo hay previsualización redactada y flags; nunca PII/secretos crudos.
+- `work_claim`: `{queue, id, lease_seconds?}`. Lease exclusivo de 15–3600 s (renueva el propio), token opaco devuelto una vez (en base sólo hash SHA-256), `lease_conflict` si otro actor lo tiene; devuelve contexto inspeccionado. `reader`/`metrics` y categorías `human` quedan bloqueados.
+- `work_release`: `{queue, id, lease_token, outcome?: released|needs_human|failed, note?}`. Sólo el holder con token válido y lease vigente; `needs_human` impide nuevos claims de agentes.
+- `work_resolve`: `{queue, id, action: approve|reject|redact|keep|suppress|judge|keep_local|take_remote|dismissed|confirm|archive|drafted|report_outcome|deprecate, lease_token, reason, evidence?, confidence?, relation?, outcome?, source?, client_request_id?}`. Ejecuta la acción real con RBAC/compuertas, exige `confidence` en acciones de juicio y `gate_failed` si queda bajo `categories[queue].min_confidence`; `client_request_id` es idempotente; audita `automation.decision` y completa el lease.
+- `work_status`: `{queue?, id?, limit?}`. Sin `id`: política, conteos visibles, leases activos, últimas pasadas y decisiones recientes (detalle sólo owner/approver sin restricciones). Con `queue+id`: ítem abierto o estado cerrado, leases e historial de decisiones/resultado.
+- `work_automation_run`: `{dry_run?, queues?, max_items?}` (mutante; owner/approver/admin local). Ejecuta una pasada determinista permitida por la política; `dry_run` previsualiza sin escribir; `max_items` acota; dedupe por firma de estado + regla; nunca solapa con leases activos.
+
+Límites de seguridad: `mode:'human'` no se puede reclamar desde MCP; el `human_override` sólo aplica a sesiones humanas owner/approver (REST/UI). Las acciones destructivas/irreversibles (hard delete, forget, tokens, memberships, workspace admin, prompts, keep/suppress de privacidad, `approve_skill:sync_conflict`, `take_remote` determinista) nunca se automatizan; las reglas deterministas respetan `allowed_scopes`, `sharedTransport`, `global_sharing_enabled` y todos los gates de aprobación/privacidad/skill existentes.
+
 ## Contexto, decisiones, híbrido y Obsidian
 
 **Perfil `agent` (+5):**
@@ -182,5 +197,5 @@ Campos de entrada en snake_case; `scopes` de token y `overrides` de settings son
 
 ## Compatibilidad y cambios
 
-- Snapshot `mcp-v0.json` es la referencia histórica de contrato. `mcp-v1.json` mantiene todas las tools, esquemas, descripciones y perfiles de `mcp-v0` (`core` 8, `agent` 31, `admin` 57). Cambios incompatibles (renombrar tool/campo, cambiar tipo o semántica) requieren nueva versión de contrato (`mcp-v2`) y actualización del snapshot y tests.
+- Snapshot `mcp-v0.json` es la referencia histórica de contrato. `mcp-v1.json` mantiene todas las tools, esquemas, descripciones y perfiles de `mcp-v0` (`core` 8, `agent` 38, `admin` 64). Cambios incompatibles (renombrar tool/campo, cambiar tipo o semántica) requieren nueva versión de contrato (`mcp-v2`) y actualización del snapshot y tests.
 - El protocolo de agente está en [agent-protocol.md](agent-protocol.md); los hosts y hooks en [hosts.md](hosts.md).

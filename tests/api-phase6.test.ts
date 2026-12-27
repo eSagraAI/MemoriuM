@@ -304,7 +304,7 @@ describe('API Fase 6 — sync servidor, conflictos, migración, repair y UI', ()
     expect((dataOf(queue).queue as Array<Record<string, unknown>>).some((row) => row.id === 'api-queue-failed')).toBe(true);
     const health = await s.authed('GET', '/api/v1/health');
     expect(health.status).toBe(200);
-    expect(Number((dataOf(health).schema_version ?? s.built.repo.getDiagnostics().migrations.currentVersion))).toBe(6);
+    expect(Number((dataOf(health).schema_version ?? s.built.repo.getDiagnostics().migrations.currentVersion))).toBe(7);
 
     const preview = await s.authed('GET', '/api/v1/repair/preview');
     expect(preview.status).toBe(200);

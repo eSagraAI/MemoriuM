@@ -305,7 +305,8 @@ interface ImportIntoResult {
 function importEngramIntoRepo(options: ImportIntoOptions): ImportIntoResult {
   const { repo, workspaceId, parsed, shadow, includePrompts, includePrivate, now } = options;
   const db = repo.database();
-  const settings = resolveSettings(repo.getWorkspaceById(workspaceId)?.settings_json);
+  const targetWorkspace = repo.getWorkspaceById(workspaceId);
+  const settings = resolveSettings(targetWorkspace?.settings_json, targetWorkspace?.kind);
   const discrepancies: EngramDiscrepancy[] = [];
   const warnings: string[] = [];
   const counts: EngramCounts = {

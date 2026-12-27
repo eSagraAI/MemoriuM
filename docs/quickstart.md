@@ -40,7 +40,7 @@ pnpm memorium context --project demo --older-history
 
 ## 3. Conectar cualquier agente-CLI por MCP (vía principal)
 
-MemoriuM es agnóstico de host: cualquier cliente MCP (stdio o Streamable HTTP) puede usarlo. Perfiles: `core` 8 tools, `agent` 31, `admin` 57 (ver [mcp-v1.json](protocol/mcp-v1.json)).
+MemoriuM es agnóstico de host: cualquier cliente MCP (stdio o Streamable HTTP) puede usarlo. Perfiles: `core` 8 tools, `agent` 38, `admin` 64 (ver [mcp-v1.json](protocol/mcp-v1.json)).
 
 ```bash
 # Servidor MCP stdio (perfil agent por defecto)
@@ -59,6 +59,7 @@ memorium setup windsurf --target-dir .
 - `setup` nunca pisa entradas `memorium` conflictivas: las reporta y no modifica archivos.
 - Ejecuta `memorium setup <host> --print` para ver el fragmento sin escribir.
 - **Tras actualizar MemoriuM o cambiar de perfil, reinicia el host**: los clientes cachean `tools/list`.
+- **Bandeja de trabajo y automatización:** `memorium automation status|inbox|run|policy` (y `run --loop` como worker local); MCP expone `work_inbox`, `work_inspect`, `work_claim`, `work_release`, `work_resolve`, `work_status`, `work_automation_run`, además de recursos/prompts. Preset personal para rutinas locales seguras y conservative en equipos/servidor; ver [automation.md](automation.md).
 - Configuración MCP genérica (JSON):
 
 ```json

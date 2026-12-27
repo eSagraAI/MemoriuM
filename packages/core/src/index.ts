@@ -35,3 +35,4 @@ export * from './privacy.js';
 export * from './backup.js';
 export * from './health.js';
 export * from './governance.js';
+export * from './automation.js';

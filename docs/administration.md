@@ -16,6 +16,7 @@
   - `metrics`: solo health/doctor/stats/team_metrics.
 - **Tokens API:** `mrm_<prefix>_<secret>`, secreto mostrado una vez; en la base solo `scrypt`+sal y prefijo. Expiración/revocación inmediata. **El rol efectivo se deriva de la membership viva**: quitar una membership o cambiar su rol invalida los tokens antiguos (hay que reemitirlos).
 - **Scopes de token:** `role`, `profile` (`core|agent|admin`), `projects` (allowlist aplicada también a operaciones por ID), `scopes` (`private|project|team|global`), `tools` (allowlist MCP).
+- **Bandeja de trabajo y automatización:** cualquier token `member+` puede usar las work tools/endpoints para colas que su rol permite (relaciones, conflictos seguros, revisiones, candidatos, outcomes); aprobaciones, privacidad, promoción de skills y `take_remote` exigen `owner`/`approver`. `reader` no reclama/resuelve y `metrics` no accede. Las categorías en modo `human`, los ítems `needs_human` o los que agotan `max_claims` sólo los resuelve un owner/approver en sesión humana/UI (los tokens usan vista agente). Ver [automation.md](automation.md).
 - **Bootstrap de admin:** token `mboot_...` de un solo uso, canjeado por sesión de UI (cookie `HttpOnly`/`SameSite=Lax`/`Secure` tras TLS + CSRF `x-memorium-csrf`).
 
 ```bash
@@ -60,7 +61,16 @@ memorium forget-subject persona --workspace acme --dry-run
 
 ## 3. Ajustes del workspace
 
-Los settings están versionados en `workspaces.settings_json` y se validan con Zod. Se cambian con `memorium workspace settings --set '<json>'` o `PATCH /api/v1/workspaces/settings` (owner). Categorías: ámbitos/política de transporte, autonomía (`auto_approve_local`, `shared_observation_auto_approve`), presupuestos (`assist_*`, `context_*`, `max_*`), ventanas de revisión y dedupe, fórmulas de ranking/frescura/umbrales, evidencia de promoción, retención de ledger, embeddings locales, backup (`backup_max_age_hours`) y métricas (`metrics_min_active_actors`). Toda clave cambiada se audita.
+Los settings están versionados en `workspaces.settings_json` y se validan con Zod. Se cambian con `memorium workspace settings --set '<json>'` o `PATCH /api/v1/workspaces/settings` (owner). Categorías: ámbitos/política de transporte, autonomía (`auto_approve_local`, `shared_observation_auto_approve`), presupuestos (`assist_*`, `context_*`, `max_*`), ventanas de revisión y dedupe, fórmulas de ranking/frescura/umbrales, evidencia de promoción, retención de ledger, embeddings locales, backup (`backup_max_age_hours`), métricas (`metrics_min_active_actors`) y automatización (`automation`: preset `personal|conservative`, `enabled`, `allowed_scopes`, `lease_seconds`, `max_claims`, `max_items_per_run`, `actor_key` y `categories[queue] {mode, min_confidence}`). Toda clave cambiada se audita; los cambios de `automation` incluyen el snapshot de la política con su `version` incrementada.
+
+```bash
+memorium automation policy --workspace acme --set '{"preset":"personal"}'
+memorium automation policy --workspace acme --set '{"categories":{"approvals":{"mode":"agent","min_confidence":0.85}}}'
+memorium automation policy --workspace acme --set '{"enabled":false}'
+```
+
+- Preset `personal` (por defecto en workspace `personal`): rutinas seguras locales en `auto` (`approvals`, `privacy_reviews`, `sync_conflicts`, `review_due`, `drafts`, `skill_refresh`), `skill_promotions`/`relations`/`skill_candidates` en `agent`, scopes `private+project`.
+- Preset `conservative` (por defecto en `team`/`org`): sin determinista, todo en `agent` salvo `skill_promotions` en `human`, scopes `project`. Las acciones destructivas/irreversibles y las compuertas de privacidad/evidencia siguen prohibidas o exigidas en ambos presets. Detalle completo en [automation.md](automation.md).
 
 ## 4. Auditoría, ledger y métricas
 
@@ -104,7 +114,8 @@ memorium embeddings status              # proveedor local opt-in (off por defect
 | Frecuencia | Tarea |
 |---|---|
 | Diaria/semanal | backup cifrado + copia fuera del host; revisar `health`/`doctor` |
-| Semanal | revisar cola de aprobaciones, PII pendiente, conflictos de sync y temas débiles |
+| Semanal | revisar cola de aprobaciones, PII pendiente, conflictos de sync y temas débiles; revisar `memorium automation status` (últimas pasadas/decisiones) |
+| Continua (opcional) | worker local `memorium automation run --loop --interval 60` o timer del servidor (`MEMORIUM_AUTOMATION_INTERVAL_SECONDS`); los agentes conectados pueden resolver la bandeja con `work_inbox`→`work_claim`→`work_resolve` |
 | Mensual | drill de restore en un data-dir temporal; `audit --verify`; revisar tokens/memberships |
 | Tras cambio de rol | reemitir tokens del actor afectado (los antiguos quedan inválidos por diseño) |
 | Tras actualizar | `pnpm release:check`; backup; seguir [upgrade-rollback.md](upgrade-rollback.md) |

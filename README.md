@@ -9,7 +9,8 @@ MemoriuM stores durable verified knowledge (observations) and approved procedure
 ## Highlights
 
 - **Local-first and boring:** a single SQLite database (`node:sqlite`, WAL, FTS5) with versioned upward migrations and checksums. No external service required at runtime.
-- **MCP for any agent:** stdio server (`memorium mcp`) and Streamable HTTP (`/mcp`) using the official `@modelcontextprotocol/sdk`. Profiles: `core` (8 tools), `agent` (31), `admin` (57).
+- **MCP for any agent:** stdio server (`memorium mcp`) and Streamable HTTP (`/mcp`) using the official `@modelcontextprotocol/sdk`. Profiles: `core` (8 tools), `agent` (38), `admin` (64).
+- **Autonomous work queue:** versioned per-workspace automation policy (`personal` safe local routines vs `conservative` team/server defaults), a unified MCP/REST work inbox with leases, confidence thresholds, idempotency, safe deterministic resolution, human-only gates and hash-chained audit; CLI `memorium automation ...`, local worker loop, session-start hooks and periodic server maintenance. Guide: [docs/automation.md](docs/automation.md).
 - **Two units of memory:** observations (facts, decisions, bugs, discoveries, handoffs) and skills (procedures with trigger, steps, checks and rationale). Skills start as `draft` and need explicit approval.
 - **Humans in the loop:** shared observations, project contexts, decision rules and skills require approval; promotion to team/global requires evidence, a passing `skill_test`, no open conflicts and a clean privacy scan.
 - **Privacy as a real boundary:** `private` scope and prompts never leave the device by default. High-confidence secrets and `<private>` blocks are hard-blocked on shared transport; PII is flagged for audited `redact|keep|suppress` review. `forget-subject` purges related data and audits only a hash.
@@ -89,6 +90,7 @@ Generic MCP configuration:
 - `setup` never overwrites conflicting `memorium` entries; it reports conflicts and leaves files untouched.
 - Restart the MCP host after upgrading MemoriuM or changing the profile — hosts cache `tools/list`.
 - Short agent protocol: call `memory_assist` at the start of relevant work, save only durable verified knowledge, keep drafts of reusable flows with `skill_create`, report outcomes with `skill_report_outcome`, and close with `memory_session_finalize`. Full text: [docs/protocol/agent-protocol.md](docs/protocol/agent-protocol.md).
+- Work queue and automation: `pnpm memorium automation status|inbox|run|policy`; MCP `work_inbox`/`work_inspect`/`work_claim`/`work_release`/`work_resolve`/`work_status`/`work_automation_run`, plus resources and prompts. See [docs/automation.md](docs/automation.md).
 
 ## Self-hosting, sync and tunnels
 
@@ -170,6 +172,7 @@ More in [examples/skills/README.md](examples/skills/README.md).
 | [Self-hosting](docs/selfhost.md) | Single-node server, bootstrap, RBAC, TLS, tunnels, Docker |
 | [Dashboard](docs/dashboard.md) | Integrated local/server dashboard: auth modes, views, security model, API, troubleshooting |
 | [Administration](docs/administration.md) | Workspaces, roles, tokens, privacy, audit, metrics |
+| [Automation and work queue](docs/automation.md) | Policies, queue taxonomy, MCP/REST/CLI tools, leases, audit, local worker and server timer |
 | [Backup and restore](docs/backup-restore.md) | Encrypted `.mrmbk` backups, restore drills, export/import |
 | [Security hardening](docs/security-hardening.md) | Server hardening list, applied controls, supply chain, incident response |
 | [Troubleshooting](docs/troubleshooting.md) | Common errors and fixes |

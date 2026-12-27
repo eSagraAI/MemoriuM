@@ -19,6 +19,7 @@ export type OpenApiTag =
   | 'sync'
   | 'migration'
   | 'operations'
+  | 'automation'
   | 'dashboard'
   | 'mcp-info';
 
@@ -132,6 +133,13 @@ export const OPENAPI_OPERATIONS: readonly OperationDescriptor[] = [
   { method: 'GET', path: '/api/v1/memberships', tag: 'governance', summary: 'List memberships.', auth: 'bearer_or_session', mutating: false },
   { method: 'POST', path: '/api/v1/memberships', tag: 'governance', summary: 'Add or update a membership.', auth: 'bearer_or_session', mutating: true },
   { method: 'DELETE', path: '/api/v1/memberships/:actorId', tag: 'governance', summary: 'Remove a membership (last owner protected).', auth: 'bearer_or_session', mutating: true },
+  { method: 'GET', path: '/api/v1/automation/status', tag: 'automation', summary: 'Automation policy, visible work queue counts, active leases and recent audited decisions.', auth: 'bearer_or_session', mutating: false },
+  { method: 'POST', path: '/api/v1/automation/run', tag: 'automation', summary: 'Run one deterministic automation pass permitted by the workspace policy (owner/approver).', auth: 'bearer_or_session', mutating: true },
+  { method: 'GET', path: '/api/v1/work/inbox', tag: 'automation', summary: 'Unified, role/scope/project-filtered work inbox with policy, counts and leases.', auth: 'bearer_or_session', mutating: false },
+  { method: 'GET', path: '/api/v1/work/items/:queue/:id', tag: 'automation', summary: 'Inspect one work item state, lease and decision history.', auth: 'bearer_or_session', mutating: false },
+  { method: 'POST', path: '/api/v1/work/items/:queue/:id/claim', tag: 'automation', summary: 'Claim or renew a temporary exclusive lease on a work item.', auth: 'bearer_or_session', mutating: true },
+  { method: 'POST', path: '/api/v1/work/items/:queue/:id/release', tag: 'automation', summary: 'Release a held work lease with outcome released, needs_human or failed.', auth: 'bearer_or_session', mutating: true },
+  { method: 'POST', path: '/api/v1/work/items/:queue/:id/resolve', tag: 'automation', summary: 'Resolve a leased work item with reason, evidence, confidence and idempotency.', auth: 'bearer_or_session', mutating: true },
 ];
 
 function openApiPath(routePath: string): string {

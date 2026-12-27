@@ -383,7 +383,7 @@ describe('MCP stdio real — Fase 3 skills, outcomes, no-match y ledger', () => 
     // Admin ledger: explica por qué apareció (skill_load) y por qué no (no_match).
     const admin = await openClient(dataDir, 'admin', projectDir);
     const adminTools = (await admin.client.listTools()).tools.map((tool) => tool.name);
-    expect(adminTools).toHaveLength(57);
+    expect(adminTools).toHaveLength(64);
     const loads = await callOk(admin.client, 'memory_ledger', {
       skill_id: alphaId,
       event_type: 'skill_load',

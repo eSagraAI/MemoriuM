@@ -2164,7 +2164,8 @@ export function pullServerMutations(options: SyncPullOptions): SyncPullResult {
   const repo = options.repo;
   const workspaceId = options.workspaceId;
   const now = options.now ?? new Date().toISOString();
-  const settings = options.settings ?? resolveSettings(repo.getWorkspaceById(workspaceId)?.settings_json);
+  const pullWorkspace = repo.getWorkspaceById(workspaceId);
+  const settings = options.settings ?? resolveSettings(pullWorkspace?.settings_json, pullWorkspace?.kind);
   const limit = Math.min(Math.max(options.limit ?? 100, 1), 500);
   const since = Math.max(0, Math.floor(options.since ?? 0));
   if (options.backfill !== false) {
@@ -2465,7 +2466,7 @@ export function gitExportSync(options: GitExportOptions): GitExportResult {
   if (!workspace) {
     throw new MemoriumError('not_found', 'Workspace not found.', 'Initialize the database first.');
   }
-  const settings = resolveSettings(workspace.settings_json);
+  const settings = resolveSettings(workspace.settings_json, workspace.kind);
   const includePrompts = options.includePrompts === true;
   if (includePrompts && !settings.shared_transport_allow_prompts) {
     throw new MemoriumError(
@@ -2727,7 +2728,7 @@ export function gitImportSync(options: GitImportOptions): GitImportResult {
   if (!workspace) {
     throw new MemoriumError('not_found', 'Workspace not found.', 'Initialize the database first.');
   }
-  const settings = options.settings ?? resolveSettings(workspace.settings_json);
+  const settings = options.settings ?? resolveSettings(workspace.settings_json, workspace.kind);
   const nodeId = ensureNodeIdentity(repo, now);
   const targetKey = options.targetKey ?? targetKeyForGit(dir);
   const manifest = readSyncManifest(dir);
@@ -3259,7 +3260,7 @@ export function resolveSyncConflict(options: {
     );
   }
   const workspace = repo.getWorkspaceById(options.workspaceId);
-  const settings = resolveSettings(workspace?.settings_json);
+  const settings = resolveSettings(workspace?.settings_json, workspace?.kind);
   let applied: SyncApplyResult | null = null;
   if (options.resolution === 'take_remote') {
     if (options.canApprove === false) {
@@ -3410,7 +3411,7 @@ export function enqueueLocalMutationsForServer(options: {
 }): { queued: number; skipped: number } {
   const now = options.now ?? new Date().toISOString();
   const workspace = options.repo.getWorkspaceById(options.workspaceId);
-  const settings = resolveSettings(workspace?.settings_json);
+  const settings = resolveSettings(workspace?.settings_json, workspace?.kind);
   const targetKey = options.targetKey ?? 'server';
   const mutations = collectEligibleLocalMutations(options.repo, options.workspaceId, settings, {
     includePrompts: options.includePrompts === true && settings.shared_transport_allow_prompts,

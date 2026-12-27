@@ -7,6 +7,7 @@ import {
   assertLocalDataDir,
   applyRepair,
   applySyncMutation,
+  AutomationService,
   createBackup,
   databasePathForDataDir,
   DATABASE_FILENAME,
@@ -33,6 +34,7 @@ import {
   resolveSyncConflict,
   restoreBackup,
   rollbackImportBatch,
+  runDeterministicAutomation,
   syncStatus,
   verifyGitSyncDirectory,
   OBSERVATION_STATUSES,
@@ -50,6 +52,9 @@ import {
   resetStuckState,
   stuckStateSummary,
   toMemoriumError,
+  type AutomationCategory,
+  type AutomationRunResult,
+  type AutomationRunTrigger,
   type ContextInput,
   type DoctorReport,
   type ExportInput,
@@ -129,6 +134,7 @@ Comandos:
   token      Tokens API: create|list|revoke
   approval   Cola de aprobaciones: list|decide
   privacy    Revisiones de privacidad: list|scan|decide
+  automation Bandeja de trabajo y automatización: status|inbox|run|policy (run --loop como worker local)
   forget-subject  Purga entidades relacionadas por identificador (hash en audit)
   audit      Consulta/verifica la cadena de audit_log
   health     Salud real: DB, migraciones, integridad, ledger, audit, backup
@@ -301,6 +307,17 @@ Toda decisión queda en audit_log; aprobar una skill re-evalúa sus gates.`,
        memorium privacy scan <observation|skill> <entity_id> [--workspace <slug>]
        memorium privacy decide <review_id> --decision redact|keep|suppress [--reason <texto>] [--workspace <slug>]
 Previsualización siempre redactada ítem por ítem; secretos bloquean duro (keep prohibido).`,
+  automation: `Uso: memorium automation <status|inbox|run|policy> [opciones]
+  status [--workspace <slug>] [--json]
+  inbox [--workspace <slug>] [--queue q1,q2] [--project <n>] [--limit N] [--json]
+  run [--workspace <slug>] [--queue q1,q2] [--dry-run] [--max-items N] [--loop] [--interval S] [--json]
+  policy [--workspace <slug>] [--set '<json>'] [--json]
+Política por workspace (workspaces.settings_json.automation), versionada y auditada. Modos por
+categoría: auto|agent|human|off. Preajustes: personal (auto para rutinas seguras locales) y
+conservative (equipo/selfhost: agente/humano para decisión). "run" ejecuta una pasada
+determinista según la política; --dry-run previsualiza; --loop actúa como worker local hasta
+SIGINT/SIGTERM con --interval segundos (por defecto 60). El servidor selfhost ejecuta
+mantenimiento periódico con MEMORIUM_AUTOMATION_INTERVAL_SECONDS (60 por defecto; 0 desactiva).`,
   'forget-subject': `Uso: memorium forget-subject <subject> [--dry-run] [--workspace <slug>] [--data-dir ruta] [--json]
 
 Purga observaciones, skills, prompts y evidencia de outcomes que contengan el sujeto.
@@ -2403,6 +2420,223 @@ async function cmdDashboard(args: string[], io: CliIO): Promise<number> {
   return 0;
 }
 
+function renderAutomationRun(result: AutomationRunResult): string {
+  const lines = [
+    `automatización ${result.enabled ? 'ejecutada' : 'deshabilitada'} (${result.trigger}${result.dry_run ? ', dry-run' : ''}) workspace=${result.workspace_id}`,
+    `política preset=${result.policy.preset} v${result.policy.version} scopes=${result.policy.allowed_scopes.join(',')}`,
+    `decisiones: resueltas=${result.counts.resolved} planificadas=${result.counts.planned} omitidas=${result.counts.skipped} fallidas=${result.counts.failed}`,
+  ];
+  for (const decision of result.decisions) {
+    lines.push(
+      `  ${decision.decision_id ? '✓' : '·'} [${decision.queue}] ${decision.item_id} · ${decision.action} (${decision.rule_id}, conf=${decision.confidence}) — ${decision.reason}`,
+    );
+  }
+  const remaining = Object.entries(result.remaining);
+  if (remaining.length > 0) {
+    lines.push(`pendiente: ${remaining.map(([queue, count]) => `${queue}=${count}`).join(', ')}`);
+  }
+  return lines.join('\n');
+}
+
+function renderAutomationInbox(result: Record<string, unknown>): string {
+  const items = Array.isArray(result.items) ? (result.items as Array<Record<string, unknown>>) : [];
+  const counts = (result.counts ?? {}) as Record<string, number>;
+  const lines = [
+    `bandeja workspace=${String(result.workspace_id)} total=${String(result.total)} (${Object.entries(counts).map(([q, c]) => `${q}=${c}`).join(', ') || 'vacía'})`,
+  ];
+  for (const item of items) {
+    lines.push(
+      `  [${String(item.queue)}] ${String(item.id)} · ${String(item.title)} · modo=${String(item.mode)} acciones=${Array.isArray(item.actions) ? item.actions.join('|') : ''} lease=${item.lease ? String((item.lease as Record<string, unknown>).status) : '—'}`,
+    );
+  }
+  return lines.join('\n');
+}
+
+function renderAutomationStatus(result: Record<string, unknown>): string {
+  const automation = (result.automation ?? {}) as Record<string, unknown>;
+  const queues = (result.queues ?? {}) as Record<string, { mode?: string; pending?: number; claimable?: number; claimed?: number }>;
+  const lines = [
+    `automatización workspace=${String(result.workspace_id)} enabled=${String(automation.enabled)} preset=${String(automation.preset)} v${String(automation.version)}`,
+    `scopes=${Array.isArray(automation.allowed_scopes) ? automation.allowed_scopes.join(',') : ''} lease=${String(automation.lease_seconds)}s max_claims=${String(automation.max_claims)}`,
+  ];
+  for (const [queue, info] of Object.entries(queues)) {
+    lines.push(`  ${queue}: modo=${info.mode} pendientes=${info.pending} reclamables=${info.claimable} reclamados=${info.claimed}`);
+  }
+  return lines.join('\n');
+}
+
+async function cmdAutomation(args: string[], io: CliIO): Promise<number> {
+  const { values, positionals } = parseCliArgs(args, {
+    workspace: { type: 'string' },
+    queue: { type: 'string' },
+    project: { type: 'string' },
+    limit: { type: 'string' },
+    set: { type: 'string' },
+    'dry-run': { type: 'boolean' },
+    loop: { type: 'boolean' },
+    interval: { type: 'string' },
+    'max-items': { type: 'string' },
+  });
+  const sub = positionals[0];
+  if (boolValue(values, 'help') || !sub) return showHelp(io, 'automation');
+  if (positionals.length > 1) {
+    throw new MemoriumError('invalid_argument', 'Unexpected positional argument for automation.', 'Run "memorium automation --help".');
+  }
+  if (sub !== 'status' && sub !== 'inbox' && sub !== 'run' && sub !== 'policy') {
+    throw new MemoriumError('invalid_argument', 'Unknown automation subcommand.', 'Use status, inbox, run or policy.');
+  }
+  const json = boolValue(values, 'json');
+  if (sub === 'run') {
+    const dataDir = dataDirFrom(values, io);
+    const { db, governance } = openLocalGovernance(values, io);
+    try {
+      const queues = listValue(stringValue(values, 'queue')) as AutomationCategory[] | undefined;
+      const dryRun = boolValue(values, 'dry-run');
+      const maxItems = intValue(values, 'max-items');
+      const workspaceId = governance.workspaceId;
+      const actorId = governance.actorId;
+      const runOnce = (trigger: AutomationRunTrigger): AutomationRunResult =>
+        runDeterministicAutomation({
+          repository: governance.repo,
+          workspaceId,
+          trigger,
+          dryRun,
+          ...(queues && queues.length > 0 ? { queues } : {}),
+          ...(maxItems !== undefined ? { maxItems } : {}),
+          triggeredByActorId: actorId,
+          sharedTransport: false,
+          strictPrivacy: false,
+          dataDir,
+          cwd: io.cwd,
+          env: io.env,
+        });
+      if (!boolValue(values, 'loop')) {
+        const result = runOnce('cli');
+        if (json) io.stdout(okOutput(result));
+        else io.stdout(`${renderAutomationRun(result)}\n`);
+        return 0;
+      }
+      if (dryRun) {
+        throw new MemoriumError('invalid_argument', '--loop cannot be combined with --dry-run.', 'Run a single dry-run pass or a real worker loop.');
+      }
+      const intervalSeconds = intValue(values, 'interval') ?? 60;
+      if (intervalSeconds < 1 || intervalSeconds > 86_400) {
+        throw new MemoriumError('invalid_argument', '--interval must be between 1 and 86400 seconds.', 'Use a positive integer interval.');
+      }
+      let stopped = false;
+      let resolveStop: (() => void) | null = null;
+      const stopPromise = new Promise<void>((resolve) => {
+        resolveStop = resolve;
+      });
+      const onSignal = (): void => {
+        stopped = true;
+        resolveStop?.();
+      };
+      process.once('SIGINT', onSignal);
+      process.once('SIGTERM', onSignal);
+      process.once('SIGBREAK', onSignal);
+      try {
+        while (!stopped) {
+          const result = runOnce('worker');
+          if (json) io.stdout(`${JSON.stringify({ ok: true, data: result, meta: {} })}\n`);
+          else io.stdout(`${renderAutomationRun(result)}\n`);
+          if (stopped) break;
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, intervalSeconds * 1_000);
+            stopPromise.then(() => {
+              clearTimeout(timer);
+              resolve();
+            });
+          });
+        }
+      } finally {
+        process.removeListener('SIGINT', onSignal);
+        process.removeListener('SIGTERM', onSignal);
+        process.removeListener('SIGBREAK', onSignal);
+      }
+      return 0;
+    } finally {
+      db.close();
+    }
+  }
+  const dataDir = dataDirFrom(values, io);
+  const { db, governance } = openLocalGovernance(values, io);
+  try {
+    const work = new AutomationService({
+      repository: governance.repo,
+      workspaceId: governance.workspaceId,
+      ...(governance.actorId !== null ? { actorId: governance.actorId } : {}),
+      localAdmin: true,
+      role: 'owner',
+      authKind: 'local',
+      sharedTransport: false,
+      strictPrivacy: false,
+      dataDir,
+      cwd: io.cwd,
+      env: io.env,
+    });
+    if (sub === 'status') {
+      const result = work.status('human');
+      if (json) io.stdout(okOutput(result));
+      else io.stdout(`${renderAutomationStatus(result)}\n`);
+      return 0;
+    }
+    if (sub === 'inbox') {
+      const queues = listValue(stringValue(values, 'queue')) as AutomationCategory[] | undefined;
+      const project = stringValue(values, 'project');
+      const limit = intValue(values, 'limit');
+      const result = work.inbox({
+        view: 'human',
+        ...(queues && queues.length > 0 ? { queues } : {}),
+        ...(project !== undefined ? { project } : {}),
+        ...(limit !== undefined ? { limit } : {}),
+      });
+      if (json) io.stdout(okOutput(result));
+      else io.stdout(`${renderAutomationInbox(result as unknown as Record<string, unknown>)}\n`);
+      return 0;
+    }
+    const raw = stringValue(values, 'set');
+    const workspaceRef = stringValue(values, 'workspace');
+    if (raw === undefined) {
+      const result = {
+        workspace_id: work.workspaceId,
+        settings_version: work.settings.automation.version,
+        automation: work.automationSettings,
+      };
+      if (json) io.stdout(okOutput(result));
+      else io.stdout(`${JSON.stringify(result, null, 2)}\n`);
+      return 0;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw) as unknown;
+    } catch {
+      throw new MemoriumError(
+        'invalid_argument',
+        '--set must be valid JSON.',
+        'Example: memorium automation policy --set \'{"preset":"personal"}\'',
+      );
+    }
+    const automationOverride =
+      parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) && 'automation' in parsed
+        ? (parsed as Record<string, unknown>).automation
+        : parsed;
+    const updated = governance.updateWorkspaceSettings({ automation: automationOverride }, workspaceRef);
+    const result = {
+      workspace_id: updated.workspace_id,
+      workspace_slug: updated.workspace_slug,
+      changed_keys: updated.changed_keys,
+      settings_version: updated.settings.automation.version,
+      automation: updated.settings.automation,
+    };
+    if (json) io.stdout(okOutput(result));
+    else io.stdout(`${JSON.stringify(result, null, 2)}\n`);
+    return 0;
+  } finally {
+    db.close();
+  }
+}
+
 async function cmdBackup(args: string[], io: CliIO): Promise<number> {
   const { values, positionals } = parseCliArgs(args, {
     out: { type: 'string' },
@@ -4178,7 +4412,8 @@ async function cmdSyncServerPull(values: Values, io: CliIO): Promise<number> {
     if (!response.ok || parsed.ok !== true || !parsed.data) {
       throw new MemoriumError('unavailable', `Server pull failed: ${parsed.error?.code ?? response.status}.`, 'Check URL/token and retry; the client queue is unaffected.');
     }
-    const settings = resolveSettings(opened.workspace.settings_json);
+    const workspaceRow = opened.repo.getWorkspaceById(opened.workspace.id);
+    const settings = resolveSettings(opened.workspace.settings_json, workspaceRow?.kind);
     const now = new Date().toISOString();
     let applied = 0;
     let duplicates = 0;
@@ -4494,6 +4729,8 @@ export async function main(argv: string[], io: CliIO = createProcessIO()): Promi
         return cmdApproval(rest, io);
       case 'privacy':
         return cmdPrivacy(rest, io);
+      case 'automation':
+        return await cmdAutomation(rest, io);
       case 'forget-subject':
         return cmdForgetSubject(rest, io);
       case 'audit':

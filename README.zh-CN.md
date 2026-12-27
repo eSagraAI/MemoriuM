@@ -9,7 +9,8 @@ MemoriuM 保存可验证的长期知识（observations）和已审批的流程�
 ## 主要特性
 
 - **本地优先，简单可靠：** 单一 SQLite 数据库（`node:sqlite`、WAL、FTS5），版本化向上迁移并带校验和。运行时不需要外部服务。
-- **任何代理皆可接入 MCP：** 提供 stdio 服务（`memorium mcp`）与 Streamable HTTP（`/mcp`），使用官方 `@modelcontextprotocol/sdk`。配置档：`core`（8 个工具）、`agent`（31）、`admin`（57）。
+- **任何代理皆可接入 MCP：** 提供 stdio 服务（`memorium mcp`）与 Streamable HTTP（`/mcp`），使用官方 `@modelcontextprotocol/sdk`。配置档：`core`（8 个工具）、`agent`（38）、`admin`（64）。
+- **自主工作队列：** 按工作区版本化的自动化策略（本地/个人使用安全的 `personal` 预设，团队/服务器默认 `conservative`）、统一的 MCP/REST 工作收件箱（租约、置信度阈值、幂等、确定性安全处理、`human` 人工门与哈希链审计）；CLI `memorium automation ...`、本地 worker 循环、会话启动 hooks 与服务器定期维护。指南：[docs/automation.md](docs/automation.md)。
 - **两种记忆单元：** observations（事实、决策、缺陷、发现、交接）和 skills（带触发条件、步骤、检查项和理由的流程）。技能初始为 `draft`，必须显式审批。
 - **人工审批门：** 共享 observations、项目上下文、决策规则和技能都需要审批；晋升到 team/global 需要证据、通过 `skill_test`、无未解决冲突且隐私扫描干净。
 - **真实的隐私边界：** 默认情况下 `private` 范围和 prompts 不会离开设备。高置信度密钥和 `<private>` 块在共享传输中会被硬阻断；PII 会被标记并进入可审计的 `redact|keep|suppress` 审核。`forget-subject` 会清除相关数据，审计中只保留哈希。
@@ -89,6 +90,7 @@ pnpm memorium setup windsurf --target-dir .      # .windsurf/mcp_config.json
 - `setup` 永不覆盖冲突的 `memorium` 条目；会报告冲突并保持文件不变。
 - 升级 MemoriuM 或切换配置档后，重启 MCP 主机——主机会缓存 `tools/list`。
 - 简版代理协议：相关工作时先调用 `memory_assist`，只保存经核实且长期有效的知识，用 `skill_create` 创建可复用流程草稿，用 `skill_report_outcome` 报告结果，并用 `memory_session_finalize` 收尾。完整文本：[docs/protocol/agent-protocol.md](docs/protocol/agent-protocol.md)。
+- 工作队列与自动化：`pnpm memorium automation status|inbox|run|policy`；MCP `work_inbox`/`work_inspect`/`work_claim`/`work_release`/`work_resolve`/`work_status`/`work_automation_run` 工具及 resources/prompts。详见 [docs/automation.md](docs/automation.md)。
 
 ## 自托管、同步与隧道
 
@@ -170,6 +172,7 @@ pnpm memorium project-context import examples/contexts/service-api.json --projec
 | [自托管](docs/selfhost.md) | 单节点服务、bootstrap、RBAC、TLS、隧道、Docker |
 | [Dashboard](docs/dashboard.md) | 集成仪表盘（本地/服务器）：认证、视图、安全、API、故障排查 |
 | [管理](docs/administration.md) | 工作区、角色、令牌、隐私、审计、指标 |
+| [自动化与工作队列](docs/automation.md) | 策略、队列分类、MCP/REST/CLI 工具、租约、审计、本地 worker 与服务器定时维护 |
 | [备份与恢复](docs/backup-restore.md) | 加密 `.mrmbk` 备份、恢复演练、导出/导入 |
 | [安全与加固](docs/security-hardening.md) | 服务器检查清单、已应用控制、供应链、事件响应 |
 | [故障排查](docs/troubleshooting.md) | 常见错误与修复 |

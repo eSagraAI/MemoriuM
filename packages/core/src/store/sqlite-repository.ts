@@ -1,5 +1,4 @@
 import type { SQLInputValue } from 'node:sqlite';
-import { DEFAULT_SETTINGS } from '../config.js';
 import { newId } from '../ids.js';
 import { normalizeForMatch } from '../redact.js';
 import type {
@@ -57,6 +56,7 @@ import type {
 import {
   verifyMigrations,
 } from './migrations.js';
+import { defaultSettingsForWorkspaceKind } from '../config.js';
 import { SqliteDatabase, type SqlRow } from './sqlite.js';
 
 export const DEFAULT_WORKSPACE_SLUG = 'personal';
@@ -111,6 +111,9 @@ const DIAGNOSTIC_TABLES = [
   'sync_offline_queue',
   'import_batches',
   'import_batch_items',
+  'work_leases',
+  'automation_runs',
+  'automation_decisions',
 ] as const;
 
 function text(value: unknown): string {
@@ -843,6 +846,7 @@ export class SqliteRepository implements MemoryRepository {
     const existing = this.getWorkspaceBySlug(DEFAULT_WORKSPACE_SLUG);
     if (existing) return existing;
     const id = newId('workspace');
+    const settingsJson = JSON.stringify(defaultSettingsForWorkspaceKind('personal'));
     try {
       this.db.run(
         'INSERT INTO workspaces(id, slug, name, kind, settings_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -850,7 +854,7 @@ export class SqliteRepository implements MemoryRepository {
         DEFAULT_WORKSPACE_SLUG,
         DEFAULT_WORKSPACE_NAME,
         'personal',
-        JSON.stringify(DEFAULT_SETTINGS),
+        settingsJson,
         now,
         now,
       );
@@ -864,7 +868,7 @@ export class SqliteRepository implements MemoryRepository {
       slug: DEFAULT_WORKSPACE_SLUG,
       name: DEFAULT_WORKSPACE_NAME,
       kind: 'personal',
-      settings_json: JSON.stringify(DEFAULT_SETTINGS),
+      settings_json: settingsJson,
       created_at: now,
       updated_at: now,
     };

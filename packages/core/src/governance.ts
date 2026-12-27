@@ -16,7 +16,14 @@ import {
   type TokenScopes,
 } from './auth.js';
 import { checkMemoryHealth, type HealthReport } from './health.js';
-import { DEFAULT_SETTINGS, mergeSettingsJson, resolveSettings, type Settings } from './config.js';
+import {
+  DEFAULT_SETTINGS,
+  defaultSettingsForWorkspaceKind,
+  mergeSettingsJson,
+  resolveSettings,
+  summarizeAutomationSettings,
+  type Settings,
+} from './config.js';
 import { MEMORIUM_VERSION } from './export-import.js';
 import { MemoriumError, toMemoriumError } from './errors.js';
 import { isFullId, newId } from './ids.js';
@@ -87,6 +94,10 @@ export interface GovernanceServiceOptions {
   env?: Record<string, string | undefined>;
   /** Si es true y no hay workspaces, no crea el workspace personal por defecto. */
   noDefaultWorkspace?: boolean;
+  /** Política explícita de transporte compartido (independiente de auth); para automatización. */
+  sharedTransport?: boolean;
+  /** Capability interna de automatización determinista ya autorizada por política. */
+  systemAutomation?: { runId?: string | null; triggeredByActorId?: string | null } | undefined;
 }
 
 export interface TokenView {
@@ -335,6 +346,10 @@ export class GovernanceService {
   private readonly env: Record<string, string | undefined>;
   private readonly localAdmin: boolean;
   private readonly auth: AuthContext | null;
+  private readonly sharedTransportPolicy: boolean | undefined;
+  private readonly systemAutomation:
+    | { runId?: string | null; triggeredByActorId?: string | null }
+    | undefined;
   private workspaceRow: WorkspaceRow;
   private actorRow: ActorRow | null;
   private roleValue: Role;
@@ -346,6 +361,8 @@ export class GovernanceService {
     this.env = options.env ?? process.env;
     this.localAdmin = options.localAdmin ?? false;
     this.auth = options.auth ?? null;
+    this.sharedTransportPolicy = options.sharedTransport;
+    this.systemAutomation = options.systemAutomation;
     const now = this.nowIso();
     if (options.auth) {
       this.workspaceRow = options.auth.workspace;
@@ -426,6 +443,10 @@ export class GovernanceService {
 
   get isLocalAdmin(): boolean {
     return this.localAdmin;
+  }
+
+  private usesSharedTransport(): boolean {
+    return this.sharedTransportPolicy ?? Boolean(this.auth);
   }
 
   private requireRoles(allowed: readonly Role[], action: string): void {
@@ -523,7 +544,7 @@ export class GovernanceService {
   }
 
   private settingsFor(workspace: WorkspaceRow): Settings {
-    return resolveSettings(workspace.settings_json);
+    return resolveSettings(workspace.settings_json, workspace.kind);
   }
 
   // ── Sessions y autenticación ─────────────────────────────────────────────
@@ -1009,7 +1030,7 @@ export class GovernanceService {
       slug,
       name,
       kind,
-      settings_json: JSON.stringify(DEFAULT_SETTINGS),
+      settings_json: JSON.stringify(defaultSettingsForWorkspaceKind(kind)),
       created_at: nowIso,
       updated_at: nowIso,
     };
@@ -1181,26 +1202,26 @@ export class GovernanceService {
     this.requireRoles(['owner'], 'update workspace settings');
     const target = this.resolveTargetWorkspace(workspaceRef);
     const fresh = this.repo.getWorkspaceById(target.id) ?? target;
-    const merged = mergeSettingsJson(fresh.settings_json, overrides);
+    const merged = mergeSettingsJson(fresh.settings_json, overrides, { workspaceKind: fresh.kind });
     const now = this.nowIso();
+    const changedKeys =
+      overrides && typeof overrides === 'object' && !Array.isArray(overrides)
+        ? Object.keys(overrides as Record<string, unknown>).sort()
+        : [];
     this.repo.transaction(() => {
       this.repo.updateWorkspaceSettings(target.id, merged.json, now);
-      const changedKeys =
-        overrides && typeof overrides === 'object' && !Array.isArray(overrides)
-          ? Object.keys(overrides as Record<string, unknown>).sort()
-          : [];
       this.audit(target.id, this.actorRow?.id ?? null, 'workspace.settings_update', 'workspace', target.id, {
         changed_keys: changedKeys,
+        ...(changedKeys.includes('automation')
+          ? { automation: summarizeAutomationSettings(merged.settings.automation) }
+          : {}),
       });
     });
     return {
       workspace_id: target.id,
       workspace_slug: target.slug,
       settings: merged.settings,
-      changed_keys:
-        overrides && typeof overrides === 'object' && !Array.isArray(overrides)
-          ? Object.keys(overrides as Record<string, unknown>).sort()
-          : [],
+      changed_keys: changedKeys,
     };
   }
 
@@ -1479,7 +1500,7 @@ export class GovernanceService {
     approval: ApprovalView;
     result: Record<string, unknown>;
   } {
-    this.requireRoles(['owner', 'approver'], 'decide approvals');
+    if (!this.systemAutomation) this.requireRoles(['owner', 'approver'], 'decide approvals');
     const target = this.resolveTargetWorkspace(input.workspaceRef);
     if (input.decision !== 'approve' && input.decision !== 'reject') {
       throw new MemoriumError('invalid_argument', 'decision must be approve or reject.', 'Use approve or reject.');
@@ -1532,7 +1553,7 @@ export class GovernanceService {
         throw new MemoriumError('not_found', 'Observation for approval not found.', 'The entity may have been deleted.');
       }
       const settings = this.settingsFor(target);
-      if (this.auth && row.scope === 'global' && !settings.global_sharing_enabled) {
+      if (this.usesSharedTransport() && row.scope === 'global' && !settings.global_sharing_enabled) {
         throw new MemoriumError(
           'scope_forbidden',
           'Global scope is disabled for this workspace.',
@@ -1540,7 +1561,7 @@ export class GovernanceService {
           { scope: 'global' },
         );
       }
-      if (row.scope === 'private' && this.auth && !settings.shared_transport_allow_private) {
+      if (row.scope === 'private' && this.usesSharedTransport() && !settings.shared_transport_allow_private) {
         throw new MemoriumError(
           'scope_forbidden',
           'Private scope is rejected on shared transport by policy.',
@@ -1657,7 +1678,7 @@ export class GovernanceService {
           { scope: 'global' },
         );
       }
-      if (context.scope === 'private' && this.auth && !settings.shared_transport_allow_private) {
+      if (context.scope === 'private' && this.usesSharedTransport() && !settings.shared_transport_allow_private) {
         throw new MemoriumError(
           'scope_forbidden',
           'Private scope is rejected on shared transport by policy.',
@@ -1786,7 +1807,7 @@ export class GovernanceService {
       dataDir: this.dataDir,
       now: this.nowFn,
       approverMode: true,
-      ...(this.auth ? { sharedTransport: true } : {}),
+      ...(this.usesSharedTransport() ? { sharedTransport: true } : {}),
     });
     let promoted: ReturnType<MemoryService['skillPromote']>;
     try {
@@ -1964,7 +1985,7 @@ export class GovernanceService {
     decision: 'redact' | 'keep' | 'suppress';
     entity_updated: boolean;
   } {
-    this.requireRoles(['owner', 'approver'], 'decide privacy reviews');
+    if (!this.systemAutomation) this.requireRoles(['owner', 'approver'], 'decide privacy reviews');
     const target = this.resolveTargetWorkspace(input.workspaceRef);
     if (!['redact', 'keep', 'suppress'].includes(input.decision)) {
       throw new MemoriumError('invalid_argument', 'Invalid privacy decision.', 'Use redact, keep or suppress.');

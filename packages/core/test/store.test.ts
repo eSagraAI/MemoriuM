@@ -42,8 +42,8 @@ describe('SQLite store, migrations and doctor', () => {
     expect(diag.foreign_key_violations).toBe(0);
     expect(diag.fts_ok).toBe(true);
     expect(diag.migrations.ok).toBe(true);
-    expect(diag.migrations.currentVersion).toBe(6);
-    expect(diag.migrations.applied).toHaveLength(6);
+    expect(diag.migrations.currentVersion).toBe(7);
+    expect(diag.migrations.applied).toHaveLength(7);
     expect(diag.migrations.applied[0]?.checksum).toBe(
       migrationChecksum(MIGRATIONS[0]?.sql ?? ''),
     );
@@ -90,7 +90,7 @@ describe('SQLite store, migrations and doctor', () => {
     }
 
     const service = new MemoryService({ repository: repo, cwd: dir });
-    expect(service.init().schema_version).toBe(6);
+    expect(service.init().schema_version).toBe(7);
     expect(fs.existsSync(dbPath)).toBe(true);
   });
 
@@ -151,7 +151,7 @@ describe('SQLite store, migrations and doctor', () => {
 
     const report = runDoctor(dir);
     expect(report.healthy).toBe(true);
-    expect(report.schema_version).toBe(6);
+    expect(report.schema_version).toBe(7);
     expect(report.checks.every((check) => check.ok)).toBe(true);
     expect(report.pragmas.journal_mode).toBe('wal');
     expect(report.pragmas.busy_timeout).toBe(5000);

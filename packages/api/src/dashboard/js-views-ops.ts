@@ -395,7 +395,8 @@ async function viewSystem(route, seq) {
     approver ? safeCall(api('/api/v1/repair/preview')) : Promise.resolve({ ok: false, skipped: true }),
     governanceRole ? safeCall(api('/api/v1/metrics/team?days=30')) : Promise.resolve({ ok: false, skipped: true }),
     owner ? safeCall(api('/api/v1/tokens')) : Promise.resolve({ ok: false, skipped: true }),
-    owner ? safeCall(api('/api/v1/memberships')) : Promise.resolve({ ok: false, skipped: true })
+    owner ? safeCall(api('/api/v1/memberships')) : Promise.resolve({ ok: false, skipped: true }),
+    safeCall(api('/api/v1/automation/status'))
   ]);
   if (!isCurrent(seq)) return;
   const health = results[0];
@@ -407,6 +408,7 @@ async function viewSystem(route, seq) {
   const teamMetrics = results[6].ok ? results[6].value : null;
   const tokens = results[7].ok ? (results[7].value.tokens || []) : [];
   const memberships = results[8].ok ? (results[8].value.memberships || []) : [];
+  const automationStatus = results[9].ok ? results[9].value : null;
   const me = state.me;
   const settings = (me && me.workspace_settings) || {};
 
@@ -723,8 +725,65 @@ async function viewSystem(route, seq) {
   });
   const mcpCard = card({
     title: 'MCP',
-    body: mcpProfile ? el('div', { class: 'stack' }, el('div', { class: 'row' }, badge('profile: ' + mcpProfile.profile, 'accent'), badge(String(mcpProfile.tools || '—'), 'muted')), el('p', { class: 'small faint', text: t('Perfiles MCP: core 8, agent 31, admin 57 herramientas. El perfil se deriva del rol/scopes del token; el dashboard no amplía permisos.') })) : errorBox(new Error(t('No se pudo consultar MCP.')), null)
+    body: mcpProfile ? el('div', { class: 'stack' }, el('div', { class: 'row' }, badge('profile: ' + mcpProfile.profile, 'accent'), badge(String(mcpProfile.tools || '—'), 'muted')), el('p', { class: 'small faint', text: t('Perfiles MCP: core 8, agent 38, admin 64 herramientas. El perfil se deriva del rol/scopes del token; el dashboard no amplía permisos.') })) : errorBox(new Error(t('No se pudo consultar MCP.')), null)
   });
+  const automationPolicy = automationStatus ? (automationStatus.automation || {}) : null;
+  const automationQueues = automationStatus ? (automationStatus.queues || {}) : {};
+  const automationRuns = automationStatus ? (automationStatus.last_runs || []) : [];
+  const automationPresetSelect = automationPolicy ? selectBox([{ value: 'personal', label: 'personal' }, { value: 'conservative', label: 'conservative' }], String(automationPolicy.preset === 'personal' ? 'personal' : 'conservative'), null) : null;
+  const automationCard = automationPolicy ? card({
+    title: t('Automatización'),
+    sub: t('Política de automatización y bandeja de trabajo'),
+    actions: owner ? el('div', { class: 'row' }, button(automationPolicy.enabled ? t('Desactivar') : t('Activar'), async function () {
+      try {
+        await api('/api/v1/workspaces/settings', { method: 'PATCH', body: { overrides: { automation: { enabled: !automationPolicy.enabled } } } });
+        showToast(automationPolicy.enabled ? t('Automatización desactivada') : t('Automatización activada'), 'ok');
+        try { state.me = await api('/api/v1/me'); } catch (err) { /* ignore */ }
+        renderRoute();
+      } catch (err) { showErrorToast(err); }
+    }, { small: true, kind: 'ghost' }), button(t('Ejecutar automatización'), async function () {
+      try {
+        const result = await api('/api/v1/automation/run', { method: 'POST', body: { dry_run: false } });
+        showToast(t('Automatización ejecutada') + ' · ' + String(result.counts && result.counts.resolved !== undefined ? result.counts.resolved : 0) + ' ' + t('decisiones'), 'ok');
+        renderRoute();
+      } catch (err) { showErrorToast(err); }
+    }, { small: true, kind: 'primary' })) : (approver ? button(t('Ejecutar automatización'), async function () {
+      try {
+        const result = await api('/api/v1/automation/run', { method: 'POST', body: { dry_run: false } });
+        showToast(t('Automatización ejecutada') + ' · ' + String(result.counts && result.counts.resolved !== undefined ? result.counts.resolved : 0) + ' ' + t('decisiones'), 'ok');
+        renderRoute();
+      } catch (err) { showErrorToast(err); }
+    }, { small: true, kind: 'primary' }) : null),
+    body: el('div', { class: 'stack' },
+      el('div', { class: 'row' },
+        badge(automationPolicy.enabled ? t('Activado') : t('Desactivado'), automationPolicy.enabled ? 'ok' : 'muted'),
+        badge('preset: ' + String(automationPolicy.preset || '—'), 'accent'),
+        badge('v' + String(automationPolicy.version || 1), 'muted'),
+        badge(t('Cola de trabajo') + ': ' + fmtNumber(automationStatus.total_pending || 0), automationStatus.total_pending ? 'warn' : 'muted')
+      ),
+      el('div', { class: 'row' }, Object.keys(automationQueues).map(function (queue) {
+        const info = automationQueues[queue] || {};
+        return badge(queue + ': ' + fmtNumber(info.pending || 0) + ' · ' + String(info.mode || '—'), info.pending ? 'warn' : 'muted');
+      })),
+      el('div', { class: 'row' }, Object.keys(automationPolicy.categories || {}).map(function (queue) {
+        const info = (automationPolicy.categories || {})[queue] || {};
+        return badge(queue + '=' + String(info.mode || '—') + ' ≥' + String(info.min_confidence !== undefined ? info.min_confidence : '—'), info.mode === 'auto' ? 'accent' : 'muted');
+      })),
+      owner ? el('div', { class: 'row' },
+        field('Preset', automationPresetSelect),
+        button(t('Aplicar preset'), async function () {
+          try {
+            await api('/api/v1/workspaces/settings', { method: 'PATCH', body: { overrides: { automation: { preset: String((automationPresetSelect && automationPresetSelect.value) || 'conservative') } } } });
+            showToast(t('Preset aplicado'), 'ok');
+            try { state.me = await api('/api/v1/me'); } catch (err) { /* ignore */ }
+            renderRoute();
+          } catch (err) { showErrorToast(err); }
+        }, { small: true })
+      ) : null,
+      automationRuns.length ? el('p', { class: 'small muted', text: t('Última ejecución') + ': ' + String(automationRuns[0].trigger || '—') + ' · ' + String(automationRuns[0].status || '—') + ' · ' + fmtDate(automationRuns[0].started_at || '') + ' · ' + JSON.stringify(automationRuns[0].summary && automationRuns[0].summary.counts ? automationRuns[0].summary.counts : {}) }) : el('p', { class: 'small faint', text: t('Sin ejecuciones todavía') }),
+      noticeBox(t('La automatización determinista solo aplica categorías en modo auto según la política del workspace; las decisiones quedan auditadas.'), 'info')
+    )
+  }) : card({ title: t('Automatización'), body: errorBox(new Error(t('No se pudo consultar la automatización.')), null) });
   const metricsCard = teamMetrics ? card({
     title: 'Métricas de equipo (30 días)',
     sub: t('k-anonymity') + ': mínimo ' + ((teamMetrics.suppression && teamMetrics.suppression.min_active_actors) || '—') + ' ' + t('actores'),
@@ -751,6 +810,7 @@ async function viewSystem(route, seq) {
       ['Ledger total', fmtNumber(stats.ledger && stats.ledger.total)], ['Retención', t('advisory') + ' · ' + t('sin borrado automático')]
     ]) : null, stats ? jsonDetails('Stats completos', stats) : null, el('p', { class: 'small faint', text: t('Las métricas son medidas desde SQLite y ledger_events; nunca incluyen contenido.') })) })),
     exportImportCard,
+    automationCard,
     el('div', { class: 'grid grid-2' }, card({ title: 'Repair', sub: t('Solo acciones seguras y reversibles'), body: repairBox }), metricsCard),
     securityCard,
     el('div', { class: 'grid grid-3' }, embeddingsCard, obsidianCard, mcpCard)

@@ -17,7 +17,7 @@
       ]
     },
     "agent": {
-      "tool_count": 31,
+      "tool_count": 38,
       "tools": [
         "memory_assist",
         "memory_search",
@@ -49,11 +49,18 @@
         "project_context_save",
         "decision_evaluate",
         "memory_judge",
-        "memory_compare"
+        "memory_compare",
+        "work_inbox",
+        "work_inspect",
+        "work_claim",
+        "work_release",
+        "work_resolve",
+        "work_status",
+        "work_automation_run"
       ]
     },
     "admin": {
-      "tool_count": 57,
+      "tool_count": 64,
       "tools": [
         "memory_assist",
         "memory_search",
@@ -111,7 +118,14 @@
         "token_revoke",
         "membership_add",
         "membership_list",
-        "membership_remove"
+        "membership_remove",
+        "work_inbox",
+        "work_inspect",
+        "work_claim",
+        "work_release",
+        "work_resolve",
+        "work_status",
+        "work_automation_run"
       ]
     }
   },
@@ -135,6 +149,7 @@
       "project_required",
       "owner_mismatch",
       "revision_conflict",
+      "lease_conflict",
       "session_already_ended",
       "approval_required",
       "gate_failed",
@@ -2713,6 +2728,340 @@
             "type": "string",
             "minLength": 2,
             "maxLength": 80
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "work_inbox": {
+      "description": "Agent work inbox: unified, role/scope/project-filtered queue across approvals, skill promotions, privacy reviews, relation candidates, sync conflicts, due reviews, orphan drafts, skill candidates and skill freshness. Returns policy summary, counts, lease state and allowed actions; never exposes secrets/raw PII previews. Human-only and disabled categories are excluded for MCP agents.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "queues": {
+            "minItems": 1,
+            "maxItems": 9,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "approvals",
+                "skill_promotions",
+                "privacy_reviews",
+                "relations",
+                "sync_conflicts",
+                "review_due",
+                "drafts",
+                "skill_candidates",
+                "skill_refresh"
+              ]
+            }
+          },
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "work_inspect": {
+      "description": "Agent work item inspection: returns redacted context/evidence for one open inbox item (entity previews, privacy flags, relation pair, sync payloads, skill gates, review metadata) plus policy mode/min confidence and allowed actions. Never shows raw secrets/PII; privacy reviews expose redacted previews only.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "queue": {
+            "type": "string",
+            "enum": [
+              "approvals",
+              "skill_promotions",
+              "privacy_reviews",
+              "relations",
+              "sync_conflicts",
+              "review_due",
+              "drafts",
+              "skill_candidates",
+              "skill_refresh"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "queue",
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "work_claim": {
+      "description": "Agent work claim: acquire a temporary exclusive lease on an open inbox item (or renew your own active lease). Returns a lease token, expiry and inspection context. Another actor gets lease_conflict; reader/metrics and human-only categories are forbidden.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "queue": {
+            "type": "string",
+            "enum": [
+              "approvals",
+              "skill_promotions",
+              "privacy_reviews",
+              "relations",
+              "sync_conflicts",
+              "review_due",
+              "drafts",
+              "skill_candidates",
+              "skill_refresh"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "lease_seconds": {
+            "type": "integer",
+            "minimum": 15,
+            "maximum": 3600
+          }
+        },
+        "required": [
+          "queue",
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "work_release": {
+      "description": "Agent work release: release your active lease with an outcome (released, needs_human or failed) and optional note. needs_human blocks further agent claims until a human owner/approver resolves it; impossible to release another actor lease.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "queue": {
+            "type": "string",
+            "enum": [
+              "approvals",
+              "skill_promotions",
+              "privacy_reviews",
+              "relations",
+              "sync_conflicts",
+              "review_due",
+              "drafts",
+              "skill_candidates",
+              "skill_refresh"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "lease_token": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "released",
+              "needs_human",
+              "failed"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "queue",
+          "id",
+          "lease_token"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "work_resolve": {
+      "description": "Agent work resolve: apply the queue action to an item you hold a lease for, with required reason/evidence and calibrated confidence (must meet the category min_confidence; low confidence returns gate_failed and should be released as needs_human). Delegate gates, RBAC, privacy and global/private boundaries remain enforced; audited with actor, policy version, rule and result; client_request_id makes retries idempotent.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "queue": {
+            "type": "string",
+            "enum": [
+              "approvals",
+              "skill_promotions",
+              "privacy_reviews",
+              "relations",
+              "sync_conflicts",
+              "review_due",
+              "drafts",
+              "skill_candidates",
+              "skill_refresh"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "approve",
+              "reject",
+              "redact",
+              "keep",
+              "suppress",
+              "judge",
+              "keep_local",
+              "take_remote",
+              "dismissed",
+              "confirm",
+              "archive",
+              "drafted",
+              "report_outcome",
+              "deprecate"
+            ]
+          },
+          "lease_token": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "evidence": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "relation": {
+            "type": "string",
+            "enum": [
+              "related",
+              "compatible",
+              "scoped",
+              "conflicts_with",
+              "supersedes",
+              "not_conflict"
+            ]
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "helped",
+              "not_helped",
+              "stale",
+              "passed",
+              "failed"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "user_confirmed",
+              "agent_reported",
+              "inferred",
+              "ci"
+            ]
+          },
+          "client_request_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          }
+        },
+        "required": [
+          "queue",
+          "id",
+          "action",
+          "lease_token",
+          "reason"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "work_status": {
+      "description": "Agent work status: without queue/id returns automation policy, visible queue counts, active leases, recent runs and governance-visible decisions; with queue+id returns item state (open or closed), leases and decision/result history. Project/scope filtered and never exposes raw content.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "queue": {
+            "type": "string",
+            "enum": [
+              "approvals",
+              "skill_promotions",
+              "privacy_reviews",
+              "relations",
+              "sync_conflicts",
+              "review_due",
+              "drafts",
+              "skill_candidates",
+              "skill_refresh"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "work_automation_run": {
+      "description": "Agent/owner work automation run: execute one deterministic automation pass permitted by the workspace policy (auto-mode categories only; dry_run previews planned actions without writes). Requires owner/approver role or local admin; bounded by max_items; leases prevent racing agents; every decision is audited and deduplicated.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "dry_run": {
+            "type": "boolean"
+          },
+          "queues": {
+            "minItems": 1,
+            "maxItems": 9,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "approvals",
+                "skill_promotions",
+                "privacy_reviews",
+                "relations",
+                "sync_conflicts",
+                "review_due",
+                "drafts",
+                "skill_candidates",
+                "skill_refresh"
+              ]
+            }
+          },
+          "max_items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
           }
         },
         "additionalProperties": false

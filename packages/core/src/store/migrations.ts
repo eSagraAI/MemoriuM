@@ -6,6 +6,7 @@ import { MIGRATION_003_SQL } from './migration-003.js';
 import { MIGRATION_004_SQL } from './migration-004.js';
 import { MIGRATION_005_SQL } from './migration-005.js';
 import { MIGRATION_006_SQL } from './migration-006.js';
+import { MIGRATION_007_SQL } from './migration-007.js';
 import type { SqliteDatabase } from './sqlite.js';
 
 export interface Migration {
@@ -45,9 +46,14 @@ export const MIGRATIONS: readonly Migration[] = [
     name: 'sync_adapters_engram_migration',
     sql: MIGRATION_006_SQL,
   },
+  {
+    version: 7,
+    name: 'automation_work_queue',
+    sql: MIGRATION_007_SQL,
+  },
 ];
 
-export const LATEST_SCHEMA_VERSION = 6;
+export const LATEST_SCHEMA_VERSION = 7;
 
 export function migrationChecksum(sql: string): string {
   return createHash('sha256').update(sql, 'utf8').digest('hex');
