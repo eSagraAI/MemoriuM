@@ -27,6 +27,10 @@ Todos los cambios relevantes se documentan aquí. Formato basado en [Keep a Chan
   - CLI `memorium automation status|inbox|run|policy` (`run --dry-run`, `--queue`, `--max-items`, `--loop --interval` como worker local con parada limpia SIGINT/SIGTERM); `automation policy --set` auditado; servidor selfhost con mantenimiento periódico `MEMORIUM_AUTOMATION_INTERVAL_SECONDS` (60 s por defecto, 0 desactiva) y guard single-flight; dashboard mínimo en Sistema (estado, preset, conteos, botón ejecutar, activar/desactivar).
   - Tests reales nuevos (`packages/core/test/automation-core.test.ts`, `tests/api-automation.test.ts`, `tests/automation-e2e.test.ts`) de presets/validación, dry-run/dedupe, audit/ledger, PII+secretos, RBAC/scopes/proyecto, leases/expiración/carreras, confianza, idempotencia, modo human, disabled, needs_human/max_claims, conflictos y `take_remote`, review_due/drafts/relaciones/skills, REST/MCP HTTP/stdio, timer real y worker/hook; tests existentes actualizados a schema v7 y perfiles 38/64. Documentación: [docs/automation.md](docs/automation.md), READMEs EN/ES/PT-BR/ZH-CN, administración, selfhost, dashboard, quickstart, upgrade/rollback y contrato MCP.
 
+### Corregido
+
+- **Último `owner` protegido:** crear un token o cambiar un membership para degradar al último `owner` de un workspace se rechaza ahora en el núcleo y la API, igual que eliminarlo; añade otro `owner` antes de cambiar el rol.
+
 ## [1.0.0] - 2026-12-27
 
 Primera versión estable de MemoriuM: memoria persistente local-first y selfhosted para agentes de IA vía MCP.

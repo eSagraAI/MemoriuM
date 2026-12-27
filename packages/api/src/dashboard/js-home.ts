@@ -29,7 +29,9 @@ async function viewToday(route, seq) {
   const lede = missing ? t('Puede que cambiara de nombre. Elige otro proyecto arriba para seguir.')
     : !totals.observations ? t('Guarda la primera memoria o conecta un agente con "memorium setup". Todo se queda en este equipo.')
     : [state.project ? tn(totals.observations, t('Una memoria en {project}.', { project: state.project }), t('{n} memorias en {project}.', { n: fmtNumber(totals.observations), project: state.project }))
-        : t('{n} memorias en {m} proyectos.', { n: fmtNumber(totals.observations), m: fmtNumber(totals.projects) }),
+        : Number(totals.projects) === 1
+          ? tn(totals.observations, t('{n} memoria en un proyecto.', { n: fmtNumber(totals.observations) }), t('{n} memorias en un proyecto.', { n: fmtNumber(totals.observations) }))
+          : tn(totals.observations, t('{n} memoria en {m} proyectos.', { n: fmtNumber(totals.observations), m: fmtNumber(totals.projects) }), t('{n} memorias en {m} proyectos.', { n: fmtNumber(totals.observations), m: fmtNumber(totals.projects) })),
       ' ', saved ? tn(saved, t('Una guardada en las últimas 24 horas.'), t('{n} guardadas en las últimas 24 horas.', { n: fmtNumber(saved) })) : t('Nada nuevo en las últimas 24 horas.')];
   const hero = el('header', { class: 'hero' },
     el('div', null, el('h1', { class: 'display', text: headline }), el('p', { class: 'lede' }, lede)),
