@@ -113,7 +113,8 @@ async function viewPrivacy(route, seq) {
       onSubmit: async function () {
         if (!subjectInput.value.trim()) throw new Error(t('Introduce un sujeto.'));
         const dryRun = dryRunMode;
-        if (!dryRun && confirmInput.value.trim() !== 'FORGET') {
+        const confirmation = confirmInput.value.trim();
+        if (!dryRun && confirmation !== 'FORGET') {
           throw new Error(t('Escribe FORGET para confirmar la purga real.'));
         }
         const result = await api('/api/v1/privacy/forget-subject', { method: 'POST', body: { subject: subjectInput.value.trim(), dry_run: dryRun } });

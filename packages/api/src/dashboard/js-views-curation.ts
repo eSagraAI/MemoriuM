@@ -82,7 +82,7 @@ function skillCreateForm(prefill) {
       };
       if (slugInput.value.trim()) body.slug = slugInput.value.trim();
       if (summaryInput.value.trim()) body.summary = summaryInput.value.trim();
-      if (projectField.value.trim()) body.project = projectField.value.trim();
+      body.project = projectField.value.trim() || state.project || (state.projects[0] ? state.projects[0].name : 'general');
       const result = await api('/api/v1/skills', { method: 'POST', body: body });
       showToast(t('Skill creada') + ' · ' + result.skill.name, 'ok');
       navigate(skillHref(result.skill.id));
