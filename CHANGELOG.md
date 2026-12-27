@@ -4,8 +4,14 @@ Todos los cambios relevantes se documentan aquí. Formato basado en [Keep a Chan
 
 ## [Unreleased]
 
+### Cambiado
+
+- **Panel local rediseñado (`/dashboard`):** identidad propia (cada memoria es una línea de un espectro y el ámbar marca solo lo que te necesita) y cinco secciones: Hoy, Bandeja, Memoria, Skills y reglas, y Sistema. La portada muestra las decisiones pendientes; la bandeja reúne las nueve colas con contexto, reserva y decisión; la automatización tiene su propia vista. Paleta de comandos, atajos, tema claro/oscuro/automático, móvil y español/inglés completos. Se conservan todas las funciones y las rutas anteriores, sin dependencias nuevas ni cambios de permisos. Guía: [docs/dashboard.md](docs/dashboard.md).
+- `GET /favicon.ico` devuelve la marca de MemoriuM en SVG en lugar de `204`.
+
 ### Añadido
 
+- **Contexto de una tarea por REST:** `GET /api/v1/work/items/:queue/:id/context`, solo lectura y redactado, con los mismos datos, roles y alcances que `work_inspect`; snapshot `docs/protocol/openapi-v1.json` regenerado.
 - **Dashboard integrado (`memorium dashboard` / `memorium --dashboard`):** SPA vanilla autocontenida servida por el Fastify propio en `/dashboard` (+ `/dashboard.css`, `/dashboard.js`), sin CDN ni recursos externos, CSP estricta, CSRF double-submit, sin `innerHTML`/`eval` ni tokens en HTML/localStorage. Vistas: resumen con métricas reales y actividad (7/30/90 días), observaciones (FTS/híbrido, filtros, orden, paginación, crear/editar con lock optimista, historial, relaciones, pin, soft/hard delete), grafo SVG de relaciones, sesiones y finalización, proyectos/alias, prompts con política, revisión, skills (test, outcomes, promoción, deprecación, candidatos), contextos, reglas/evaluación/journal, conflictos (juzgar, comparar, consolidar con preview+fingerprint), aprobaciones, privacidad (redact/keep/suppress, dry-run/forget-subject), sync, ledger, auditoría, sistema (health, backup cifrado, ajustes, export/import, tokens/miembros/bootstrap, repair, embeddings, Obsidian, MCP, métricas), búsqueda y asistencia; i18n ES/EN, tema claro/oscuro, paleta de comandos y atajos, responsive y accesible.
 - **API agregada del dashboard:** `GET /api/v1/dashboard/overview`, `GET /api/v1/dashboard/observations`, `GET /api/v1/dashboard/sessions`, `GET /api/v1/dashboard/sessions/:id`, `GET /api/v1/dashboard/prompts`, `DELETE /api/v1/dashboard/prompts/:id`, `POST /api/v1/dashboard/backup`, `POST /api/v1/observations/:id/pin`; actualizado el snapshot `docs/protocol/openapi-v1.json`.
 - **Sesión local de loopback:** `memorium dashboard` emite una sesión de UI real (misma tabla/cookies/CSRF/auditoría) con rol `owner` del workspace personal; solo con host, Host header e IP remota loopback, con `--no-auth` o host no-loopback se exige token/bootstrap; `--open`/`--no-open`, `--project`, `--workspace`, `--port` (errores estructurados si ocupado), `--json` y parada limpia con Ctrl+C.

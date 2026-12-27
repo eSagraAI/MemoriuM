@@ -143,11 +143,12 @@ memorium automation run --loop --interval 60 --json
   - `POST /api/v1/automation/run` (owner/approver; `{dry_run?, queues?, max_items?}`)
   - `GET /api/v1/work/inbox` (`queues`, `project`, `limit`)
   - `GET /api/v1/work/items/:queue/:id`
+  - `GET /api/v1/work/items/:queue/:id/context` (solo lectura y redactado; mismos datos que `work_inspect`; `404` si la tarea está cerrada o fuera de tu alcance)
   - `POST /api/v1/work/items/:queue/:id/claim`
   - `POST /api/v1/work/items/:queue/:id/release`
   - `POST /api/v1/work/items/:queue/:id/resolve` (campos snake_case: `action`, `lease_token`, `reason`, `evidence`, `confidence`, `relation`, `outcome`, `source`, `client_request_id`)
   - CSRF se exige en sesiones; tokens Bearer aplican rol/scopes/proyectos y bloquean `reader` en mutaciones. Las sesiones de UI usan vista `human` (pueden resolver categorías `human` y `needs_human`); los tokens usan vista `agent`.
-- Dashboard: la vista **Sistema** incluye una tarjeta *Automatización* con preset/versión, enabled, conteos por cola, modos por categoría, última pasada, botón *Ejecutar automatización* (owner/approver), *Activar/Desactivar* y selector de preset (owner). No amplía permisos: todo pasa por REST/RBAC.
+- Dashboard: la sección **Bandeja** reúne las tareas pendientes con su contexto, su reserva y su decisión, y **Automatización** muestra preset, modos por categoría, últimas pasadas y decisiones, con *Ejecutar* (owner/approver), activar o desactivar y cambio de preset (owner). No amplía permisos: todo pasa por REST/RBAC.
 - **Trabajo fuera de la bandeja (deliberadamente):** writebacks de Obsidian pendientes de revisión humana, rollback de batches de importación/migración, prompts, hard delete/forget, administración de tokens/members/workspaces y conflictos `skill_approved_conflict` siguen sus flujos explícitos (aprobaciones/revisión/CLI owner). Los conflictos de sync `identity_collision` y `skill_approved_conflict` quedan para agente/humano con aprobador mediante los endpoints existentes.
 
 Ejemplos selfhost:

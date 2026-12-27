@@ -4,7 +4,7 @@
 - **Scope:** local integrated dashboard served by MemoriuM's own Fastify server (`packages/api`) and CLI (`memorium dashboard` / `memorium --dashboard`).
 - **References:** [README](../README.md) · [quickstart](quickstart.md) · [self-hosting](selfhost.md) · [administration](administration.md) · [backup and restore](backup-restore.md) · [security hardening](security-hardening.md) · [OpenAPI v1](protocol/openapi-v1.json).
 
-MemoriuM includes a local, integrated dashboard for curating observations, sessions, skills, contexts, decision rules, conflicts, approvals, privacy reviews, sync, audit and backups. It is served by the same Fastify server and uses the same `@memorium/core` services as the REST API and MCP server: there is no duplicated business logic in the browser and no path that bypasses RBAC, privacy boundaries, approval gates, audit logging or encryption. The System view includes a minimal **Automation** card (preset/version, enabled, queue counts, per-category modes, last run, run/enable/preset controls) backed by `/api/v1/automation/*`; full work-queue operations and policies are documented in [automation.md](automation.md).
+MemoriuM includes a local, integrated dashboard for curating observations, sessions, skills, contexts, decision rules, conflicts, approvals, privacy reviews, sync, audit and backups. It is served by the same Fastify server and uses the same `@memorium/core` services as the REST API and MCP server: there is no duplicated business logic in the browser and no path that bypasses RBAC, privacy boundaries, approval gates, audit logging or encryption. Pending work and the **Automation** controls live in the Inbox section; queues and policies are documented in [automation.md](automation.md).
 
 The browser application is a self-contained vanilla JavaScript SPA (no frameworks, no CDN, no external fonts or images, no telemetry) served from `/dashboard`, `/dashboard.css` and `/dashboard.js`. It uses hash routes such as `#/observations/obs_…`, `#/skills/skl_…`, `#/sessions/ses_…`, `#/system` and `#/conflicts` so views can be bookmarked or shared locally.
 
@@ -137,37 +137,64 @@ Token scopes (`scopes.scopes`, `scopes.projects`, `scopes.profile`, `scopes.tool
 
 ## Feature guide
 
+The interface has five sections. Each one groups its views in tabs, and every earlier hash route still works.
+
+### Today
+
 | View | Route | What you can do |
 | --- | --- | --- |
-| Overview | `#/overview` | Real metrics from SQLite and `ledger_events`: totals, type/scope/status distribution, projects, top tags, 7/30/90-day activity chart and 24h/7d/30d windows, queues, weak topics, recent metadata-only events, backup health. |
-| Observations | `#/observations` | FTS5/hybrid search with honest no-match, filters (project, type, scope, status, freshness, tag, sort, limit, offset/pagination), create observations, inspect detail. |
-| Observation detail | `#/observations/obs_…` | Full content, trust/injection/freshness metadata, version history, relations, pin/unpin, edit with optimistic lock (`expected_revision`) and reason, confirm freshness, approve, privacy scan, soft delete, owner hard delete with typed ID confirmation. |
-| Graph | `#/graph` | Deterministic SVG graph of visible observations and relations/conflicts, legend, relation filter, accessible node list and edge list. |
-| Sessions | `#/sessions`, `#/sessions/ses_…` | Session timeline, start/end/finalize, structured summary, linked observations, project handoffs, ledger events, finalization journal. Closing without finalizing is warned (such sessions cannot be finalized later; resume instead). |
-| Projects | `#/projects` | Per-project counts, freshness/pinned/archived metrics, filter observations, start an observation in a project, add project aliases. |
-| Prompts | `#/prompts` | Policy-aware listing of opt-in, redacted prompts; owner hard delete with audit; explicit policy state when blocked. Hidden for non-governance roles. |
-| Review | `#/review` | Overdue approved observations and drafts; confirm/approve/archive (archive is reversible; nothing is auto-deleted). |
-| Skills | `#/skills`, `#/skills/skl_…` | Search/filter, create drafts, inspect trigger/steps/checks/why/freshness/outcomes/history, deterministic test, report outcomes, promote with gate feedback, deprecate/archive, skill candidate triage (dismiss/create draft). |
-| Contexts | `#/contexts` | Versioned project contexts (goals, conventions, constraints, references), edit with optimistic version, history, soft delete with reason, approval-aware save feedback. |
-| Rules | `#/decisions` | IF/THEN decision rules (`apply|ask|refresh`, priority, tags, skill link), approve/deprecate, evaluate situations against approved rules, decision journal (hashes only). |
-| Conflicts | `#/conflicts` | `conflicts_with` relations and pending judgments; judge (relation, confidence, reason, evidence), compare, consolidate with preview + fingerprint and explicit confirmation. |
-| Approvals | `#/approvals` | Owner/approver queue; approve/reject with reason; payload inspection. |
-| Privacy | `#/privacy` | Redacted preview reviews; redact/keep/suppress with reason; scan observation/skill; `forget-subject` dry run and confirmed purge with counts. |
-| Sync | `#/sync` | Sync status, manifest/chunk/queue counters, targets, conflicts with `keep_local|take_remote|dismissed` resolution, offline queue, import batches and owner rollback of Engram batches, server pull inspection. |
-| Ledger | `#/ledger` | Owner/approver append-only event log with filters and metadata (no content). |
-| Audit | `#/audit` | Owner/approver hash-chained audit log with chain verification status and payload inspection. |
-| System | `#/system` | Health checks, backup status and creation, workspace/session details and owner settings editor, diagnostics, export JSON, owner import, tokens/memberships/bootstrap management, repair preview/apply, local embeddings status/reindex, Obsidian status, MCP profile, k-anonymized team metrics. |
-| Search | `#/search` | Lexical/hybrid search with mode, type/status/scope filters, honest no-match and suggested queries, relation annotations. |
-| Assist | `#/assist` | Budgeted assistance context (`start|stuck|workflow`), skills/handoffs/observations/project context, UTF-8-safe truncation, no-match honesty. |
+| Today | `#/overview` | See how many decisions wait for you, the spectrum of your latest memories (one line per memory, amber when it needs review), the first pending items, recent memories, what automation did, open sessions and any health or backup warning. |
 
-Platform-wide UI features:
+### Inbox
 
-- Sidebar navigation with live counts; global project selector persisted locally.
-- Command palette (`Ctrl/Cmd+K`) for sections, projects and actions.
-- Keyboard shortcuts: `/` focus search, `n` new observation, `r` refresh view, `?` shortcut help, `Esc` close dialogs.
-- Spanish (primary) and English UI toggle; light/dark/auto theme toggle; both stored in `localStorage` under `memorium.dashboard.lang`, `memorium.dashboard.theme` and `memorium.dashboard.project`.
-- Accessible landmarks, skip link, focus-visible styles, labelled controls, `aria-current`, `aria-live` status/toasts, dialog semantics, responsive layout down to phone widths, reduced-motion support, print styles, and text-only rendering of all server data.
-- Loading, empty and structured error states for every view, with retry buttons.
+| View | Route | What you can do |
+| --- | --- | --- |
+| Pending | `#/inbox`, `#/inbox/<queue>/<id>` | One list for the nine work queues. Each item shows the redacted context, the reason it is there and the policy that applies. Reserving, deciding and handing back use the same leases, confidence thresholds and roles as agents. |
+| Automation | `#/automation` | Turn automation on or off, choose the preset, see the mode of each category, preview a run, run it and read the latest runs and decisions. |
+| Approvals | `#/approvals` | Owner/approver queue; approve or reject (a reason is required to reject), with the payload in view. |
+| Privacy | `#/privacy` | Redacted preview reviews; redact, keep or suppress; scan an observation or skill; `forget-subject` dry run and confirmed purge with counts. |
+| Conflicts | `#/conflicts` | Judge a relation (type, confidence, reason, evidence), compare two memories, merge them with preview, fingerprint and explicit confirmation. |
+| Review | `#/review` | Overdue approved observations and drafts; confirm, approve or archive. Archiving is reversible and nothing is deleted automatically. |
+
+### Memory
+
+| View | Route | What you can do |
+| --- | --- | --- |
+| Memories | `#/observations`, `#/observations/obs_…` | Search (lexical or hybrid) and filter next to the open memory: content, trust and freshness, history, relations, pin, edit with optimistic lock and reason, confirm, approve, scan, soft delete and owner hard delete with typed ID. `#/search` opens this view. |
+| Sessions | `#/sessions`, `#/sessions/ses_…` | Start, end and finalize; structured summary, linked memories, handoffs, ledger events and finalization journal. Closing without finalizing is warned. |
+| Projects | `#/projects` | Per-project counts, filter the panel by a project, add aliases. |
+| Graph | `#/graph` | Map of visible memories and relations with zoom, relation filter and an equivalent list for keyboard and screen readers. |
+| Prompts | `#/prompts` | Opt-in, redacted prompts when policy allows; owner hard delete with audit. |
+| Assistance | `#/assist` | The same budgeted context an agent receives (`start|stuck|workflow`). |
+
+### Skills and rules
+
+| View | Route | What you can do |
+| --- | --- | --- |
+| Skills | `#/skills`, `#/skills/skl_…` | Search, create drafts, read trigger, steps, checks and why, test, report outcomes, promote with gate feedback, retire, and triage skill candidates. |
+| Contexts | `#/contexts` | Versioned project contexts with history, optimistic version and soft delete with reason. |
+| Rules | `#/decisions` | IF/THEN rules (`apply|ask|refresh`), approve or retire, evaluate a situation, decision journal (hashes only). |
+
+### System
+
+| View | Route | What you can do |
+| --- | --- | --- |
+| Status | `#/system` | Health checks, activity for 7, 30 or 90 days, totals and k-anonymized team metrics. |
+| Sync | `#/sync` | Sync status, targets, offline queue, conflicts with `keep_local|take_remote|dismissed`, pull inspection, import batches and owner rollback. |
+| Activity | `#/ledger` | Append-only event log with filters and metadata (no content). |
+| Audit | `#/audit` | Hash-chained audit log with chain verification. |
+| Access | `#/access` | Owner management of tokens, memberships and bootstrap tokens. A new token is shown once. |
+| Data | `#/data` | Encrypted backup, JSON export, import, repair preview and apply. Import is meant for an empty MemoriuM: the server rejects it when data already exists. |
+| Settings | `#/settings` | Language, theme and session details; workspace policies, local embeddings, Obsidian status and MCP profile. |
+
+Across the panel:
+
+- Navigation at the top on wide screens and at the bottom on phones, with the number of pending decisions; the project selector is stored locally.
+- Command palette (`Ctrl/Cmd+K`) to search memories, open a view, change project or run an action.
+- Keyboard: `/` search in the page, `N` new memory, `J`/`K` next and previous item, `G` then `H`, `B`, `M`, `S` or `A` to change section, `R` refresh, `Ctrl/Cmd+Enter` save the open form, `?` help, `Esc` close.
+- Spanish (primary) and English; light, dark and automatic theme. Both are stored in `localStorage` under `memorium.dashboard.lang`, `memorium.dashboard.theme` and `memorium.dashboard.project`.
+- Landmarks, skip link, visible focus, labelled controls, `aria-current`, live status messages, native dialogs, layouts from phone to wide screens, reduced motion, forced colors, and text-only rendering of all server data.
+- Loading, empty and error states in every view, with a retry button.
 
 ## API endpoints added for the dashboard
 
@@ -183,8 +210,9 @@ All `/api/v1` routes return `{ ok: true, data }` or `{ ok: false, error: { code,
 | `DELETE /api/v1/dashboard/prompts/:id` | `owner` | Hard-deletes a prompt when policy allows; audited as `prompt.delete` with content hash (never content). |
 | `POST /api/v1/dashboard/backup` | `owner` | Creates a verified encrypted local backup from `{ passphrase }` in the body; audited as `backup.create`. |
 | `POST /api/v1/observations/:id/pin` | `owner`, `approver`, `member` | Pins/unpins an observation locally (`{ pinned: boolean }`), incrementing its revision. |
+| `GET /api/v1/work/items/:queue/:id/context` | `owner`, `approver`, `member`, `reader` | Read-only, redacted context of an open inbox item (item, policy, context), the same data as the MCP tool `work_inspect`. Returns `404` when the item is closed or outside the caller's queues, scopes or projects. |
 
-Non-API asset routes (not part of OpenAPI): `GET /dashboard`, `GET /dashboard/`, `GET /dashboard.css`, `GET /dashboard.js`, `GET /favicon.ico` (204). The existing `/`, `/ui.css` and `/ui.js` static curation UI from `memorium serve` remains unchanged.
+Non-API asset routes (not part of OpenAPI): `GET /dashboard`, `GET /dashboard/`, `GET /dashboard.css`, `GET /dashboard.js`, `GET /favicon.ico` (the MemoriuM mark as SVG). The existing `/`, `/ui.css` and `/ui.js` static curation UI from `memorium serve` remains unchanged.
 
 The 25 existing REST areas (observations, search, assist, context, timeline, projects, sessions, skills, skills-candidates, ledger, stats, export, import, sync, migrations, repair, contexts, decision-rules/decisions, conflicts/relations/consolidate, embeddings, obsidian, reviews, approvals, privacy, audit, metrics, workspaces, tokens, memberships, mcp-profile, me, health, auth) are reused without duplicating their logic.
 
@@ -205,15 +233,16 @@ No API token, bootstrap token, backup passphrase or observation content is writt
 
 Deterministic tests:
 
-- `tests/api-dashboard.test.ts`: strict CSP/headers, cookie attributes, no secrets in HTML, no external resources or DOM XSS sinks in JS/CSS, Host anti-DNS-rebinding, trust-proxy remote IP not receiving a session, loopback local session + CSRF, overview/browse metrics and filters, project-scoped token isolation, RBAC per role, prompts local vs shared policy, session list/detail/finalize, XSS payloads rendered as data, backup passphrase validation/no echo/encryption/audit, non-loopback downgrade, unknown workspace.
+- `tests/api-dashboard.test.ts`: English translation of every interface text, strict CSP/headers, cookie attributes, no secrets in HTML, no external resources or DOM XSS sinks in JS/CSS, Host anti-DNS-rebinding, trust-proxy remote IP not receiving a session, loopback local session + CSRF, overview/browse metrics and filters, project-scoped token isolation, RBAC per role, prompts local vs shared policy, session list/detail/finalize, XSS payloads rendered as data, backup passphrase validation/no echo/encryption/audit, non-loopback downgrade, unknown workspace.
 - `tests/cli-dashboard.test.ts`: `dashboard` and `--dashboard` startup on ephemeral ports, project cookie, help, clean shutdown, `--no-auth` bootstrap login, busy port structured error, flag/workspace validation.
+- `tests/api-automation.test.ts`: work inbox, item context, leases, roles and scopes over REST and MCP.
 - `tests/contract-openapi.test.ts`: verifies the OpenAPI snapshot includes every `/api/v1` route and is in sync.
 
 ```bash
 pnpm build
 pnpm typecheck
 pnpm lint
-pnpm vitest run tests/api-dashboard.test.ts tests/cli-dashboard.test.ts tests/contract-openapi.test.ts
+pnpm vitest run tests/api-dashboard.test.ts tests/api-automation.test.ts tests/cli-dashboard.test.ts tests/contract-openapi.test.ts
 ```
 
 ## Troubleshooting
