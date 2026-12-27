@@ -117,11 +117,11 @@ export const EngramExportSchema = z
   .object({
     version: z.string().min(1),
     exported_at: z.string(),
-    sessions: z.array(EngramSessionSchema),
+    sessions: z.array(EngramSessionSchema).nullish().transform((value) => value ?? []),
     observations: z.array(EngramObservationSchema),
-    prompts: z.array(EngramPromptSchema).optional().default([]),
-    relations: z.array(EngramRelationSchema).optional().default([]),
-    prompt_tombstones: z.array(EngramPromptTombstoneSchema).optional().default([]),
+    prompts: z.array(EngramPromptSchema).nullish().transform((value) => value ?? []),
+    relations: z.array(EngramRelationSchema).nullish().transform((value) => value ?? []),
+    prompt_tombstones: z.array(EngramPromptTombstoneSchema).nullish().transform((value) => value ?? []),
   })
   .strict();
 
