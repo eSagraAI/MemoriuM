@@ -257,7 +257,7 @@ por defecto es loopback 127.0.0.1.`,
        [--project <nombre>] [--workspace <slug>] [--no-auth] [--data-dir ruta] [--json]
        (también: memorium --dashboard [opciones])
 
-Abre el dashboard integrado servido por el propio Fastify de Memorium con los
+Abre el dashboard integrado servido por el propio Fastify de MemoriuM con los
 servicios reales de @memorium/core (RBAC, privacidad, aprobaciones, auditoría).
 En loopback (127.0.0.1, localhost, ::1) emite automáticamente una sesión de UI
 local con rol owner del workspace personal; --no-auth lo desactiva y exige
@@ -2373,7 +2373,7 @@ async function cmdDashboard(args: string[], io: CliIO): Promise<number> {
   } else {
     io.stdout(
       [
-        `Dashboard Memorium: ${dashboardUrl}`,
+        `Dashboard MemoriuM: ${dashboardUrl}`,
         `API local: ${server.url}/api/v1`,
         dashboardLocalAuth
           ? 'Autenticación local automática en loopback (sesión de UI con rol owner del workspace local).'

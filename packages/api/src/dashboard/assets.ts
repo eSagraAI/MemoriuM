@@ -4,8 +4,8 @@ export const DASHBOARD_HTML = `<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta name="description" content="Dashboard local integrado de Memorium">
-  <title>Memorium · Dashboard</title>
+  <meta name="description" content="Dashboard local integrado de MemoriuM">
+  <title>MemoriuM · Dashboard</title>
   <link rel="icon" href="/favicon.ico">
   <link rel="stylesheet" href="/dashboard.css">
   <script src="/dashboard.js" defer></script>
@@ -17,7 +17,7 @@ export const DASHBOARD_HTML = `<!doctype html>
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">M</span>
         <span class="brand-text">
-          <strong>Memorium</strong>
+          <strong>MemoriuM</strong>
           <small id="brand-sub">Dashboard local</small>
         </span>
       </div>
@@ -72,7 +72,7 @@ export const DASHBOARD_HTML = `<!doctype html>
       <div class="palette-foot"><kbd>↑</kbd><kbd>↓</kbd> mover · <kbd>Enter</kbd> abrir · <kbd>Esc</kbd> cerrar</div>
     </div>
   </dialog>
-  <noscript><p class="noscript">El dashboard de Memorium necesita JavaScript para funcionar.</p></noscript>
+  <noscript><p class="noscript">El dashboard de MemoriuM necesita JavaScript para funcionar.</p></noscript>
 </body>
 </html>
 `;

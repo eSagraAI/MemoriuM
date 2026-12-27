@@ -316,6 +316,7 @@ export interface MemoryRepository {
 
   insertLedgerEvent(row: LedgerEventRow): void;
   listLedgerEvents(workspaceId: string, limit: number): LedgerEventRow[];
+  listLedgerEventsBySession(workspaceId: string, sessionId: string, limit: number): LedgerEventRow[];
 
   insertSkill(row: SkillRow): void;
   updateSkill(row: SkillRow): void;

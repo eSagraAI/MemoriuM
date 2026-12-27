@@ -14,6 +14,7 @@ import {
   createBackup,
   databasePathForDataDir,
   DEFAULT_SETTINGS,
+  DEFAULT_WORKSPACE_SLUG,
   ensurePrivateDir,
   evaluateBackupHealth,
   ensurePrivateFile,
@@ -104,6 +105,11 @@ export function isLoopbackHost(host: string): boolean {
   );
 }
 
+function isLoopbackIpv4(host: string): boolean {
+  const match = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  return match !== null && match.slice(1).every((part) => Number(part) <= 255);
+}
+
 function isLoopbackAddress(address: string | undefined): boolean {
   if (!address) return false;
   let normalized = address.trim().toLowerCase();
@@ -112,30 +118,73 @@ function isLoopbackAddress(address: string | undefined): boolean {
     normalized === '::1' ||
     normalized === 'localhost' ||
     normalized === '0:0:0:0:0:0:0:1' ||
-    normalized === '127.0.0.1' ||
-    normalized.startsWith('127.')
+    isLoopbackIpv4(normalized)
   );
 }
 
 function hostHeaderIsLoopback(hostHeader: string | undefined): boolean {
-  if (!hostHeader) return true;
+  if (!hostHeader) return false;
   let host = hostHeader.trim().toLowerCase();
   if (host.startsWith('[')) {
     const end = host.indexOf(']');
-    host = end > 0 ? host.slice(1, end) : host;
+    if (end <= 1) return false;
+    const rest = host.slice(end + 1);
+    if (rest !== '' && !/^:\d{1,5}$/.test(rest)) return false;
+    host = host.slice(1, end);
   } else {
-    const firstColon = host.indexOf(':');
-    if (firstColon !== -1 && host.indexOf(':', firstColon + 1) === -1) {
-      host = host.slice(0, firstColon);
+    const colon = host.indexOf(':');
+    if (colon !== -1) {
+      if (host.indexOf(':', colon + 1) !== -1) return false;
+      const port = host.slice(colon + 1);
+      if (!/^\d{1,5}$/.test(port) || Number(port) > 65535) return false;
+      host = host.slice(0, colon);
     }
   }
   return (
     host === 'localhost' ||
-    host === '127.0.0.1' ||
-    host.startsWith('127.') ||
+    isLoopbackIpv4(host) ||
     host === '::1' ||
     host === '0:0:0:0:0:0:0:1'
   );
+}
+
+function splitQueryList(value: unknown): string[] {
+  const parts = Array.isArray(value) ? value : [value];
+  return parts
+    .flatMap((part) => (typeof part === 'string' ? part.split(',') : []))
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+}
+
+function hasForwardingHeaders(request: FastifyRequest): boolean {
+  return (
+    request.headers['x-forwarded-for'] !== undefined ||
+    request.headers['x-forwarded-host'] !== undefined ||
+    request.headers['x-forwarded-proto'] !== undefined ||
+    request.headers['x-real-ip'] !== undefined ||
+    request.headers.forwarded !== undefined
+  );
+}
+
+function isCrossSiteRequest(request: FastifyRequest): boolean {
+  const site = request.headers['sec-fetch-site'];
+  return typeof site === 'string' && site.length > 0 && site !== 'none' && site !== 'same-origin';
+}
+
+function rateLimitKeyForRequest(request: FastifyRequest, trustProxy: boolean): string {
+  if (!trustProxy) return request.raw.socket?.remoteAddress ?? request.ip;
+  // Con trustProxy, el cliente puede anteponer entradas falsas a X-Forwarded-For.
+  // La última entrada es la añadida por el proxy más cercano (o la real si sobrescribe).
+  const forwarded = request.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string') {
+    const parts = forwarded
+      .split(',')
+      .map((part) => part.trim())
+      .filter((part) => part.length > 0);
+    const rightmost = parts[parts.length - 1];
+    if (rightmost) return rightmost;
+  }
+  return request.raw.socket?.remoteAddress ?? request.ip;
 }
 
 export interface HttpRouteDescriptor {
@@ -614,6 +663,7 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
   if (
     localDashboard &&
     config.dashboardWorkspace !== undefined &&
+    config.dashboardWorkspace !== DEFAULT_WORKSPACE_SLUG &&
     !repo.getWorkspaceBySlug(config.dashboardWorkspace)
   ) {
     db.close();
@@ -696,6 +746,7 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
   // Security headers, CORS allowlist, preflight and rate limit.
   app.addHook('onRequest', async (request, reply) => {
     for (const [key, value] of Object.entries(SECURITY_HEADERS)) reply.header(key, value);
+    if (request.url.startsWith('/api/v1/')) reply.header('cache-control', 'no-store');
     // Anti DNS-rebinding para el dashboard local: sólo Host loopback.
     if (localDashboard && !hostHeaderIsLoopback(request.headers.host)) {
       return reply.code(403).send(
@@ -728,8 +779,8 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
     }
     // Public health is cached and probe-free; it stays exempt from the general API rate limit.
     if (request.url === '/health' || request.url.startsWith('/health?')) return;
-    // Rate limit by socket/trusted-proxy IP only; unverified Authorization headers must not mint buckets.
-    const key = request.ip;
+    // Rate limit by socket/rightmost trusted-proxy address only; unverified Authorization headers must not mint buckets.
+    const key = rateLimitKeyForRequest(request, config.trustProxy);
     const nowMs = Date.now();
     const windowStart = nowMs - 60_000;
     const bucket = (rateBuckets.get(key) ?? []).filter((ts) => ts > windowStart);
@@ -898,31 +949,43 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
 
   // ── Integrated local dashboard ──────────────────────────────────────────
 
+  let dashboardProjectPending = config.dashboardProject !== undefined;
   const serveDashboardHtml = async (request: FastifyRequest, reply: FastifyReply): Promise<string> => {
     const socketAddress = request.raw.socket?.remoteAddress;
     const requestIsLoopback =
-      isLoopbackAddress(request.ip) && (socketAddress === undefined ? true : isLoopbackAddress(socketAddress));
-    if (localDashboard && requestIsLoopback) {
+      socketAddress !== undefined &&
+      isLoopbackAddress(socketAddress) &&
+      isLoopbackAddress(request.ip) &&
+      !hasForwardingHeaders(request);
+    if (localDashboard && requestIsLoopback && !isCrossSiteRequest(request)) {
       // Loopback únicamente (config.dashboardLocalAuth ya exige host loopback; el Host
-      // y la dirección remota también deben ser loopback). Emite una sesión real de UI
-      // — misma que bootstrap/login — si no hay una válida, para que /api/v1/* pase
-      // por el RBAC habitual (rol owner de la membership local).
+      // y la dirección remota también deben ser loopback, sin cabeceras de proxy).
+      // Emite una sesión real de UI — misma que bootstrap/login — si no hay una del
+      // workspace configurado con rol owner; /api/v1/* pasa por el RBAC habitual.
       const cookies = parseCookies(request.headers.cookie);
-      let hasValidSession = false;
+      let existingAuth: AuthContext | null = null;
       if (cookies.memorium_session) {
         try {
-          new GovernanceService({
+          existingAuth = new GovernanceService({
             repository: repo,
             dataDir: config.dataDir,
             env,
             now: nowFn,
           }).resolveRequestAuth({ sessionToken: cookies.memorium_session }, { mutating: false });
-          hasValidSession = true;
         } catch {
-          hasValidSession = false;
+          existingAuth = null;
         }
       }
-      if (!hasValidSession) {
+      const desiredWorkspaceSlug =
+        config.dashboardWorkspace ??
+        (repo.getWorkspaceBySlug(DEFAULT_WORKSPACE_SLUG)?.slug ??
+          repo.listWorkspaces()[0]?.slug ??
+          DEFAULT_WORKSPACE_SLUG);
+      const hasUsableSession =
+        existingAuth !== null &&
+        existingAuth.role === 'owner' &&
+        existingAuth.workspace.slug === desiredWorkspaceSlug;
+      if (!hasUsableSession) {
         const governance = new GovernanceService({
           repository: repo,
           localAdmin: true,
@@ -936,7 +999,7 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
         setSessionCookies(reply, issued);
       }
     }
-    if (config.dashboardProject) {
+    if (dashboardProjectPending && config.dashboardProject) {
       // Fastify acumula cabeceras set-cookie por llamada; no reemplazar el array previo.
       reply.header(
         'set-cookie',
@@ -946,6 +1009,7 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
           maxAgeSeconds: 3600,
         }),
       );
+      dashboardProjectPending = false;
     }
     reply.header('cache-control', 'no-store');
     reply.type('text/html; charset=utf-8');
@@ -1067,8 +1131,8 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
     if (query.project) assertProjectScope(auth, query.project, false);
     const allProjects =
       query.all_projects === 'true' ? true : query.all_projects === 'false' ? false : query.project === undefined;
-    const scopes = query.scopes?.split(',').filter((item) => item.length > 0);
-    const statuses = query.statuses?.split(',').filter((item) => item.length > 0);
+    const scopes = splitQueryList(query.scopes);
+    const statuses = splitQueryList(query.statuses);
     return {
       ok: true,
       data: makeServiceForAuth(auth).browseObservations({
@@ -1245,6 +1309,13 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
     assertHttpRole(['owner', 'approver', 'member'], auth, 'update observations');
     const params = request.params as { id: string };
     const body = withoutWorkspaceId(request.body);
+    if (body.clear_topic_key === true && body.topic_key !== undefined && body.topic_key !== null) {
+      throw new MemoriumError(
+        'invalid_argument',
+        'clear_topic_key cannot be combined with topic_key.',
+        'Provide topic_key to set it, or clear_topic_key=true to remove it.',
+      );
+    }
     const service = makeServiceForAuth(auth);
     return {
       ok: true,
@@ -1254,7 +1325,7 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
         ...(str(body.type) !== undefined ? { type: str(body.type) as never } : {}),
         ...(str(body.scope) !== undefined ? { scope: str(body.scope) as never } : {}),
         ...(str(body.topic_key) !== undefined ? { topicKey: str(body.topic_key) } : {}),
-        ...(body.clear_topic_key === true ? { clearTopicKey: true } : {}),
+        ...(body.clear_topic_key === true ? { topicKey: null } : {}),
         ...(strArray(body.tags) !== undefined ? { tags: strArray(body.tags) } : {}),
         ...(str(body.reason) !== undefined ? { reason: str(body.reason) } : {}),
         ...(num(body.expected_revision) !== undefined ? { expectedRevision: num(body.expected_revision) } : {}),

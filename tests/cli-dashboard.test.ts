@@ -149,6 +149,10 @@ describe('CLI dashboard (memorium dashboard / --dashboard)', () => {
     expect(setCookies.some((value) => value.startsWith('memorium_csrf='))).toBe(true);
     expect(setCookies.some((value) => value.startsWith('memorium_project=demo'))).toBe(true);
     const cookie = setCookies.map((value) => value.split(';')[0]).join('; ');
+    const reloaded = await fetch(`${base}/dashboard`, { headers: { cookie } });
+    expect(reloaded.status).toBe(200);
+    expect(reloaded.headers.getSetCookie().some((value) => value.startsWith('memorium_project='))).toBe(false);
+    expect(reloaded.headers.getSetCookie().some((value) => value.startsWith('memorium_session='))).toBe(false);
 
     const me = (await (await fetch(`${base}/api/v1/me`, { headers: { cookie } })).json()) as {
       ok: boolean;
@@ -175,6 +179,43 @@ describe('CLI dashboard (memorium dashboard / --dashboard)', () => {
     children.delete(started.child);
     await waitPortClosed(`${base}/dashboard`);
     expect(fs.existsSync(dataDir)).toBe(true);
+  });
+
+  it('emite una sesión local del workspace --workspace cuando la cookie existente es de otro workspace', async () => {
+    const dataDir = tempDir('memorium-cli-dash-ws-switch-');
+    const first = await startDashboard([
+      '--data-dir', dataDir, '--port', '0', '--no-open', '--json', '--no-auth',
+    ]);
+    const firstBase = String((first.json.data as Record<string, unknown>).url);
+    const bootToken = fileAsString(dataDir, 'bootstrap-token').trim();
+    const boot = await fetch(`${firstBase}/api/v1/auth/bootstrap`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token: bootToken }),
+    });
+    expect(boot.status).toBe(200);
+    const defaultCookie = boot.headers.getSetCookie().map((value) => value.split(';')[0]).join('; ');
+    await stopChild(first.child);
+    children.delete(first.child);
+
+    const second = await startDashboard([
+      '--data-dir', dataDir, '--port', '0', '--no-open', '--json', '--workspace', 'personal',
+    ]);
+    const secondBase = String((second.json.data as Record<string, unknown>).url);
+    const page = await fetch(`${secondBase}/dashboard`, { headers: { cookie: defaultCookie } });
+    expect(page.status).toBe(200);
+    const freshCookies = page.headers.getSetCookie();
+    expect(freshCookies.some((value) => value.startsWith('memorium_session='))).toBe(true);
+    const freshCookie = freshCookies.map((value) => value.split(';')[0]).join('; ');
+    const me = (await (await fetch(`${secondBase}/api/v1/me`, { headers: { cookie: freshCookie } })).json()) as {
+      ok: boolean;
+      data: { role: string; workspace: { slug: string } };
+    };
+    expect(me.ok).toBe(true);
+    expect(me.data.role).toBe('owner');
+    expect(me.data.workspace.slug).toBe('personal');
+    await stopChild(second.child);
+    children.delete(second.child);
   });
 
   it('acepta el alias --dashboard y la ayuda lista el comando', async () => {
@@ -204,6 +245,30 @@ describe('CLI dashboard (memorium dashboard / --dashboard)', () => {
     const helpViaHelp = runCli(['help', '--dashboard']);
     expect(helpViaHelp.status).toBe(0);
     expect(helpViaHelp.stdout).toContain('Uso: memorium dashboard');
+  });
+
+  it('acepta --workspace personal en un data dir vacío y lo crea al primer /dashboard', async () => {
+    const dataDir = tempDir('memorium-cli-dash-personal-');
+    const started = await startDashboard([
+      '--data-dir', dataDir, '--port', '0', '--no-open', '--json', '--workspace', 'personal',
+    ]);
+    const data = started.json.data as Record<string, unknown>;
+    expect(started.json.ok).toBe(true);
+    expect(data.workspace).toBe('personal');
+    const base = String(data.url);
+    const page = await fetch(`${base}/dashboard`);
+    expect(page.status).toBe(200);
+    const cookie = page.headers.getSetCookie().map((value) => value.split(';')[0]).join('; ');
+    expect(cookie).toContain('memorium_session=');
+    const me = (await (await fetch(`${base}/api/v1/me`, { headers: { cookie } })).json()) as {
+      ok: boolean;
+      data: { role: string; workspace: { slug: string } };
+    };
+    expect(me.ok).toBe(true);
+    expect(me.data.role).toBe('owner');
+    expect(me.data.workspace.slug).toBe('personal');
+    await stopChild(started.child);
+    children.delete(started.child);
   });
 
   it('--no-auth exige login real con bootstrap token y no emite sesión desde /dashboard', async () => {

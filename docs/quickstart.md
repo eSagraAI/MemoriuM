@@ -129,7 +129,7 @@ pnpm memorium --dashboard --no-open --json
 pnpm memorium dashboard --port 0 --project demo --no-auth
 ```
 
-En loopback (`127.0.0.1`, `localhost`, `::1`) `/dashboard` emite una sesión de UI real con rol `owner` sobre el workspace local (por defecto `personal`). Con `--no-auth` o en un host no-loopback se exige login por token de API o bootstrap; `memorium serve` sirve el mismo dashboard en `http://127.0.0.1:8787/dashboard` con la política de transporte compartido. El dashboard reutiliza la API real (`/api/v1/*`), CSP estricta, CSRF, RBAC, privacidad, aprobaciones, auditoría y backups cifrados (passphrase solo en el cuerpo de la petición). Guía completa, flags, API y modelo de seguridad: [dashboard.md](dashboard.md).
+En loopback (`127.0.0.1`, `localhost`, `::1`) `/dashboard` emite una sesión de UI real con rol `owner` sobre el workspace local seleccionado (por defecto `personal`, creado al primer uso; `--workspace personal` también funciona en un data dir vacío). Solo lo hace si el Host es loopback exacto, el socket es loopback y no hay cabeceras de proxy (`x-forwarded-for`, `forwarded`, `x-real-ip`); una petición cross-site tampoco la crea. Con `--no-auth`, cabeceras de proxy o en un host no-loopback se exige login por token de API o bootstrap; `memorium serve` sirve el mismo dashboard en `http://127.0.0.1:8787/dashboard` con la política de transporte compartido. El dashboard reutiliza la API real (`/api/v1/*`), CSP estricta, CSRF, RBAC, privacidad, aprobaciones, auditoría y backups cifrados (passphrase solo en el cuerpo de la petición). Guía completa, flags, API y modelo de seguridad: [dashboard.md](dashboard.md).
 
 ## 8. Buenas prácticas
 

@@ -30,6 +30,7 @@ export interface DashboardOverviewContext {
   projectMissing: boolean;
   scopes: Scope[] | null;
   allowedProjectIds: string[] | null;
+  actorId: string;
   localDevice: boolean;
   canGovernance: boolean;
   role: Role | null;
@@ -337,27 +338,29 @@ export function buildDashboardOverview(ctx: DashboardOverviewContext): Dashboard
     workspace.id,
   );
   const projects: DashboardProjectStat[] = [];
-  for (const row of projectRows) {
-    const id = String(row.id);
-    if (ctx.projectId && id !== ctx.projectId) continue;
-    if (ctx.allowedProjectIds !== null && !ctx.allowedProjectIds.includes(id)) continue;
-    const stat = projectStats.get(id) ?? {
-      id,
-      project: String(row.canonical_name),
-      archived: row.archived_at !== null && row.archived_at !== undefined,
-      total: 0,
-      approved: 0,
-      draft: 0,
-      archived_observations: 0,
-      needs_review: 0,
-      pinned: 0,
-      last_updated_at: null,
-    };
-    stat.project = String(row.canonical_name);
-    stat.archived = row.archived_at !== null && row.archived_at !== undefined;
-    projects.push(stat);
+  if (!ctx.projectMissing) {
+    for (const row of projectRows) {
+      const id = String(row.id);
+      if (ctx.projectId && id !== ctx.projectId) continue;
+      if (ctx.allowedProjectIds !== null && !ctx.allowedProjectIds.includes(id)) continue;
+      const stat = projectStats.get(id) ?? {
+        id,
+        project: String(row.canonical_name),
+        archived: row.archived_at !== null && row.archived_at !== undefined,
+        total: 0,
+        approved: 0,
+        draft: 0,
+        archived_observations: 0,
+        needs_review: 0,
+        pinned: 0,
+        last_updated_at: null,
+      };
+      stat.project = String(row.canonical_name);
+      stat.archived = row.archived_at !== null && row.archived_at !== undefined;
+      projects.push(stat);
+    }
+    projects.sort((a, b) => b.total - a.total || a.project.localeCompare(b.project));
   }
-  projects.sort((a, b) => b.total - a.total || a.project.localeCompare(b.project));
 
   const tagRows = ctx.projectMissing
     ? []
@@ -395,13 +398,15 @@ export function buildDashboardOverview(ctx: DashboardOverviewContext): Dashboard
     }
   }
   const ledgerWhere = ledgerClauses.join(' AND ');
-  const activityRows = db.all(
-    `SELECT substr(ts, 1, 10) AS day, event_type AS event_type, COUNT(*) AS count
-     FROM ledger_events
-     WHERE ${ledgerWhere}
-     GROUP BY substr(ts, 1, 10), event_type`,
-    ...ledgerParams,
-  );
+  const activityRows = ctx.projectMissing
+    ? []
+    : db.all(
+        `SELECT substr(ts, 1, 10) AS day, event_type AS event_type, COUNT(*) AS count
+         FROM ledger_events
+         WHERE ${ledgerWhere}
+         GROUP BY substr(ts, 1, 10), event_type`,
+        ...ledgerParams,
+      );
   const seriesByDay = new Map<string, DashboardActivityPoint>();
   for (const date of dayKeys) seriesByDay.set(date, emptyPoint(date));
   for (const row of activityRows) {
@@ -419,6 +424,7 @@ export function buildDashboardOverview(ctx: DashboardOverviewContext): Dashboard
 
   const windowCounts = (cutoffIso: string): DashboardActivityWindow => {
     const win = emptyWindow();
+    if (ctx.projectMissing) return win;
     const params: SQLInputValue[] = [workspace.id, cutoffIso, nowIso];
     const clauses = ['workspace_id = ?', 'ts >= ?', 'ts <= ?'];
     if (ctx.projectId) {
@@ -458,37 +464,56 @@ export function buildDashboardOverview(ctx: DashboardOverviewContext): Dashboard
       sessionParams.push(...ctx.allowedProjectIds);
     }
   }
-  const sessionRows = db.all(
-    `SELECT status AS status, COUNT(*) AS count FROM sessions WHERE ${sessionClauses.join(' AND ')} GROUP BY status`,
-    ...sessionParams,
-  );
   let activeSessions = 0;
   let endedSessions = 0;
-  for (const row of sessionRows) {
-    if (String(row.status) === 'active') activeSessions += count(row.count);
-    else if (String(row.status) === 'ended') endedSessions += count(row.count);
+  let finalizedCount = 0;
+  if (!ctx.projectMissing) {
+    const sessionRows = db.all(
+      `SELECT status AS status, COUNT(*) AS count FROM sessions WHERE ${sessionClauses.join(' AND ')} GROUP BY status`,
+      ...sessionParams,
+    );
+    for (const row of sessionRows) {
+      if (String(row.status) === 'active') activeSessions += count(row.count);
+      else if (String(row.status) === 'ended') endedSessions += count(row.count);
+    }
+    const finalizedClauses = ['sf.workspace_id = ?'];
+    const finalizedParams: SQLInputValue[] = [workspace.id];
+    if (ctx.projectId) {
+      finalizedClauses.push(
+        'EXISTS (SELECT 1 FROM sessions s WHERE s.id = sf.session_id AND s.project_id = ?)',
+      );
+      finalizedParams.push(ctx.projectId);
+    } else if (ctx.allowedProjectIds !== null) {
+      if (ctx.allowedProjectIds.length === 0) {
+        finalizedClauses.push('1 = 0');
+      } else {
+        finalizedClauses.push(
+          `EXISTS (SELECT 1 FROM sessions s WHERE s.id = sf.session_id AND s.project_id IN (${ctx.allowedProjectIds.map(() => '?').join(', ')}))`,
+        );
+        finalizedParams.push(...ctx.allowedProjectIds);
+      }
+    }
+    const finalizedRow = db.get(
+      `SELECT COUNT(*) AS count FROM session_finalizations sf WHERE ${finalizedClauses.join(' AND ')}`,
+      ...finalizedParams,
+    );
+    finalizedCount = count(finalizedRow?.count);
   }
-  const finalizedRow = db.get(
-    `SELECT COUNT(*) AS count FROM session_finalizations sf
-     WHERE sf.workspace_id = ?${
-       ctx.projectId
-         ? ' AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = sf.session_id AND s.project_id = ?)'
-         : ''
-     }`,
-    ...(ctx.projectId ? [workspace.id, ctx.projectId] : [workspace.id]),
-  );
 
   // Skills visibles.
-  const skillRows = ctx.repo.listSkills(workspace.id).filter((row) => {
-    if (row.deleted_at !== null) return false;
-    if (ctx.scopes !== null && !ctx.scopes.includes(row.scope)) return false;
-    if (ctx.projectId) {
-      if (row.project_id !== null && row.project_id !== ctx.projectId) return false;
-    } else if (ctx.allowedProjectIds !== null) {
-      if (row.project_id !== null && !ctx.allowedProjectIds.includes(row.project_id)) return false;
-    }
-    return true;
-  });
+  const skillRows = ctx.projectMissing
+    ? []
+    : ctx.repo.listSkills(workspace.id).filter((row) => {
+        if (row.deleted_at !== null) return false;
+        if (row.status === 'draft' && row.author_id !== ctx.actorId) return false;
+        if (ctx.scopes !== null && !ctx.scopes.includes(row.scope)) return false;
+        if (ctx.projectId) {
+          if (row.project_id !== null && row.project_id !== ctx.projectId) return false;
+        } else if (ctx.allowedProjectIds !== null) {
+          if (row.project_id !== null && !ctx.allowedProjectIds.includes(row.project_id)) return false;
+        }
+        return true;
+      });
   const skillStatus = new Map<SkillStatus, number>();
   let skillsNeedsRefresh = 0;
   for (const row of skillRows) {
@@ -582,7 +607,9 @@ export function buildDashboardOverview(ctx: DashboardOverviewContext): Dashboard
     );
   }
   if (promptsPolicyAllowed && ctx.canGovernance) {
-    if (ctx.projectId) {
+    if (ctx.projectMissing) {
+      promptsCount = 0;
+    } else if (ctx.projectId) {
       promptsCount = count(
         db.get(
           'SELECT COUNT(*) AS count FROM prompts WHERE workspace_id = ? AND deleted_at IS NULL AND project_id = ?',
@@ -590,6 +617,18 @@ export function buildDashboardOverview(ctx: DashboardOverviewContext): Dashboard
           ctx.projectId,
         )?.count,
       );
+    } else if (ctx.allowedProjectIds !== null) {
+      if (ctx.allowedProjectIds.length === 0) {
+        promptsCount = 0;
+      } else {
+        promptsCount = count(
+          db.get(
+            `SELECT COUNT(*) AS count FROM prompts WHERE workspace_id = ? AND deleted_at IS NULL AND project_id IN (${ctx.allowedProjectIds.map(() => '?').join(', ')})`,
+            workspace.id,
+            ...ctx.allowedProjectIds,
+          )?.count,
+        );
+      }
     } else {
       promptsCount = count(
         db.get(
@@ -613,10 +652,12 @@ export function buildDashboardOverview(ctx: DashboardOverviewContext): Dashboard
       weakParams.push(...ctx.allowedProjectIds);
     }
   }
-  const weakRows = db.all(
-    `SELECT metadata_json FROM ledger_events WHERE ${weakClauses.join(' AND ')} ORDER BY ts DESC LIMIT 300`,
-    ...weakParams,
-  );
+  const weakRows = ctx.projectMissing
+    ? []
+    : db.all(
+        `SELECT metadata_json FROM ledger_events WHERE ${weakClauses.join(' AND ')} ORDER BY ts DESC LIMIT 300`,
+        ...weakParams,
+      );
   const weakMap = new Map<string, number>();
   for (const row of weakRows) {
     const metadata = parseObject(row.metadata_json);
@@ -677,10 +718,10 @@ export function buildDashboardOverview(ctx: DashboardOverviewContext): Dashboard
     role: ctx.role,
     local_device_mode: ctx.localDevice,
     project: {
-      filter: ctx.projectId === null ? null : projectLabel,
+      filter: ctx.projectLabel ?? (ctx.projectId ? projectLabel : null),
       label: projectLabel,
       missing: ctx.projectMissing,
-      all_projects: ctx.projectId === null,
+      all_projects: ctx.projectId === null && ctx.projectLabel === null,
     },
     days,
     totals: {
@@ -694,7 +735,7 @@ export function buildDashboardOverview(ctx: DashboardOverviewContext): Dashboard
       sessions: activeSessions + endedSessions,
       active_sessions: activeSessions,
       ended_sessions: endedSessions,
-      finalized_sessions: count(finalizedRow?.count),
+      finalized_sessions: finalizedCount,
       skills: skillRows.length,
       approved_skills: skillStatus.get('approved') ?? 0,
       draft_skills: skillStatus.get('draft') ?? 0,

@@ -249,7 +249,7 @@ async function viewSearch(route, seq) {
     if (!query) { showToast(t('Introduce una consulta.'), 'warn'); return; }
     setChildren(resultBox, el('div', { class: 'loading', text: t('Buscando…') }));
     try {
-      const body = { query: query, all_projects: !state.project && !state.projectScoped, mode: modeSelect.value, force_no_match: forceNoMatch.checked, limit: Number(limitInput.value) || 10 };
+      const body = { query: query, all_projects: !state.project && !state.projectScoped, mode: modeSelect.value, force_no_match: checkBoxChecked(forceNoMatch), limit: Number(limitInput.value) || 10 };
       if (state.project) body.project = state.project;
       if (typeSelect.value) body.type = typeSelect.value;
       if (statusSelect.value) body.statuses = [statusSelect.value];
@@ -310,7 +310,7 @@ async function viewAssist(route, seq) {
   async function runAssist() {
     setChildren(resultBox, el('div', { class: 'loading', text: t('Preparando asistencia…') }));
     try {
-      const body = { kind: kindSelect.value, files: splitLines(filesInput.value), compact: compactBox.checked, force_no_match: forceNoMatch.checked };
+      const body = { kind: kindSelect.value, files: splitLines(filesInput.value), compact: checkBoxChecked(compactBox), force_no_match: checkBoxChecked(forceNoMatch) };
       if (projectField.value.trim()) body.project = projectField.value.trim();
       if (intentInput.value.trim()) body.intent = intentInput.value.trim();
       if (scopeSelect.value) body.scopes = [scopeSelect.value];
@@ -473,7 +473,8 @@ async function viewSystem(route, seq) {
         for (let i = 0; i < controls.length; i += 1) {
           const item = controls[i];
           if (item.spec.type === 'boolean') {
-            if (item.control.checked !== item.original) overrides[item.spec.key] = item.control.checked;
+            const value = checkBoxChecked(item.control);
+            if (value !== item.original) overrides[item.spec.key] = value;
           } else if (item.spec.type === 'select') {
             if (item.control.value !== String(item.original)) overrides[item.spec.key] = item.control.value;
           } else if (item.control.value !== '' && Number(item.control.value) !== Number(item.original)) {
@@ -512,7 +513,7 @@ async function viewSystem(route, seq) {
     el('div', { class: 'form-grid' }, field('Proyecto', exportProject), el('div', { class: 'span-all row' }, includePrompts, includeDrafts, includeArchived)),
     el('div', { class: 'row' }, canApprove() ? button(t('Exportar JSON'), async function () {
       try {
-        const query = buildQuery({ project: exportProject.value.trim() || undefined, include_prompts: includePrompts.checked ? 'true' : undefined, include_drafts: includeDrafts.checked ? 'true' : undefined, include_archived: includeArchived.checked ? 'true' : undefined });
+        const query = buildQuery({ project: exportProject.value.trim() || undefined, include_prompts: checkBoxChecked(includePrompts) ? 'true' : undefined, include_drafts: checkBoxChecked(includeDrafts) ? 'true' : undefined, include_archived: checkBoxChecked(includeArchived) ? 'true' : undefined });
         const data = await api('/api/v1/export' + query);
         const json = JSON.stringify(data, null, 2);
         const blob = new Blob([json], { type: 'application/json' });
@@ -742,7 +743,7 @@ async function viewSystem(route, seq) {
   }) : null;
 
   const content = [
-    pageHead({ eyebrow: t('Operaciones'), title: 'Sistema', lede: t('Salud, backup, ajustes, export/import, seguridad, repair y diagnósticos. Todo reutiliza servicios reales de Memorium con RBAC y auditoría.'), actions: [button(t('Actualizar'), function () { renderRoute(); })] }),
+    pageHead({ eyebrow: t('Operaciones'), title: 'Sistema', lede: t('Salud, backup, ajustes, export/import, seguridad, repair y diagnósticos. Todo reutiliza servicios reales de MemoriuM con RBAC y auditoría.'), actions: [button(t('Actualizar'), function () { renderRoute(); })] }),
     el('div', { class: 'grid grid-2' }, healthCard, backupCard),
     el('div', { class: 'grid grid-2' }, workspaceCard, card({ title: t('Diagnóstico'), body: el('div', { class: 'stack' }, stats ? kvList([
       ['Schema', String(stats.schema_version)], ['Workspace', stats.workspace_slug], ['Proyectos', fmtNumber(stats.projects)],

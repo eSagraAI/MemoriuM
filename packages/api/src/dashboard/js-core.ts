@@ -92,7 +92,7 @@ const EN = {
   'Atajos disponibles cuando no estás escribiendo en un campo.': 'Shortcuts available when you are not typing in a field.',
   'Acción': 'Action',
   'Atajo': 'Shortcut',
-  'Todo se ejecuta contra la API local de Memorium: RBAC, privacidad, aprobaciones y auditoría siguen aplicándose en el servidor.': 'Everything runs against Memorium\\'s local API: RBAC, privacy, approvals and audit still apply on the server.',
+  'Todo se ejecuta contra la API local de MemoriuM: RBAC, privacidad, aprobaciones y auditoría siguen aplicándose en el servidor.': 'Everything runs against MemoriuM\\'s local API: RBAC, privacy, approvals and audit still apply on the server.',
   'no encontrado': 'not found',
   'Proyecto no encontrado': 'Project not found',
   'se muestran métricas vacías. Cambia el proyecto activo.': 'empty metrics are shown. Change the active project.',
@@ -615,7 +615,7 @@ const EN = {
   'k-anonymity': 'k-anonymity',
   'actores': 'actors',
   'Totales suprimidos por k-anonymity (pocos actores activos).': 'Totals suppressed by k-anonymity (few active actors).',
-  'Salud, backup, ajustes, export/import, seguridad, repair y diagnósticos. Todo reutiliza servicios reales de Memorium con RBAC y auditoría.': 'Health, backup, settings, export/import, security, repair and diagnostics. Everything reuses real Memorium services with RBAC and audit.',
+  'Salud, backup, ajustes, export/import, seguridad, repair y diagnósticos. Todo reutiliza servicios reales de MemoriuM con RBAC y auditoría.': 'Health, backup, settings, export/import, security, repair and diagnostics. Everything reuses real MemoriuM services with RBAC and audit.',
   'Diagnóstico': 'Diagnostics',
   'activas': 'active',
   'finalizadas': 'finalized',
@@ -708,7 +708,7 @@ const EN = {
   'Juzgar relación': 'Judge relation',
   'Lease expira': 'Lease expires',
   'Ledger total': 'Ledger total',
-  'Memorium · ': 'Memorium · ',
+  'MemoriuM · ': 'MemoriuM · ',
   'Mutación': 'Mutation',
   'Máx. edad (h)': 'Max age (h)',
   'Métricas de equipo (30 días)': 'Team metrics (30 days)',
@@ -1120,6 +1120,11 @@ function checkBox(labelText, checked, onChange, attrs) {
   if (onChange) box.addEventListener('change', function () { onChange(box.checked); });
   return el('label', { class: 'field-check' }, box, el('span', { text: t(labelText) }));
 }
+function checkBoxChecked(node) {
+  if (!node) return false;
+  const input = node.querySelector ? node.querySelector('input[type="checkbox"]') : null;
+  return !!(input ? input.checked : node.checked);
+}
 function noticeBox(text, tone) {
   return el('div', { class: 'notice' + (tone ? ' ' + tone : ''), role: tone === 'bad' ? 'alert' : 'status' }, text);
 }
@@ -1313,7 +1318,7 @@ function showHelpDialog() {
         el('tbody', null, rows.map(function (row) { return el('tr', null, el('td', { text: row[0] }), el('td', null, el('kbd', { text: row[1] }))); }))
       )
     ),
-    el('p', { class: 'small muted', text: t('Todo se ejecuta contra la API local de Memorium: RBAC, privacidad, aprobaciones y auditoría siguen aplicándose en el servidor.') })
+    el('p', { class: 'small muted', text: t('Todo se ejecuta contra la API local de MemoriuM: RBAC, privacidad, aprobaciones y auditoría siguen aplicándose en el servidor.') })
   );
   openEditor({ title: 'Atajos de teclado', content: [body], submitLabel: 'Cerrar', cancelLabel: null, onSubmit: function () { return true; } });
 }
@@ -1336,7 +1341,7 @@ function applyLang() {
   document.documentElement.lang = state.lang === 'en' ? 'en' : 'es';
   const btn = byId('lang-btn');
   if (btn) btn.textContent = state.lang === 'en' ? 'EN' : 'ES';
-  document.title = 'Memorium · ' + t('Dashboard local');
+  document.title = 'MemoriuM · ' + t('Dashboard local');
   const sub = byId('brand-sub');
   if (sub) sub.textContent = t('Dashboard local');
   const select = byId('project-select');
@@ -1579,7 +1584,7 @@ function renderLogin() {
   setChildren(view, el('div', { class: 'login-wrap' },
     el('div', { class: 'card login-card stack' },
       el('div', { class: 'login-mark', 'aria-hidden': 'true', text: 'M' }),
-      el('h1', { text: 'Memorium' }),
+      el('h1', { text: 'MemoriuM' }),
       el('p', { class: 'muted', text: t('Autenticación requerida') }),
       noticeBox(t('El dashboard local no requiere iniciar sesión: se abrió desde memorium dashboard en loopback.') + ' ' + t('En modo servidor (memorium serve) usa un token de API o el token de bootstrap.'), 'info'),
       noticeBox(t('Si ves esta pantalla, la sesión local no está disponible. Ejecuta de nuevo "memorium dashboard".'), 'warn'),
@@ -1613,10 +1618,14 @@ const ROUTES = {
   prompts: viewPrompts, sync: viewSync, ledger: viewLedger, audit: viewAudit, system: viewSystem,
   search: viewSearch, assist: viewAssist
 };
+function safeDecodeComponent(part) {
+  try { return decodeURIComponent(part); } catch (err) { return part; }
+}
 function parseHash() {
   let raw = location.hash || '';
   if (raw.charAt(0) === '#') raw = raw.slice(1);
   if (raw.charAt(0) === '/') raw = raw.slice(1);
+  if (raw === 'view') raw = '';
   const qIndex = raw.indexOf('?');
   const pathPart = qIndex === -1 ? raw : raw.slice(0, qIndex);
   const queryPart = qIndex === -1 ? '' : raw.slice(qIndex + 1);
@@ -1624,11 +1633,11 @@ function parseHash() {
   const head = segments[0] || 'overview';
   let name = head;
   let id = '';
-  if (head === 'observations' && segments[1]) { name = 'observation'; id = decodeURIComponent(segments[1]); }
+  if (head === 'observations' && segments[1]) { name = 'observation'; id = safeDecodeComponent(segments[1]); }
   else if (head === 'observations') name = 'observations';
-  else if (head === 'sessions' && segments[1]) { name = 'session'; id = decodeURIComponent(segments[1]); }
-  else if (head === 'skills' && segments[1]) { name = 'skill'; id = decodeURIComponent(segments[1]); }
-  else if (segments[1]) id = decodeURIComponent(segments[1]);
+  else if (head === 'sessions' && segments[1]) { name = 'session'; id = safeDecodeComponent(segments[1]); }
+  else if (head === 'skills' && segments[1]) { name = 'skill'; id = safeDecodeComponent(segments[1]); }
+  else if (segments[1]) id = safeDecodeComponent(segments[1]);
   return { name: name, id: id, query: new URLSearchParams(queryPart) };
 }
 function navigate(hash) {
@@ -1852,6 +1861,12 @@ function isTypingTarget(target) {
 }
 function bindEvents() {
   window.addEventListener('hashchange', function () { if (state.me) renderRoute(); });
+  const skipLink = document.querySelector('.skip-link');
+  if (skipLink) skipLink.addEventListener('click', function (ev) {
+    ev.preventDefault();
+    const main = byId('view');
+    if (main) { main.focus(); main.scrollIntoView(); }
+  });
   const select = byId('project-select');
   if (select) select.addEventListener('change', function () { setProject(select.value); });
   byId('refresh-btn').addEventListener('click', function () { if (state.me) renderRoute(); });
@@ -1920,7 +1935,7 @@ async function init() {
       state.me = null;
       const view = byId('view');
       setChildren(view, el('div', { class: 'login-wrap' }, el('div', { class: 'card stack' },
-        el('h1', { text: 'Memorium' }),
+        el('h1', { text: 'MemoriuM' }),
         errorBox(err, function () { window.location.reload(); })
       )));
     }

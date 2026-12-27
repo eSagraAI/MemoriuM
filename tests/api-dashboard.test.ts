@@ -199,13 +199,18 @@ describe('Dashboard integrado (API, assets y seguridad)', () => {
     expect(again.status).toBe(200);
     expect(headerValues(again.headers, 'set-cookie')).toEqual([]);
 
-    // Anti DNS-rebinding: Host no-loopback rechazado en dashboard local.
-    const evilHost = await inject('GET', '/dashboard', { headers: { host: 'evil.example:8788' } });
-    expect(evilHost.status).toBe(403);
-    expect(evilHost.json?.error?.code).toBe('forbidden');
-    expect(cookiePairs(evilHost)).toEqual([]);
+    // Anti DNS-rebinding: Host no-loopback y prefijos 127.* rechazados en dashboard local.
+    for (const host of ['evil.example:8788', '127.evil.example:8788', '127.0.0.1.evil.example:8788']) {
+      const evilHost = await inject('GET', '/dashboard', { headers: { host } });
+      expect(evilHost.status, host).toBe(403);
+      expect(evilHost.json?.error?.code).toBe('forbidden');
+      expect(cookiePairs(evilHost)).toEqual([]);
+    }
     const evilHostApi = await inject('GET', '/api/v1/dashboard/overview', { headers: { host: 'evil.example:8788' } });
     expect(evilHostApi.status).toBe(403);
+    const crossSite = await inject('GET', '/dashboard', { headers: { 'sec-fetch-site': 'cross-site' } });
+    expect(crossSite.status).toBe(200);
+    expect(cookiePairs(crossSite)).toEqual([]);
     // Host localhost/IP loopback sí se acepta.
     const localHost = await inject('GET', '/api/v1/me', {
       headers: { host: 'localhost:8788', cookie: cookiePairs(html).join('; ') },
@@ -231,6 +236,12 @@ describe('Dashboard integrado (API, assets y seguridad)', () => {
     const proxied = await inject('GET', '/dashboard', { headers: { 'x-forwarded-for': '203.0.113.9' } });
     expect(proxied.status).toBe(200);
     expect(cookiePairs(proxied)).toEqual([]);
+    const spoofedLoopback = await inject('GET', '/dashboard', { headers: { 'x-forwarded-for': '127.0.0.1' } });
+    expect(spoofedLoopback.status).toBe(200);
+    expect(cookiePairs(spoofedLoopback)).toEqual([]);
+    const forwardedHost = await inject('GET', '/dashboard', { headers: { 'x-forwarded-host': '127.0.0.1:8788' } });
+    expect(forwardedHost.status).toBe(200);
+    expect(cookiePairs(forwardedHost)).toEqual([]);
     const me = await inject('GET', '/api/v1/me', { headers: { 'x-forwarded-for': '203.0.113.9' } });
     expect(me.status).toBe(401);
     const direct = await inject('GET', '/dashboard');
@@ -250,6 +261,7 @@ describe('Dashboard integrado (API, assets y seguridad)', () => {
       headers: { cookie: auth.cookie },
     });
     expect(initialOverview.status).toBe(200);
+    expect(String(initialOverview.headers['cache-control'])).toContain('no-store');
     const ov0 = initialOverview.json!.data as Record<string, unknown>;
     expect(ov0.local_device_mode).toBe(true);
     expect((ov0.workspace as { slug: string }).slug).toBe('personal');
@@ -360,8 +372,24 @@ describe('Dashboard integrado (API, assets y seguridad)', () => {
       headers: { cookie: auth.cookie },
     });
     expect(missingOverview.status).toBe(200);
-    expect((missingOverview.json!.data!.project as { missing: boolean }).missing).toBe(true);
-    expect((missingOverview.json!.data!.totals as { observations: number }).observations).toBe(0);
+    const missingData = missingOverview.json!.data as {
+      project: { filter: string | null; label: string; missing: boolean; all_projects: boolean };
+      totals: { observations: number; sessions: number; finalized_sessions: number; skills: number };
+      projects: unknown[];
+      activity: { series: Array<{ total: number }> };
+    };
+    expect(missingData.project).toEqual({
+      filter: 'does-not-exist',
+      label: 'does-not-exist',
+      missing: true,
+      all_projects: false,
+    });
+    expect(missingData.totals.observations).toBe(0);
+    expect(missingData.totals.sessions).toBe(0);
+    expect(missingData.totals.finalized_sessions).toBe(0);
+    expect(missingData.totals.skills).toBe(0);
+    expect(missingData.projects).toEqual([]);
+    expect(missingData.activity.series.every((point) => point.total === 0)).toBe(true);
 
     // Browse con filtros, orden, paginación y ámbito.
     const browseAlpha = await inject('GET', '/api/v1/dashboard/observations?project=alpha&tag=arch&sort=title_asc', {
@@ -526,6 +554,10 @@ describe('Dashboard integrado (API, assets y seguridad)', () => {
     expect(scopedOverview.status).toBe(200);
     expect((scopedOverview.json!.data!.totals as { observations: number }).observations).toBe(3);
     expect((scopedOverview.json!.data!.projects as Array<{ project: string }>).map((p) => p.project)).toEqual(['alpha']);
+    const scopedProjects = await inject('GET', '/api/v1/projects', { headers: bearer(scopedToken) });
+    expect(scopedProjects.status).toBe(200);
+    const scopedProjectRows = scopedProjects.json!.data!.projects as Array<{ canonical_name: string }>;
+    expect(scopedProjectRows.map((project) => project.canonical_name)).toEqual(['alpha']);
     const scopedBrowse = await inject('GET', '/api/v1/dashboard/observations?all_projects=true', { headers: bearer(scopedToken) });
     expect(scopedBrowse.status).toBe(200);
     expect(scopedBrowse.json!.data!.total).toBe(3);
@@ -541,6 +573,38 @@ describe('Dashboard integrado (API, assets y seguridad)', () => {
       headers: { authorization: 'Bearer mrm_invalid_secret' },
     });
     expect(badBearer.status).toBe(401);
+
+    // PATCH clear_topic_key (usado por el modal de edición al vaciar el topic key).
+    const withTopic = await authed('POST', '/api/v1/observations', {
+      title: 'Observación con topic',
+      content: 'Contenido para limpiar topic.',
+      type: 'pattern',
+      scope: 'project',
+      project: 'gamma',
+      topic_key: 'edicion/topic',
+    });
+    expect(withTopic.status).toBe(200);
+    const topicObs = withTopic.json!.data!.observation as { id: string; topic_key: string | null; revision: number };
+    expect(topicObs.topic_key).toBe('edicion/topic');
+    const conflictTopic = await authed('PATCH', `/api/v1/observations/${topicObs.id}`, {
+      clear_topic_key: true,
+      topic_key: 'otro/topic',
+      expected_revision: topicObs.revision,
+    });
+    expect(conflictTopic.status).toBe(400);
+    expect(conflictTopic.json?.error?.code).toBe('invalid_argument');
+    const clearedTopic = await authed('PATCH', `/api/v1/observations/${topicObs.id}`, {
+      clear_topic_key: true,
+      expected_revision: topicObs.revision,
+    });
+    expect(clearedTopic.status).toBe(200);
+    expect((clearedTopic.json!.data!.observation as { topic_key: string | null }).topic_key).toBeNull();
+    // Duplicate query keys must not become a 500 in the new dashboard routes.
+    const duplicateQuery = await inject('GET', '/api/v1/dashboard/observations?all_projects=true&scopes=project&scopes=team&statuses=draft&statuses=approved', {
+      headers: { cookie: auth.cookie },
+    });
+    expect(duplicateQuery.status).toBe(200);
+    expect(duplicateQuery.json?.ok).toBe(true);
   });
 
   it('sesiones: listado, detalle con resumen/eventos, overview y XSS contenido', async () => {
@@ -663,6 +727,163 @@ describe('Dashboard integrado (API, assets y seguridad)', () => {
     expect(js.body).not.toContain(xssTitle);
   });
 
+  it('scopes y allowlist de proyectos se aplican en overview, sesiones, projects y operaciones por ID', async () => {
+    const { built, inject, auth, authed } = await openLocalDashboard('memorium-dash-scoped-');
+    const me = await inject('GET', '/api/v1/me', { headers: { cookie: auth.cookie } });
+    const workspaceId = String((me.json!.data!.workspace as { id: string }).id);
+    const save = async (project: string, title: string, scope: 'project' | 'team') => {
+      const res = await authed('POST', '/api/v1/observations', {
+        title,
+        content: `Contenido de ${title}`,
+        type: 'pattern',
+        scope,
+        project,
+      });
+      expect(res.status, JSON.stringify(res.json)).toBe(200);
+      return String((res.json!.data!.observation as { id: string }).id);
+    };
+    const alphaVisibleId = await save('alpha', 'Alpha visible', 'project');
+    const alphaTeamId = await save('alpha', 'Alpha team', 'team');
+    await save('beta', 'Beta visible', 'project');
+    const startAndFinalize = async (project: string, title: string) => {
+      const start = await authed('POST', '/api/v1/sessions/start', { project, host: 'scope-test', agent: 'scope-agent' });
+      expect(start.status, JSON.stringify(start.json)).toBe(200);
+      const sessionId = String((start.json!.data!.session as { id: string }).id);
+      const summary = await authed('POST', '/api/v1/sessions/summary', {
+        session_id: sessionId,
+        title: `Resumen ${title}`,
+        summary: `Resumen de ${title}`,
+        goal: 'Probar scopes',
+      });
+      expect(summary.status, JSON.stringify(summary.json)).toBe(200);
+      const finalized = await authed('POST', '/api/v1/sessions/finalize', {
+        session_id: sessionId,
+        title: `Cierre ${title}`,
+        summary: `Cierre de ${title}`,
+        accomplished: ['Probado'],
+      });
+      expect(finalized.status, JSON.stringify(finalized.json)).toBe(200);
+      return sessionId;
+    };
+    const alphaSessionId = await startAndFinalize('alpha', 'alpha');
+    await startAndFinalize('beta', 'beta');
+    const projects = built.repo.listProjects(workspaceId);
+    const alphaProjectId = projects.find((project) => project.canonical_name === 'alpha')!.id;
+    const betaProjectId = projects.find((project) => project.canonical_name === 'beta')!.id;
+    built.repo.insertPrompt({
+      id: 'prm_01MAVTC23J79X78V33QDFHYJ20',
+      workspace_id: workspaceId,
+      project_id: alphaProjectId,
+      session_id: null,
+      content: 'alpha redacted prompt',
+      content_hash: 'hash-alpha',
+      inbox_key: null,
+      created_at: '2026-12-27T11:00:00.000Z',
+      deleted_at: null,
+    });
+    built.repo.insertPrompt({
+      id: 'prm_01MAVTC23J79X78V33QDFHYJ21',
+      workspace_id: workspaceId,
+      project_id: betaProjectId,
+      session_id: null,
+      content: 'beta redacted prompt',
+      content_hash: 'hash-beta',
+      inbox_key: null,
+      created_at: '2026-12-27T11:01:00.000Z',
+      deleted_at: null,
+    });
+    const tokenRes = await authed('POST', '/api/v1/tokens', {
+      actor_key: 'scoped-owner',
+      role: 'owner',
+      label: 'scoped owner',
+      scopes: { projects: ['alpha'], scopes: ['project'] },
+    });
+    expect(tokenRes.status, JSON.stringify(tokenRes.json)).toBe(200);
+    const token = String(tokenRes.json!.data!.token);
+    const headers = { authorization: `Bearer ${token}` };
+    const overview = await inject('GET', '/api/v1/dashboard/overview?all_projects=true&days=30', { headers });
+    expect(overview.status).toBe(200);
+    const ov = overview.json!.data as {
+      totals: { observations: number; sessions: number; finalized_sessions: number };
+      projects: Array<{ project: string }>;
+      queues: { prompts: number | null };
+      activity: { windows: { last_24h: { total: number } } };
+      project: { all_projects: boolean };
+    };
+    // Alpha visible (project) + the finalized session summary (also project scope).
+    expect(ov.totals.observations).toBe(2);
+    expect(ov.projects.map((project) => project.project)).toEqual(['alpha']);
+    expect(ov.totals.sessions).toBe(1);
+    expect(ov.totals.finalized_sessions).toBe(1);
+    expect(ov.queues.prompts).toBe(1);
+    expect(ov.project.all_projects).toBe(true);
+    const scopedProjects = await inject('GET', '/api/v1/projects', { headers });
+    expect(scopedProjects.status).toBe(200);
+    expect(
+      (scopedProjects.json!.data!.projects as Array<{ canonical_name: string }>).map((p) => p.canonical_name),
+    ).toEqual(['alpha']);
+    const missing = await inject('GET', '/api/v1/dashboard/overview?project=does-not-exist', {
+      headers: { cookie: auth.cookie },
+    });
+    expect(missing.status).toBe(200);
+    const md = missing.json!.data as {
+      project: { filter: string | null; all_projects: boolean };
+      totals: { sessions: number; finalized_sessions: number; skills: number; observations: number };
+      projects: unknown[];
+    };
+    expect(md.project.filter).toBe('does-not-exist');
+    expect(md.project.all_projects).toBe(false);
+    expect(md.totals.observations).toBe(0);
+    expect(md.totals.sessions).toBe(0);
+    expect(md.totals.finalized_sessions).toBe(0);
+    expect(md.projects).toEqual([]);
+
+    // Scope del token: operaciones por ID sobre una observación team quedan prohibidas.
+    for (const [method, url, body] of [
+      ['GET', `/api/v1/observations/${alphaTeamId}`],
+      ['PATCH', `/api/v1/observations/${alphaTeamId}`, { title: 'No permitido' }],
+      ['POST', `/api/v1/observations/${alphaTeamId}/pin`, { pinned: true }],
+      ['DELETE', `/api/v1/observations/${alphaTeamId}`],
+    ] as const) {
+      const res = await inject(method, url, { headers, ...(body ? { body } : {}) });
+      expect(res.status, `${method} ${url}`).toBe(403);
+      expect(res.json?.error?.code, `${method} ${url}`).toBe('scope_forbidden');
+    }
+    const allowedPin = await inject('POST', `/api/v1/observations/${alphaVisibleId}/pin`, {
+      headers,
+      body: { pinned: true },
+    });
+    expect(allowedPin.status).toBe(200);
+
+    // Sesiones: summary_title y finalization.summary no deben filtrar scopes no visibles.
+    const readerTokenRes = await authed('POST', '/api/v1/tokens', {
+      actor_key: 'team-scope-reader',
+      role: 'reader',
+      label: 'team scope reader',
+      scopes: { projects: ['alpha'], scopes: ['team'] },
+    });
+    expect(readerTokenRes.status, JSON.stringify(readerTokenRes.json)).toBe(200);
+    const teamReaderHeaders = { authorization: `Bearer ${String(readerTokenRes.json!.data!.token)}` };
+    const sessions = await inject('GET', '/api/v1/dashboard/sessions?project=alpha', {
+      headers: teamReaderHeaders,
+    });
+    expect(sessions.status, JSON.stringify(sessions.json)).toBe(200);
+    const sessionRows = sessions.json!.data!.sessions as Array<{ id: string; summary_title: string | null }>;
+    expect(sessionRows).toHaveLength(1);
+    expect(sessionRows[0]!.id).toBe(alphaSessionId);
+    expect(sessionRows[0]!.summary_title).toBeNull();
+    const detail = await inject('GET', `/api/v1/dashboard/sessions/${alphaSessionId}`, {
+      headers: teamReaderHeaders,
+    });
+    expect(detail.status, JSON.stringify(detail.json)).toBe(200);
+    const detailData = detail.json!.data as {
+      summary: unknown | null;
+      finalization: { summary: Record<string, unknown> } | null;
+    };
+    expect(detailData.summary).toBeNull();
+    expect(detailData.finalization?.summary).toEqual({});
+  });
+
   it('no-auth/servidor: sin bypass local, bootstrap real, privacidad estricta, prompts bloqueados y backup owner', async () => {
     const { built, dataDir, inject } = openServer('memorium-dash-server-', {
       dashboardLocalAuth: false,
@@ -776,6 +997,17 @@ describe('Dashboard integrado (API, assets y seguridad)', () => {
     expect((overviewAfter.json!.data!.backup as { ok: boolean }).ok).toBe(true);
     const finalizeObservation = await authed('DELETE', `/api/v1/observations/${observationId}`);
     expect(finalizeObservation.status).toBe(200);
+  });
+
+  it('usa MEMORIUM_ACTOR_NAME al crear el actor de la sesión local', async () => {
+    const { inject } = openServer('memorium-dash-actor-', {
+      env: { MEMORIUM_ACTOR_KEY: 'alice', MEMORIUM_ACTOR_NAME: 'Alice Local' },
+    });
+    const page = await inject('GET', '/dashboard');
+    const cookie = cookiePairs(page).join('; ');
+    const me = await inject('GET', '/api/v1/me', { headers: { cookie } });
+    expect(me.status).toBe(200);
+    expect((me.json!.data!.actor as { actor_key: string; display_name: string }).display_name).toBe('Alice Local');
   });
 
   it('un host no-loopback desactiva la autenticación local aunque se solicite', async () => {

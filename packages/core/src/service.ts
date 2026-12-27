@@ -4194,25 +4194,9 @@ export class MemoryService {
       );
     }
     const row = this.repo.getObservation(this.workspace.id, id);
-    if (row) this.assertProjectAllowedById(row.project_id);
-    if (row && this.sharedTransport) {
-      const settings = this.settings;
-      if (row.scope === 'private' && !settings.shared_transport_allow_private) {
-        throw new MemoriumError(
-          'scope_forbidden',
-          'Private observations are rejected on shared transport by policy.',
-          'Private data stays on the device that created it.',
-          { scope: 'private' },
-        );
-      }
-      if (row.scope === 'global' && !settings.global_sharing_enabled) {
-        throw new MemoriumError(
-          'scope_forbidden',
-          'Global observations are disabled for this workspace.',
-          'An owner must enable global_sharing_enabled.',
-          { scope: 'global' },
-        );
-      }
+    if (row) {
+      this.assertProjectAllowedById(row.project_id);
+      this.assertScopeAllowed(row.scope, this.settings);
     }
     if (!row || (row.deleted_at !== null && !parsed.includeDeleted)) {
       throw new MemoriumError(
@@ -4483,6 +4467,7 @@ export class MemoryService {
       );
     }
     this.assertProjectAllowedById(existing.project_id);
+    this.assertScopeAllowed(existing.scope, this.settings);
     if (
       parsed.expectedRevision !== undefined &&
       parsed.expectedRevision !== existing.revision
@@ -4688,6 +4673,7 @@ export class MemoryService {
       );
     }
     this.assertProjectAllowedById(existing.project_id);
+    this.assertScopeAllowed(existing.scope, this.settings);
     const now = this.nowIso();
     if (parsed.hard) {
       recordLocalObservationDeletion(this.repo, this.workspace.id, existing, true, now);
@@ -4757,6 +4743,7 @@ export class MemoryService {
       );
     }
     this.assertProjectAllowedById(existing.project_id);
+    this.assertScopeAllowed(existing.scope, this.settings);
     const now = this.nowIso();
     const updated: ObservationRow = {
       ...existing,
@@ -6617,6 +6604,7 @@ export class MemoryService {
       projectMissing: projectFilter.missing,
       scopes: scopes ?? null,
       allowedProjectIds,
+      actorId: this.actor.id,
       localDevice: !this.sharedTransport,
       canGovernance,
       role: (this.role ?? null) as Role | null,
@@ -6688,7 +6676,10 @@ export class MemoryService {
 
   dashboardSessions(input: DashboardSessionsInput = {}): DashboardSessionListResult {
     const parsed = parseWithSchema(DashboardSessionsInputSchema, input, 'dashboard sessions input');
+    const settings = this.settings;
     const nowIso = this.nowIso();
+    const scopes = this.visibleScopes(undefined, settings);
+    const scopeVisible = (row: ObservationRow): boolean => !scopes || scopes.includes(row.scope);
     const allProjects = parsed.project !== undefined ? false : parsed.allProjects;
     const projectFilter =
       parsed.project === undefined && this.allowedProjects
@@ -6715,7 +6706,10 @@ export class MemoryService {
       return {
         record,
         finalized: finalization !== null,
-        summaryTitle: summaryRow && summaryRow.deleted_at === null ? summaryRow.title : null,
+        summaryTitle:
+          summaryRow && summaryRow.deleted_at === null && scopeVisible(summaryRow)
+            ? summaryRow.title
+            : null,
       };
     });
     const finalized = viewRows.filter((item) => item.finalized).length;
@@ -6781,9 +6775,7 @@ export class MemoryService {
             .map((row) => this.toSummary(row, nowIso))
         : [];
     const events: LedgerEventView[] = this.repo
-      .listLedgerEvents(this.workspace.id, 500)
-      .filter((row) => row.session_id === session.id)
-      .slice(0, parsed.limit)
+      .listLedgerEventsBySession(this.workspace.id, session.id, parsed.limit)
       .map((row) => ({
         id: row.id,
         ts: row.ts,
@@ -6807,7 +6799,7 @@ export class MemoryService {
           summary_observation_id: finalizationRow.summary_observation_id,
           summary_mutation_id: finalizationRow.summary_mutation_id,
           summary_hash: finalizationRow.summary_hash,
-          summary: parseJsonObject(finalizationRow.summary_json),
+          summary: summary !== null ? parseJsonObject(finalizationRow.summary_json) : {},
         }
       : null;
     return {
@@ -7007,7 +6999,11 @@ export class MemoryService {
   }
 
   listProjects(): { projects: ProjectListItem[] } {
-    const projects = this.repo.listProjects(this.workspace.id);
+    const projects = this.repo.listProjects(this.workspace.id).filter(
+      (project) =>
+        !this.allowedProjects ||
+        this.allowedProjects.includes(normalizeProjectName(project.canonical_name)),
+    );
     for (const project of projects) this.projectNames.set(project.id, project.canonical_name);
     return { projects };
   }

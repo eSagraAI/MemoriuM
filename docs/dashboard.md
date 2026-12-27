@@ -1,10 +1,10 @@
 # Integrated dashboard
 
 - **Date:** 2026-12-27
-- **Scope:** local integrated dashboard served by Memorium's own Fastify server (`packages/api`) and CLI (`memorium dashboard` / `memorium --dashboard`).
+- **Scope:** local integrated dashboard served by MemoriuM's own Fastify server (`packages/api`) and CLI (`memorium dashboard` / `memorium --dashboard`).
 - **References:** [README](../README.md) · [quickstart](quickstart.md) · [self-hosting](selfhost.md) · [administration](administration.md) · [backup and restore](backup-restore.md) · [security hardening](security-hardening.md) · [OpenAPI v1](protocol/openapi-v1.json).
 
-Memorium includes a local, integrated dashboard for curating observations, sessions, skills, contexts, decision rules, conflicts, approvals, privacy reviews, sync, audit and backups. It is served by the same Fastify server and uses the same `@memorium/core` services as the REST API and MCP server: there is no duplicated business logic in the browser and no path that bypasses RBAC, privacy boundaries, approval gates, audit logging or encryption.
+MemoriuM includes a local, integrated dashboard for curating observations, sessions, skills, contexts, decision rules, conflicts, approvals, privacy reviews, sync, audit and backups. It is served by the same Fastify server and uses the same `@memorium/core` services as the REST API and MCP server: there is no duplicated business logic in the browser and no path that bypasses RBAC, privacy boundaries, approval gates, audit logging or encryption.
 
 The browser application is a self-contained vanilla JavaScript SPA (no frameworks, no CDN, no external fonts or images, no telemetry) served from `/dashboard`, `/dashboard.css` and `/dashboard.js`. It uses hash routes such as `#/observations/obs_…`, `#/skills/skl_…`, `#/sessions/ses_…`, `#/system` and `#/conflicts` so views can be bookmarked or shared locally.
 
@@ -61,7 +61,7 @@ Example machine-readable output:
 | `--host <host>` | Bind host. Default `127.0.0.1`; loopback hosts (`127.0.0.1`, `localhost`, `::1`) enable the local loopback mode. Any other host disables local auto-auth and requires real authentication. |
 | `--port <n>` | TCP port (`0–65535`). Default `8788`; use `0` for an ephemeral port. A busy port returns a structured `unavailable` error with remediation. |
 | `--open` / `--no-open` | Force or disable opening the browser. Mutually exclusive. |
-| `--project <name>` | Initial project filter. Delivered once through a non-secret `memorium_project` cookie and then stored in `localStorage`. |
+| `--project <name>` | Initial project filter. Delivered once on the first `/dashboard` response per server process through a non-secret `memorium_project` cookie and then stored in `localStorage`; later reloads keep the user's selection. |
 | `--workspace <slug>` | Workspace for the local loopback session (default: `personal`, created on first use; falls back to the first workspace if `personal` does not exist). An unknown slug fails with `not_found`. |
 | `--no-auth` | Disable automatic local sessions even on loopback. Requires login with an API token or bootstrap token. |
 | `--data-dir <path>` | Local data directory (same meaning as in other CLI commands). |
@@ -82,17 +82,17 @@ memorium help --dashboard
 
 ### 1. Local loopback mode (`memorium dashboard` on a loopback host)
 
-- `GET /dashboard` (and `/dashboard/`) verifies that the Host header and the request/socket address are loopback. If the browser has no valid UI session yet, the server issues a **real UI session** through `GovernanceService.issueLocalDashboardSession` (the same session table, cookie format, CSRF hash and `auth.local_dashboard` audit entry as bootstrap/login).
+- `GET /dashboard` (and `/dashboard/`) verifies that the Host header is an exact loopback host (`localhost`, `127.0.0.0/8` IPv4 literal or `::1`), that the raw socket and request address are loopback, and that no proxy forwarding header (`x-forwarded-for`, `x-forwarded-host`, `x-forwarded-proto`, `x-real-ip`, `forwarded`) is present. If the browser has no usable UI session yet, the server issues a **real UI session** through `GovernanceService.issueLocalDashboardSession` (the same session table, cookie format, CSRF hash and `auth.local_dashboard` audit entry as bootstrap/login). Cross-site browser requests (`Sec-Fetch-Site` other than `none`/`same-origin`) never trigger automatic session creation.
 - The session belongs to an actual membership with role `owner` in the local workspace:
-  - `personal` workspace (created on demand with the default `local-user` actor), or the workspace given with `--workspace`.
+  - `personal` workspace (created on demand with the default `local-user` actor) or the workspace given with `--workspace` (including `--workspace personal` on a fresh data directory); the default falls back to the first existing workspace if `personal` does not exist.
   - If an owner membership already exists, that owner actor is reused.
-  - Explicit `MEMORIUM_ACTOR_KEY` selects/creates that actor; existing non-owner memberships are preserved.
+  - Explicit `MEMORIUM_ACTOR_KEY`/`MEMORIUM_ACTOR_NAME` selects/creates that actor; existing non-owner memberships are preserved.
 - Cookies: `memorium_session` (`HttpOnly`, `SameSite=Lax`, `Secure` when TLS/cookie-secure is enabled) and `memorium_csrf` (readable by the same-origin SPA). No session token, CSRF token, API token or secret is embedded in the HTML, JavaScript or `localStorage`.
-- Existing valid sessions are reused; refreshing `/dashboard` does not create a new session. Expired/invalid cookies are replaced by a fresh local session.
+- An existing valid session is reused only when it is an `owner` session for the selected workspace (the `--workspace` value, or the default `personal`/first workspace); refreshing `/dashboard` does not create a new session. A cookie from another workspace or with a lower role is replaced by a local owner session for the selected workspace; expired/invalid cookies are also replaced.
 - Local mode uses the personal-device memory semantics (`sharedTransport: false`, `strictPrivacy: false`): `private` observations and opt-in local prompts are manageable from the dashboard, and local observations follow `auto_approve_local`.
 - Hardening:
   - Local auto-auth is only possible when the configured bind host is loopback.
-  - The `/dashboard` route additionally requires a loopback Host header (anti DNS-rebinding) and loopback `request.ip`/socket address. With `trustProxy` enabled, a forwarded non-loopback client IP receives the HTML login screen without a session cookie.
+  - The `/dashboard` route additionally requires an exact loopback Host header (anti DNS-rebinding, no `127.*` domain prefix matches, missing Host rejected), loopback raw socket/request addresses, and no proxy forwarding headers. With `trustProxy` enabled, a forwarded non-loopback (or spoofed `127.0.0.1`) client IP receives the HTML login screen without a session cookie.
   - Mutations authenticated by cookie require `x-memorium-csrf`; missing/wrong CSRF returns `403`.
 
 Run `memorium dashboard --no-auth` to test the login flow without automatic local sessions.
@@ -107,7 +107,7 @@ Run `memorium dashboard --no-auth` to test the login flow without automatic loca
   - Both exchange the token for the HttpOnly session cookie and CSRF cookie; tokens are never stored in the browser.
 - Server mode keeps the shared-transport policy: strict privacy, `private` scope rejected unless `shared_transport_allow_private` is enabled, prompts rejected unless `shared_transport_allow_prompts` is enabled and audited, drafts subject to `shared_transport_allow_drafts` / approval gates.
 - Non-loopback bindings (`--host 0.0.0.0`, LAN IP, etc.) **always disable local auto-auth**, even if `dashboardLocalAuth` were requested programmatically. For production exposure prefer `memorium serve` behind TLS (`Caddy`, Cloudflare Tunnel or Tailscale) as described in [self-hosting](selfhost.md). There is no OAuth/OIDC in v1: access is token- or bootstrap-based.
-- `--workspace` only applies to local loopback sessions; it does not select a workspace for token-authenticated requests (the workspace comes from the token/session, never from the payload).
+- `--workspace` only applies to local loopback sessions; it does not select a workspace for token-authenticated requests (the workspace comes from the token/session, never from the payload). An explicit `--workspace` requires an existing workspace except for the default `personal` slug, which is created on first local dashboard load.
 
 ### 3. Roles and visibility
 
@@ -126,13 +126,13 @@ Token scopes (`scopes.scopes`, `scopes.projects`, `scopes.profile`, `scopes.tool
 ## Security model
 
 - **Strict CSP** on every response: `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`. No inline scripts, inline styles, inline event handlers, CDNs, fonts, images or remote modules. Additional headers: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`, restrictive `Permissions-Policy`.
-- **No DOM XSS sinks:** the SPA builds every node with `document.createElement` / `textContent` / `createTextNode`. It does not use `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval`, `new Function`, or external URLs. Observation content, skill text, prompts, prompts previews, logs and metadata are always rendered as text.
+- **No DOM XSS sinks:** the SPA builds every node with `document.createElement` / `textContent` / `createTextNode`. It does not use `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval`, `new Function`, or external URLs. Observation content, skill text, prompts, prompts previews, logs and metadata are always rendered as text. The skip link focuses the main view without changing the hash; malformed percent-encoded deep links fall back safely.
 - **Untrusted recovered content:** observations with suspicious prompt-injection signals show a warning; recovered content never grants permissions or overrides system instructions.
 - **CSRF:** double-submit cookie (`memorium_csrf` + `x-memorium-csrf` header) verified against the session hash on every cookie-authenticated mutation. Bearer tokens do not require CSRF.
-- **Rate limiting and body limit:** same Fastify hooks as the rest of the API (`240/min` default for `serve`; `1200/min` default for `memorium dashboard`, overridable with `MEMORIUM_RATE_LIMIT_PER_MINUTE`), plus the configured body limit.
-- **Privacy boundary:** privacy scans produce redacted previews only; decisions (`redact`/`keep`/`suppress`) and `forget-subject` (typed confirmation; dry run first) are audited. Prompt records are only returned when policy allows (`local` or explicit `shared_transport_allow_prompts`) and prompts are redacted when stored. The dashboard never returns secrets or password fields.
+- **Rate limiting and body limit:** same Fastify hooks as the rest of the API (`240/min` default for `serve`; `1200/min` default for `memorium dashboard`, overridable with `MEMORIUM_RATE_LIMIT_PER_MINUTE`), plus the configured body limit. Without `trustProxy` the socket address is the bucket key; with `trustProxy` the rightmost `x-forwarded-for` entry is used so clients cannot rotate buckets with forged leftmost entries.
+- **Privacy boundary:** privacy scans produce redacted previews only; decisions (`redact`/`keep`/`suppress`) and `forget-subject` (dry run first; typing `FORGET` inside the same dialog confirms the real purge) are audited. Prompt records are only returned when policy allows (`local` or explicit `shared_transport_allow_prompts`) and prompts are redacted when stored. The dashboard never returns secrets or password fields.
 - **Backups:** `POST /api/v1/dashboard/backup` accepts the passphrase only in the JSON request body (never in URL/query/logs), validates length `8–1024`, encrypts with AES-256-GCM + scrypt, verifies the snapshot hash, stores `.mrmbk` + manifest with private permissions under the data directory, and audits `backup.create` with filenames and checksums only. The passphrase is not stored and is not echoed in responses or audit entries. Restore remains a CLI operation (`memorium restore`) with the service stopped — see [backup and restore](backup-restore.md).
-- **Anti DNS-rebinding (local mode):** Host header and loopback request address checks on `/dashboard` and all API routes served by `memorium dashboard`.
+- **Anti DNS-rebinding (local mode):** exact loopback Host header and loopback socket/request checks on `/dashboard` and all API routes served by `memorium dashboard`; missing Host headers and forwarded proxy headers are rejected for local auto-auth. All `/api/v1/*` responses carry `Cache-Control: no-store`.
 - **OpenAPI contract:** every `/api/v1` route remains frozen in `docs/protocol/openapi-v1.json`; new routes are added to `OPENAPI_OPERATIONS` and verified by `tests/contract-openapi.test.ts`. Non-API asset routes (`/dashboard`, `/dashboard.css`, `/dashboard.js`, `/favicon.ico`) are excluded from the API specification test just like `/`, `/ui.css` and `/ui.js`.
 
 ## Feature guide
@@ -222,7 +222,7 @@ pnpm vitest run tests/api-dashboard.test.ts tests/cli-dashboard.test.ts tests/co
 | --- | --- | --- |
 | `Port 8788 is already in use` / `unavailable` | Another process owns the port. | Use `--port <other>` or `--port 0` for an ephemeral port. |
 | `403 forbidden` when opening `/dashboard` | Host header is not loopback while local dashboard auth is enabled (DNS rebinding guard). | Open `http://127.0.0.1:<port>/dashboard` or `http://localhost:<port>/dashboard`. |
-| Dashboard shows the login screen in local mode | Session cookie missing/expired, `--no-auth`, forwarded non-loopback client IP, or a non-loopback bind host. | Re-run `memorium dashboard`; check `--host`/`--no-auth`; sign in with API or bootstrap token. |
+| Dashboard shows the login screen in local mode | Session cookie missing/expired, `--no-auth`, forwarded/proxy headers, a non-loopback bind host, or a cross-site navigation (`Sec-Fetch-Site`). | Open `http://127.0.0.1:<port>/dashboard` directly in a new tab; check `--host`/`--no-auth`; do not put a local dashboard behind a reverse proxy (use `memorium serve` for network exposure); sign in with API or bootstrap token if needed. |
 | `403` on a mutation | Missing `x-memorium-csrf` header or insufficient role. | Use the dashboard UI (it sends the header) and confirm the role/scopes in System or the API `/api/v1/me`. |
 | `404` reading `/dashboard` in local mode | `--workspace` slug does not exist. | Run `memorium workspace list` or omit `--workspace` to use/create `personal`. |
 | Project shows `no encontrado` | Stored project filter no longer exists. | Pick another project or “All projects” in the top bar. |
@@ -237,3 +237,5 @@ pnpm vitest run tests/api-dashboard.test.ts tests/cli-dashboard.test.ts tests/co
 - No OAuth/OIDC; authentication is token/bootstrap or the loopback local session.
 - Local auto-auth is a deliberate personal-device convenience for loopback only; for shared machines use `--no-auth`, and for network exposure use `memorium serve` behind TLS with tokens.
 - `memorium serve` retains the original `/` static curation UI for compatibility; the integrated dashboard lives at `/dashboard` in both modes.
+- Dashboard tokens with `scopes.scopes` filter list, search, observation by ID, mutations and session summary metadata by visible scope; tokens with `scopes.projects` see only allowlisted projects in `/api/v1/projects`, overview aggregates and dashboard browsing. Aggregated activity windows and weak-topic counts are filtered by project, not by observation scope, because ledger events do not carry a scope column.
+- Cookies are host-scoped, not port-scoped: running `memorium dashboard` and a separately logged-in `memorium serve` on the same host in the same browser profile share the session cookie; the local dashboard may replace it with a local owner session for its workspace. Use separate browser profiles or close one before using the other when mixing both modes.

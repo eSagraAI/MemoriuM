@@ -17,11 +17,9 @@ async function viewReview(route, seq) {
   }
   function reviewRow(obs, kind) {
     const actions = [];
-    if (canWrite()) {
-      if (kind === 'due') actions.push(button(t('Confirmar'), function () { act('confirm', obs.id, 'Confirmar'); }, { small: true, kind: 'primary' }));
-      if (kind === 'draft') actions.push(button(t('Aprobar'), function () { act('approve', obs.id, 'Aprobar'); }, { small: true, kind: 'primary' }));
-      actions.push(button(t('Archivar'), function () { act('archive', obs.id, 'Archivar'); }, { small: true }));
-    }
+    if (kind === 'due' && canWrite()) actions.push(button(t('Confirmar'), function () { act('confirm', obs.id, 'Confirmar'); }, { small: true, kind: 'primary' }));
+    if (kind === 'draft' && canApprove()) actions.push(button(t('Aprobar'), function () { act('approve', obs.id, 'Aprobar'); }, { small: true, kind: 'primary' }));
+    if (canWrite()) actions.push(button(t('Archivar'), function () { act('archive', obs.id, 'Archivar'); }, { small: true }));
     const row = obsRow(obs, {});
     row.querySelector('.list-actions').append.apply(row.querySelector('.list-actions'), actions);
     return row;
@@ -280,7 +278,7 @@ async function viewSkillDetail(route, seq) {
         title: 'Deprecar skill', submitLabel: 'Deprecar', danger: true,
         content: [el('div', { class: 'stack' }, noticeBox(t('Deprecar o archivar no elimina la skill y conserva su historial.'), 'info'), archiveBox, field('Motivo', reasonInput))],
         onSubmit: async function () {
-          const body = { archive: archiveBox.checked };
+          const body = { archive: checkBoxChecked(archiveBox) };
           if (reasonInput.value.trim()) body.reason = reasonInput.value.trim();
           const result = await api('/api/v1/skills/' + encodeURIComponent(sk.id) + '/deprecate', { method: 'POST', body: body });
           showToast(t('Skill') + ' ' + result.outcome, 'ok'); renderRoute(); return true;
@@ -446,7 +444,7 @@ function decisionRuleForm(rule) {
   const actionSelect = selectBox([{ value: 'apply', label: 'apply (aplicar)' }, { value: 'ask', label: 'ask (preguntar)' }, { value: 'refresh', label: 'refresh (refrescar)' }], rule ? rule.action : 'apply', null);
   const priorityInput = input({ type: 'number', value: rule ? String(rule.priority) : '0' });
   const skillInput = input({ type: 'text', value: rule && rule.skill_id ? rule.skill_id : '', placeholder: 'skill_… (opcional)', autocomplete: 'off' });
-  const projectField = projectInput(rule && rule.project ? rule.project : state.project);
+  const projectField = rule ? null : projectInput(state.project);
   const reasonInput = input({ type: 'text', placeholder: t('Motivo'), autocomplete: 'off' });
   openEditor({
     title: rule ? 'Editar regla' : 'Nueva regla', submitLabel: t('Guardar'),
@@ -458,7 +456,7 @@ function decisionRuleForm(rule) {
         el('div', { class: 'span-all' }, field('Entonces…', thenInput)),
         field('Prioridad', priorityInput),
         field('Skill', skillInput),
-        field('Proyecto', projectField),
+        rule ? (rule.project ? field('Proyecto', el('span', { class: 'small muted', text: rule.project })) : null) : field('Proyecto', projectField),
         field('Motivo', reasonInput)
       )],
     onSubmit: async function () {
@@ -472,7 +470,7 @@ function decisionRuleForm(rule) {
       } else {
         const body = Object.assign({}, base);
         if (skillInput.value.trim()) body.skill_id = skillInput.value.trim();
-        if (projectField.value.trim()) body.project = projectField.value.trim();
+        if (projectField && projectField.value.trim()) body.project = projectField.value.trim();
         result = await api('/api/v1/decision-rules', { method: 'POST', body: body });
       }
       showToast(t('Regla') + ' ' + result.outcome + (result.approval_required ? ' · ' + t('requiere aprobación') : ''), result.approval_required ? 'warn' : 'ok');

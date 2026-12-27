@@ -92,18 +92,29 @@ async function viewPrivacy(route, seq) {
   }
   function forgetModal() {
     const subjectInput = input({ type: 'text', placeholder: t('Email, usuario o identificador del sujeto'), autocomplete: 'off' });
-    const dryBox = checkBox('Solo simulación (dry run)', true, null);
+    const confirmInput = input({ type: 'text', placeholder: 'FORGET', autocomplete: 'off' });
+    const confirmField = field(t('Confirmar purga'), confirmInput, t('Escribe FORGET para ejecutar la purga real.'));
+    let dryRunMode = true;
+    const syncConfirmField = function () {
+      confirmField.hidden = dryRunMode;
+      confirmInput.disabled = dryRunMode;
+      if (dryRunMode) confirmInput.value = '';
+    };
+    const dryBox = checkBox('Solo simulación (dry run)', true, function (checked) {
+      dryRunMode = checked;
+      syncConfirmField();
+    });
+    syncConfirmField();
     const resultBox = el('div', { class: 'stack-sm' });
     openEditor({
       title: 'Forget subject', submitLabel: t('Ejecutar'),
       content: [noticeBox(t('Borra observaciones, skills, prompts y evidencia de outcomes que coincidan con el sujeto, dejando auditoría con hash (sin el valor del sujeto). Empieza siempre con dry run.'), 'warn'),
-        el('div', { class: 'form-grid' }, el('div', { class: 'span-all' }, field('Sujeto', subjectInput)), dryBox), resultBox],
+        el('div', { class: 'form-grid' }, el('div', { class: 'span-all' }, field('Sujeto', subjectInput)), dryBox, el('div', { class: 'span-all' }, confirmField)), resultBox],
       onSubmit: async function () {
         if (!subjectInput.value.trim()) throw new Error(t('Introduce un sujeto.'));
-        const dryRun = dryBox.checked;
-        if (!dryRun) {
-          const ok = await confirmDialog({ title: 'Confirmar purga', message: t('Se purgarán los datos del sujeto de forma irreversible y auditada. ¿Continuar?'), confirmLabel: 'Purgar', danger: true, requireText: 'FORGET', requireLabel: t('Escribe FORGET para confirmar') });
-          if (!ok) return false;
+        const dryRun = dryRunMode;
+        if (!dryRun && confirmInput.value.trim() !== 'FORGET') {
+          throw new Error(t('Escribe FORGET para confirmar la purga real.'));
         }
         const result = await api('/api/v1/privacy/forget-subject', { method: 'POST', body: { subject: subjectInput.value.trim(), dry_run: dryRun } });
         const counts = result.counts || {};

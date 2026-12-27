@@ -2614,6 +2614,17 @@ export class SqliteRepository implements MemoryRepository {
       .map(mapLedger);
   }
 
+  listLedgerEventsBySession(workspaceId: string, sessionId: string, limit: number): LedgerEventRow[] {
+    return this.db
+      .all(
+        'SELECT * FROM ledger_events WHERE workspace_id = ? AND session_id = ? ORDER BY ts DESC, id DESC LIMIT ?',
+        workspaceId,
+        sessionId,
+        limit,
+      )
+      .map(mapLedger);
+  }
+
   listLedgerEventsRange(workspaceId: string, sinceIso: string, untilIso?: string): LedgerEventRow[] {
     if (untilIso !== undefined) {
       return this.db

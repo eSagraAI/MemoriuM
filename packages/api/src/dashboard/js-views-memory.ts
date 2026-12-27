@@ -92,7 +92,7 @@ async function viewOverview(route, seq) {
   if (canWrite()) headActions.unshift(button(t('Nueva observación'), function () { openNewObservationModal(); }, { kind: 'primary' }));
   const content = [
     pageHead({
-      eyebrow: (data.workspace && data.workspace.name ? data.workspace.name : 'Memorium') + ' · ' + t(data.local_device_mode ? 'Modo local' : 'Servidor') + ' · v' + data.version + ' · schema v' + data.schema_version,
+      eyebrow: (data.workspace && data.workspace.name ? data.workspace.name : 'MemoriuM') + ' · ' + t(data.local_device_mode ? 'Modo local' : 'Servidor') + ' · v' + data.version + ' · schema v' + data.schema_version,
       title: 'Resumen',
       lede: t('Métricas medidas desde SQLite y el ledger; sin contenido de observaciones. Proyecto') + ': ' + data.project.label + ' · ' + t('Rol') + ': ' + (data.role || 'local'),
       actions: headActions
@@ -379,7 +379,7 @@ function observationForm(obs, opts) {
   contentInput.value = obs ? obs.content : '';
   const typeSelect = selectBox(typeOptions().slice(1), obs ? obs.type : 'discovery', null);
   const scopeSelect = selectBox(Object.keys(SCOPE_LABELS).map(function (k) { return { value: k, label: SCOPE_LABELS[k] }; }), obs ? obs.scope : 'project', null);
-  const projectField = projectInput(obs && obs.project ? obs.project : (state.project || (state.projects[0] ? state.projects[0].name : 'general')));
+  const projectField = isEdit ? null : projectInput(obs && obs.project ? obs.project : (state.project || (state.projects[0] ? state.projects[0].name : 'general')));
   const topicInput = input({ type: 'text', value: obs && obs.topic_key ? obs.topic_key : '', placeholder: t('opcional: tema/estable'), autocomplete: 'off' });
   const tagsInput = input({ type: 'text', value: obs && obs.tags ? obs.tags.join(', ') : '', placeholder: t('tag1, tag2'), autocomplete: 'off' });
   const reasonInput = isEdit ? input({ type: 'text', placeholder: t('Motivo del cambio'), autocomplete: 'off' }) : null;
@@ -388,7 +388,7 @@ function observationForm(obs, opts) {
     el('div', { class: 'span-all' }, field('Contenido', contentInput)),
     field('Tipo', typeSelect),
     field('Ámbito', scopeSelect),
-    field('Proyecto', projectField),
+    isEdit ? field('Proyecto', el('div', { class: 'small muted', text: obs.project || '—' })) : field('Proyecto', projectField),
     field('Topic key', topicInput, t('Se normaliza a minúsculas con guiones')),
     field('Tags', tagsInput, t('Separados por comas')),
     isEdit ? field('Motivo', reasonInput) : null
@@ -408,7 +408,7 @@ function observationForm(obs, opts) {
         scope: scopeSelect.value,
         tags: splitCsv(tagsInput.value)
       };
-      if (projectField.value.trim()) payload.project = projectField.value.trim();
+      if (!isEdit && projectField && projectField.value.trim()) payload.project = projectField.value.trim();
       if (topicInput.value.trim()) payload.topic_key = topicInput.value.trim();
       if (isEdit) {
         payload.expected_revision = obs.revision;
@@ -460,7 +460,7 @@ async function viewObservationDetail(route, seq) {
     try { await api('/api/v1/reviews', { method: 'POST', body: { action: 'confirm', id: obs.id } }); showToast(t('Frescura confirmada'), 'ok'); renderRoute(); }
     catch (err) { showErrorToast(err); }
   }));
-  if (canApprove() && obs.status !== 'approved' && !obs.deleted) actions.push(button(t('Aprobar'), async function () {
+  if (canApprove() && obs.status === 'draft' && !obs.deleted) actions.push(button(t('Aprobar'), async function () {
     const ok = await confirmDialog({ title: 'Aprobar observación', message: t('¿Aprobar esta observación? Se aplicarán las compuertas de gobernanza.'), confirmLabel: 'Aprobar' });
     if (!ok) return;
     try { await api('/api/v1/reviews', { method: 'POST', body: { action: 'approve', id: obs.id } }); showToast(t('Observación aprobada'), 'ok'); renderRoute(); }
@@ -677,7 +677,7 @@ async function viewSessionDetail(route, seq) {
       } catch (err) { showErrorToast(err); }
     }));
   }
-  if (!data.finalized && canWrite()) {
+  if (s.status === 'active' && !data.finalized && canWrite()) {
     actions.push(button(t('Finalizar sesión'), function () {
       const titleInput = input({ type: 'text', placeholder: t('Título del resumen'), value: (s.project || 'Sesión') + ' · ' + shortId(s.id) });
       const summaryInput = textarea({ rows: '3', placeholder: t('Resumen breve') });

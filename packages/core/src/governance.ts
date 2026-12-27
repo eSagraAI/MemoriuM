@@ -853,6 +853,9 @@ export class GovernanceService {
     let workspace: WorkspaceRow | null = null;
     if (input.workspaceSlug) {
       workspace = this.repo.getWorkspaceBySlug(input.workspaceSlug);
+      if (!workspace && input.workspaceSlug === DEFAULT_WORKSPACE_SLUG) {
+        workspace = this.repo.getOrCreateDefaultWorkspace(nowIso);
+      }
       if (!workspace) {
         throw new MemoriumError(
           'not_found',
@@ -868,6 +871,8 @@ export class GovernanceService {
         this.repo.getOrCreateDefaultWorkspace(nowIso);
     }
     const requestedKey = input.actorKey ?? this.env.MEMORIUM_ACTOR_KEY?.trim();
+    const requestedName =
+      input.actorName?.trim() || this.env.MEMORIUM_ACTOR_NAME?.trim() || undefined;
     const existingMemberships = this.repo.listMemberships(workspace.id);
     let actor: ActorRow | null = null;
     let membership: MembershipRow | null = null;
@@ -878,7 +883,7 @@ export class GovernanceService {
           id: newId('actor'),
           workspace_id: workspace.id,
           kind: 'user',
-          display_name: input.actorName?.trim() || requestedKey,
+          display_name: requestedName || requestedKey,
           actor_key: requestedKey,
           created_at: nowIso,
         };

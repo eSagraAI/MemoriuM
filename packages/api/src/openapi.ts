@@ -175,7 +175,7 @@ export function buildOpenApiSpec(): Record<string, unknown> {
       ...(securityFor(op.auth) ? { security: securityFor(op.auth) } : {}),
       ...(pathParameters(op.path).length > 0 ? { parameters: pathParameters(op.path) } : {}),
     };
-    const hasBody = op.mutating || op.method === 'POST' || op.method === 'PATCH' || op.method === 'DELETE';
+    const hasBody = op.method === 'POST' || op.method === 'PATCH' || op.method === 'PUT';
     if (hasBody) {
       operation.requestBody = {
         required: op.mutating || op.path.endsWith('/bootstrap') || op.path.endsWith('/login'),
