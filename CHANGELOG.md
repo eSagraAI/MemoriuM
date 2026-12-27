@@ -30,6 +30,8 @@ Todos los cambios relevantes se documentan aquí. Formato basado en [Keep a Chan
 ### Corregido
 
 - **Último `owner` protegido:** crear un token o cambiar un membership para degradar al último `owner` de un workspace se rechaza ahora en el núcleo y la API, igual que eliminarlo; añade otro `owner` antes de cambiar el rol.
+- **Export de Engram:** el esquema acepta `null` u omisión en `sessions`, `prompts`, `relations` y `prompt_tombstones`, como serializa Go los slices nil.
+- **Paquete Node de release:** `INSTALL.txt` y la guía de actualización usan la ruta real del binario (`node dist/index.js`) dentro del tarball.
 
 ## [1.0.0] - 2026-12-27
 
