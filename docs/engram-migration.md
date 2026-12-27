@@ -55,7 +55,7 @@ Formato documentado a partir del código fuente público de Engram (`github.com/
 
 Versiones aceptadas por el parser Zod estricto (`EngramExportSchema`):
 
-- `0.2.0` (actual): incluye `pinned` en observaciones, `relations` (`BackupRelation`) y `prompt_tombstones`; las colecciones opcionales (`prompts`, `relations`, `prompt_tombstones`) pueden omitirse si están vacías por `omitempty` en Go.
+- `0.2.0` (actual): incluye `pinned` en observaciones, `relations` (`BackupRelation`) y `prompt_tombstones`; en Go los slices nil pueden serializarse como `null` (`sessions`, `prompts`) u omitirse por `omitempty` (`relations`, `prompt_tombstones`). El migrador acepta `null`, `[]` u omisión en `sessions`, `prompts`, `relations` y `prompt_tombstones`, normalizándolos a lista vacía.
 - `0.1.0` (legacy): mismas sesiones/observaciones/prompts; sin campos opcionales nuevos. Se acepta con valores por defecto.
 - Cualquier otra versión → `unsupported_version`. JSON que no cumpla el esquema → `import_failed` con `issues` acotados (ruta + mensaje), sin volcar contenido.
 

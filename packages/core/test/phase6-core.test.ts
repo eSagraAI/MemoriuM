@@ -1179,6 +1179,36 @@ describe('Fase 6 — migrador Engram desde fixture oficial', () => {
       });
       expect(legacy.source_version).toBe('0.1.0');
       expect(legacy.counts.observations).toBe(2);
+      // Go's nil slices from the official engram export serialize optional collections as null.
+      const nullCollections = migrateEngram({
+        input: {
+          version: '0.2.0',
+          exported_at: fixture.exported_at,
+          sessions: fixture.sessions,
+          observations: fixture.observations,
+          prompts: null,
+          relations: null,
+          prompt_tombstones: null,
+        },
+        mode: 'shadow',
+      });
+      expect(nullCollections.counts.observations).toBe(2);
+      expect(nullCollections.counts.relations).toBe(0);
+      // A Go nil Sessions slice without omitempty also serializes as null.
+      const nullSessions = migrateEngram({
+        input: {
+          version: '0.2.0',
+          exported_at: fixture.exported_at,
+          sessions: null,
+          observations: [],
+          prompts: null,
+          relations: null,
+          prompt_tombstones: null,
+        },
+        mode: 'shadow',
+      });
+      expect(nullSessions.counts.sessions).toBe(0);
+      expect(nullSessions.counts.observations).toBe(0);
     } finally {
       node.close();
       shadowDir.cleanup();
