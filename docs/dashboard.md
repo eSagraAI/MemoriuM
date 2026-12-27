@@ -4,7 +4,7 @@
 - **Scope:** local integrated dashboard served by MemoriuM's own Fastify server (`packages/api`) and CLI (`memorium dashboard` / `memorium --dashboard`).
 - **References:** [README](../README.md) · [quickstart](quickstart.md) · [self-hosting](selfhost.md) · [administration](administration.md) · [backup and restore](backup-restore.md) · [security hardening](security-hardening.md) · [OpenAPI v1](protocol/openapi-v1.json).
 
-MemoriuM includes a local, integrated dashboard for curating observations, sessions, skills, contexts, decision rules, conflicts, approvals, privacy reviews, sync, audit and backups. It is served by the same Fastify server and uses the same `@memorium/core` services as the REST API and MCP server: there is no duplicated business logic in the browser and no path that bypasses RBAC, privacy boundaries, approval gates, audit logging or encryption.
+MemoriuM includes a local, integrated dashboard for curating observations, sessions, skills, contexts, decision rules, conflicts, approvals, privacy reviews, sync, audit and backups. It is served by the same Fastify server and uses the same `@memorium/core` services as the REST API and MCP server: there is no duplicated business logic in the browser and no path that bypasses RBAC, privacy boundaries, approval gates, audit logging or encryption. The System view includes a minimal **Automation** card (preset/version, enabled, queue counts, per-category modes, last run, run/enable/preset controls) backed by `/api/v1/automation/*`; full work-queue operations and policies are documented in [automation.md](automation.md).
 
 The browser application is a self-contained vanilla JavaScript SPA (no frameworks, no CDN, no external fonts or images, no telemetry) served from `/dashboard`, `/dashboard.css` and `/dashboard.js`. It uses hash routes such as `#/observations/obs_…`, `#/skills/skl_…`, `#/sessions/ses_…`, `#/system` and `#/conflicts` so views can be bookmarked or shared locally.
 
@@ -29,7 +29,7 @@ Defaults:
 
 - Host: `127.0.0.1` (loopback only).
 - Port: `8788` (so it can run alongside `memorium serve` on `8787`).
-- Data directory: `MEMORIUM_DATA_DIR` or `~/.memorium` (same SQLite database, schema v6; the dashboard never requires `memorium init` first).
+- Data directory: `MEMORIUM_DATA_DIR` or `~/.memorium` (same SQLite database, schema v7; the dashboard never requires `memorium init` first).
 - Browser: opened automatically only in an interactive TTY and when `--json` is not used.
 - Stop: `Ctrl+C` closes the server and releases the port cleanly.
 

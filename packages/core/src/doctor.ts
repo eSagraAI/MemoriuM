@@ -78,6 +78,9 @@ const REQUIRED_TABLES = [
   'sync_offline_queue',
   'import_batches',
   'import_batch_items',
+  'work_leases',
+  'automation_runs',
+  'automation_decisions',
 ] as const;
 
 export function doctorReportFromDiagnostics(diag: RepositoryDiagnostics): DoctorReport {

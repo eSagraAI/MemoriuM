@@ -59,10 +59,17 @@ export const TOOL_NAMES = [
   'membership_add',
   'membership_list',
   'membership_remove',
+  'work_inbox',
+  'work_inspect',
+  'work_claim',
+  'work_release',
+  'work_resolve',
+  'work_status',
+  'work_automation_run',
 ] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
 
-/** Perfiles: core <= 8; agent añade contextos/decisiones/judge; admin añade consolidate/obsidian/embeddings. */
+/** Perfiles: core <= 8; agent añade contextos/decisiones/judge/bandeja de trabajo; admin añade consolidate/obsidian/embeddings/gobernanza. */
 export const PROFILE_TOOLS: Record<ProfileName, readonly ToolName[]> = {
   core: [
     'memory_assist',
@@ -106,6 +113,13 @@ export const PROFILE_TOOLS: Record<ProfileName, readonly ToolName[]> = {
     'decision_evaluate',
     'memory_judge',
     'memory_compare',
+    'work_inbox',
+    'work_inspect',
+    'work_claim',
+    'work_release',
+    'work_resolve',
+    'work_status',
+    'work_automation_run',
   ],
   admin: [...TOOL_NAMES],
 };

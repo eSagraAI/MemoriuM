@@ -4,6 +4,7 @@ import path from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { z } from 'zod';
 import { appendAuditEntry } from './audit.js';
+import { ensurePendingApproval } from './approval-utils.js';
 import type { Settings } from './config.js';
 import { resolveSettings } from './config.js';
 import { MemoriumError } from './errors.js';
@@ -1129,6 +1130,7 @@ function applyObservationMutation(
       });
     }
   }
+  const requestedStatus = payload.status ?? 'approved';
   const row: ObservationRow = {
     id: payload.id,
     workspace_id: workspaceId,
@@ -1141,7 +1143,7 @@ function applyObservationMutation(
     norm_hash: normHash(incomingTitle, incomingContent),
     topic_key: topicKey,
     scope: payload.scope,
-    status: canApprove ? (payload.status ?? 'approved') : 'draft',
+    status: canApprove ? requestedStatus : 'draft',
     author_id: injectedActorId,
     origin: payload.origin ?? 'import',
     language: payload.language ?? null,
@@ -1173,6 +1175,21 @@ function applyObservationMutation(
   const tags = normalizeSyncTags(payload.tags);
   if (payload.tags !== undefined) {
     repo.setObservationTags(workspaceId, payload.id, tags, now);
+  }
+  if (!canApprove && requestedStatus === 'approved') {
+    ensurePendingApproval(repo, {
+      workspaceId,
+      entityType: 'observation',
+      entityId: row.id,
+      requestedBy: injectedActorId,
+      action: 'approve_observation',
+      payload: {
+        scope: row.scope,
+        project_id: row.project_id,
+        source: 'sync_non_approver',
+      },
+      now,
+    });
   }
   if (tombstone && restored) {
     repo.database().run(
@@ -2164,7 +2181,8 @@ export function pullServerMutations(options: SyncPullOptions): SyncPullResult {
   const repo = options.repo;
   const workspaceId = options.workspaceId;
   const now = options.now ?? new Date().toISOString();
-  const settings = options.settings ?? resolveSettings(repo.getWorkspaceById(workspaceId)?.settings_json);
+  const pullWorkspace = repo.getWorkspaceById(workspaceId);
+  const settings = options.settings ?? resolveSettings(pullWorkspace?.settings_json, pullWorkspace?.kind);
   const limit = Math.min(Math.max(options.limit ?? 100, 1), 500);
   const since = Math.max(0, Math.floor(options.since ?? 0));
   if (options.backfill !== false) {
@@ -2465,7 +2483,7 @@ export function gitExportSync(options: GitExportOptions): GitExportResult {
   if (!workspace) {
     throw new MemoriumError('not_found', 'Workspace not found.', 'Initialize the database first.');
   }
-  const settings = resolveSettings(workspace.settings_json);
+  const settings = resolveSettings(workspace.settings_json, workspace.kind);
   const includePrompts = options.includePrompts === true;
   if (includePrompts && !settings.shared_transport_allow_prompts) {
     throw new MemoriumError(
@@ -2727,7 +2745,7 @@ export function gitImportSync(options: GitImportOptions): GitImportResult {
   if (!workspace) {
     throw new MemoriumError('not_found', 'Workspace not found.', 'Initialize the database first.');
   }
-  const settings = options.settings ?? resolveSettings(workspace.settings_json);
+  const settings = options.settings ?? resolveSettings(workspace.settings_json, workspace.kind);
   const nodeId = ensureNodeIdentity(repo, now);
   const targetKey = options.targetKey ?? targetKeyForGit(dir);
   const manifest = readSyncManifest(dir);
@@ -3259,7 +3277,7 @@ export function resolveSyncConflict(options: {
     );
   }
   const workspace = repo.getWorkspaceById(options.workspaceId);
-  const settings = resolveSettings(workspace?.settings_json);
+  const settings = resolveSettings(workspace?.settings_json, workspace?.kind);
   let applied: SyncApplyResult | null = null;
   if (options.resolution === 'take_remote') {
     if (options.canApprove === false) {
@@ -3410,7 +3428,7 @@ export function enqueueLocalMutationsForServer(options: {
 }): { queued: number; skipped: number } {
   const now = options.now ?? new Date().toISOString();
   const workspace = options.repo.getWorkspaceById(options.workspaceId);
-  const settings = resolveSettings(workspace?.settings_json);
+  const settings = resolveSettings(workspace?.settings_json, workspace?.kind);
   const targetKey = options.targetKey ?? 'server';
   const mutations = collectEligibleLocalMutations(options.repo, options.workspaceId, settings, {
     includePrompts: options.includePrompts === true && settings.shared_transport_allow_prompts,

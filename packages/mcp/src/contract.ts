@@ -40,6 +40,7 @@ const ERROR_CODES = [
   'project_required',
   'owner_mismatch',
   'revision_conflict',
+  'lease_conflict',
   'session_already_ended',
   'approval_required',
   'gate_failed',

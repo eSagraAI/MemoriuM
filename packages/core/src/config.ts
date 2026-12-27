@@ -2,8 +2,114 @@ import { z } from 'zod';
 import { MemoriumError } from './errors.js';
 import {
   OBSERVATION_TYPES,
+  SCOPES,
   type ObservationType,
+  type Scope,
+  type WorkspaceKind,
 } from './types.js';
+
+export const AUTOMATION_CATEGORIES = [
+  'approvals',
+  'skill_promotions',
+  'privacy_reviews',
+  'relations',
+  'sync_conflicts',
+  'review_due',
+  'drafts',
+  'skill_candidates',
+  'skill_refresh',
+] as const;
+export type AutomationCategory = (typeof AUTOMATION_CATEGORIES)[number];
+
+export const AUTOMATION_MODES = ['auto', 'agent', 'human', 'off'] as const;
+export type AutomationMode = (typeof AUTOMATION_MODES)[number];
+
+export const AUTOMATION_PRESETS = ['personal', 'conservative'] as const;
+export type AutomationPreset = (typeof AUTOMATION_PRESETS)[number];
+export type AutomationPresetValue = AutomationPreset | 'custom';
+
+export interface AutomationCategoryPolicy {
+  mode: AutomationMode;
+  min_confidence: number;
+}
+
+export interface AutomationSettings {
+  preset: AutomationPresetValue;
+  enabled: boolean;
+  version: number;
+  allowed_scopes: Scope[];
+  lease_seconds: number;
+  max_claims: number;
+  max_items_per_run: number;
+  actor_key: string;
+  categories: Record<AutomationCategory, AutomationCategoryPolicy>;
+}
+
+export function cloneAutomationSettings(input: AutomationSettings): AutomationSettings {
+  const categories = {} as Record<AutomationCategory, AutomationCategoryPolicy>;
+  for (const category of AUTOMATION_CATEGORIES) {
+    const policy = input.categories[category];
+    categories[category] = { mode: policy.mode, min_confidence: policy.min_confidence };
+  }
+  return {
+    preset: input.preset,
+    enabled: input.enabled,
+    version: input.version,
+    allowed_scopes: [...input.allowed_scopes],
+    lease_seconds: input.lease_seconds,
+    max_claims: input.max_claims,
+    max_items_per_run: input.max_items_per_run,
+    actor_key: input.actor_key,
+    categories,
+  };
+}
+
+export function automationPreset(preset: AutomationPreset): AutomationSettings {
+  if (preset === 'personal') {
+    return {
+      preset: 'personal',
+      enabled: true,
+      version: 1,
+      allowed_scopes: ['private', 'project'],
+      lease_seconds: 120,
+      max_claims: 3,
+      max_items_per_run: 50,
+      actor_key: 'memorium-automation',
+      categories: {
+        approvals: { mode: 'auto', min_confidence: 0.85 },
+        skill_promotions: { mode: 'agent', min_confidence: 0.8 },
+        privacy_reviews: { mode: 'auto', min_confidence: 0.9 },
+        relations: { mode: 'agent', min_confidence: 0.7 },
+        sync_conflicts: { mode: 'auto', min_confidence: 0.85 },
+        review_due: { mode: 'auto', min_confidence: 0.8 },
+        drafts: { mode: 'auto', min_confidence: 0.85 },
+        skill_candidates: { mode: 'agent', min_confidence: 0.6 },
+        skill_refresh: { mode: 'auto', min_confidence: 0.7 },
+      },
+    };
+  }
+  return {
+    preset: 'conservative',
+    enabled: true,
+    version: 1,
+    allowed_scopes: ['project'],
+    lease_seconds: 180,
+    max_claims: 3,
+    max_items_per_run: 50,
+    actor_key: 'memorium-automation',
+    categories: {
+      approvals: { mode: 'agent', min_confidence: 0.8 },
+      skill_promotions: { mode: 'human', min_confidence: 0.9 },
+      privacy_reviews: { mode: 'agent', min_confidence: 0.85 },
+      relations: { mode: 'agent', min_confidence: 0.7 },
+      sync_conflicts: { mode: 'agent', min_confidence: 0.8 },
+      review_due: { mode: 'agent', min_confidence: 0.75 },
+      drafts: { mode: 'agent', min_confidence: 0.8 },
+      skill_candidates: { mode: 'agent', min_confidence: 0.6 },
+      skill_refresh: { mode: 'agent', min_confidence: 0.7 },
+    },
+  };
+}
 
 export const DEFAULT_REVIEW_WINDOWS_DAYS: Record<ObservationType, number | null> = {
   config: 90,
@@ -103,6 +209,8 @@ export interface Settings {
   stuck_repeat_threshold: number;
   stuck_failure_threshold: number;
   passive_capture_max_bytes: number;
+  /** Política de automatización y bandeja de trabajo del workspace. */
+  automation: AutomationSettings;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -176,7 +284,36 @@ export const DEFAULT_SETTINGS: Settings = {
   stuck_repeat_threshold: 3,
   stuck_failure_threshold: 5,
   passive_capture_max_bytes: 2_048,
+  automation: automationPreset('conservative'),
 };
+
+const AutomationCategoryOverrideSchema = z
+  .object({
+    mode: z.enum(AUTOMATION_MODES).optional(),
+    min_confidence: z.number().min(0).max(1).optional(),
+  })
+  .strict();
+
+const AutomationOverrideSchema = z
+  .object({
+    preset: z.enum(['personal', 'conservative', 'custom']).optional(),
+    enabled: z.boolean().optional(),
+    version: z.number().int().positive().optional(),
+    allowed_scopes: z.array(z.enum(SCOPES)).min(1).max(4).optional(),
+    lease_seconds: z.number().int().min(15).max(3600).optional(),
+    max_claims: z.number().int().min(1).max(20).optional(),
+    max_items_per_run: z.number().int().min(1).max(500).optional(),
+    actor_key: z
+      .string()
+      .min(2)
+      .max(80)
+      .regex(/^[a-z0-9][a-z0-9._-]*$/, 'actor_key must be lowercase letters, digits, dots, underscores or hyphens.')
+      .optional(),
+    categories: z.record(z.string(), AutomationCategoryOverrideSchema).optional(),
+  })
+  .strict();
+
+const AUTOMATION_CATEGORY_SET = new Set<string>(AUTOMATION_CATEGORIES);
 
 const OutcomeWeightsOverrideSchema = z
   .object({
@@ -190,6 +327,7 @@ const OutcomeWeightsOverrideSchema = z
 const SettingsOverrideSchema = z
   .object({
     auto_approve_local: z.boolean().optional(),
+    automation: AutomationOverrideSchema.optional(),
     skill_freshness_half_lives_days: z
       .object({
         why: z.number().positive().optional(),
@@ -283,7 +421,7 @@ function invalidSettings(message: string, details: Record<string, unknown> = {})
   );
 }
 
-function cloneDefaults(): Settings {
+function cloneDefaults(workspaceKind?: WorkspaceKind): Settings {
   return {
     ...DEFAULT_SETTINGS,
     review_windows_days: { ...DEFAULT_REVIEW_WINDOWS_DAYS },
@@ -293,7 +431,12 @@ function cloneDefaults(): Settings {
       negative: { ...DEFAULT_SETTINGS.outcome_weights.negative },
       stale: DEFAULT_SETTINGS.outcome_weights.stale,
     },
+    automation: automationPreset(workspaceKind === 'personal' ? 'personal' : 'conservative'),
   };
+}
+
+export function defaultSettingsForWorkspaceKind(kind?: WorkspaceKind): Settings {
+  return cloneDefaults(kind);
 }
 
 function parseRaw(raw: unknown): unknown {
@@ -327,13 +470,37 @@ function validateOverride(value: unknown): SettingsOverride {
       }
     }
   }
+  if (parsed.data.automation?.categories) {
+    for (const key of Object.keys(parsed.data.automation.categories)) {
+      if (!AUTOMATION_CATEGORY_SET.has(key)) {
+        invalidSettings('Unknown automation category.', { category: key });
+      }
+    }
+  }
+  if (parsed.data.automation?.allowed_scopes) {
+    const unique = new Set(parsed.data.automation.allowed_scopes);
+    if (unique.size !== parsed.data.automation.allowed_scopes.length) {
+      invalidSettings('automation.allowed_scopes must not contain duplicates.');
+    }
+  }
   return parsed.data;
 }
 
-function applyOverride(base: Settings, override: SettingsOverride): Settings {
+function applyOverride(
+  base: Settings,
+  override: SettingsOverride,
+  mode: 'stored' | 'update' = 'update',
+): Settings {
   const merged: Settings = {
     ...base,
     review_windows_days: { ...base.review_windows_days },
+    skill_freshness_half_lives_days: { ...base.skill_freshness_half_lives_days },
+    outcome_weights: {
+      positive: { ...base.outcome_weights.positive },
+      negative: { ...base.outcome_weights.negative },
+      stale: base.outcome_weights.stale,
+    },
+    automation: cloneAutomationSettings(base.automation),
   };
 
   if (override.auto_approve_local !== undefined) merged.auto_approve_local = override.auto_approve_local;
@@ -427,6 +594,48 @@ function applyOverride(base: Settings, override: SettingsOverride): Settings {
     }
   }
 
+  if (override.automation) {
+    const incoming = override.automation;
+    let start = cloneAutomationSettings(base.automation);
+    if (incoming.preset === 'personal' || incoming.preset === 'conservative') {
+      start = automationPreset(incoming.preset);
+    }
+    const categories = {} as Record<AutomationCategory, AutomationCategoryPolicy>;
+    for (const category of AUTOMATION_CATEGORIES) {
+      const current = start.categories[category];
+      const patch = incoming.categories?.[category];
+      categories[category] = {
+        mode: patch?.mode ?? current.mode,
+        min_confidence: patch?.min_confidence ?? current.min_confidence,
+      };
+    }
+    let preset: AutomationPresetValue;
+    if (incoming.preset === 'custom' || (mode === 'update' && incoming.categories && !incoming.preset)) {
+      preset = 'custom';
+    } else if (incoming.preset) {
+      preset = incoming.preset;
+    } else {
+      preset = start.preset;
+    }
+    const version =
+      mode === 'update'
+        ? base.automation.version + 1
+        : (incoming.version ?? start.version);
+    merged.automation = {
+      preset,
+      enabled: incoming.enabled ?? start.enabled,
+      version,
+      allowed_scopes: incoming.allowed_scopes
+        ? [...new Set(incoming.allowed_scopes)]
+        : [...start.allowed_scopes],
+      lease_seconds: incoming.lease_seconds ?? start.lease_seconds,
+      max_claims: incoming.max_claims ?? start.max_claims,
+      max_items_per_run: incoming.max_items_per_run ?? start.max_items_per_run,
+      actor_key: incoming.actor_key ?? start.actor_key,
+      categories,
+    };
+  }
+
   if (merged.context_default_budget_bytes > merged.context_max_budget_bytes) {
     invalidSettings('context_default_budget_bytes must not exceed context_max_budget_bytes.');
   }
@@ -445,25 +654,43 @@ function applyOverride(base: Settings, override: SettingsOverride): Settings {
   return merged;
 }
 
-export function resolveSettings(raw: string | object | null | undefined): Settings {
+export function resolveSettings(
+  raw: string | object | null | undefined,
+  workspaceKind?: WorkspaceKind,
+): Settings {
   const parsed = parseRaw(raw);
-  const base = cloneDefaults();
+  const base = cloneDefaults(workspaceKind);
   if (parsed === undefined) return base;
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     invalidSettings('Workspace settings must be a JSON object.');
   }
   const override = validateOverride(parsed);
-  return applyOverride(base, override);
+  return applyOverride(base, override, 'stored');
 }
 
 export function mergeSettingsJson(
   existingJson: string | null | undefined,
   overrides: unknown,
+  options: { workspaceKind?: WorkspaceKind } = {},
 ): { settings: Settings; json: string } {
-  const base = resolveSettings(existingJson);
+  const base = resolveSettings(existingJson, options.workspaceKind);
   const override = validateOverride(overrides);
-  const settings = applyOverride(base, override);
+  const settings = applyOverride(base, override, 'update');
   return { settings, json: JSON.stringify(settings) };
+}
+
+export function summarizeAutomationSettings(automation: AutomationSettings): Record<string, unknown> {
+  return {
+    preset: automation.preset,
+    enabled: automation.enabled,
+    version: automation.version,
+    allowed_scopes: [...automation.allowed_scopes],
+    lease_seconds: automation.lease_seconds,
+    max_claims: automation.max_claims,
+    max_items_per_run: automation.max_items_per_run,
+    actor_key: automation.actor_key,
+    categories: cloneAutomationSettings(automation).categories,
+  };
 }
 
 export function reviewWindowDays(

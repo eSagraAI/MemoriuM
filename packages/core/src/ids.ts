@@ -34,7 +34,10 @@ export type IdKind =
   | 'batch'
   | 'conflict'
   | 'node'
-  | 'repair';
+  | 'repair'
+  | 'lease'
+  | 'automation_run'
+  | 'automation_decision';
 
 const PREFIXES: Record<IdKind, string> = {
   workspace: 'ws',
@@ -64,6 +67,9 @@ const PREFIXES: Record<IdKind, string> = {
   conflict: 'cfl',
   node: 'node',
   repair: 'rpr',
+  lease: 'wl',
+  automation_run: 'arun',
+  automation_decision: 'adec',
 };
 
 let lastTime = -1;

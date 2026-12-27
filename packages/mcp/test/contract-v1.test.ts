@@ -54,13 +54,13 @@ describe('Contrato MCP v1 congelado (Fase 7)', () => {
     expect(v1.envelope.error).toEqual(v0.envelope.error);
   });
 
-  it('perfiles congelados: core 8 (<=8), agent 31, admin 57 y envelope estable', () => {
+  it('perfiles congelados: core 8 (<=8), agent 38, admin 64 y envelope estable', () => {
     const v1 = buildContractSnapshotV1();
     expect(v1.profiles.core.tool_count).toBe(8);
     expect(v1.profiles.core.tool_count).toBeLessThanOrEqual(8);
-    expect(v1.profiles.agent.tool_count).toBe(31);
-    expect(v1.profiles.admin.tool_count).toBe(57);
-    expect(Object.keys(v1.tools).length).toBe(57);
+    expect(v1.profiles.agent.tool_count).toBe(38);
+    expect(v1.profiles.admin.tool_count).toBe(64);
+    expect(Object.keys(v1.tools).length).toBe(64);
     expect(PROFILE_TOOLS.core.length).toBe(8);
     expect(v1.profiles.core.tools).toEqual([...PROFILE_TOOLS.core]);
     expect(v1.envelope.error_codes).toContain('gate_failed');

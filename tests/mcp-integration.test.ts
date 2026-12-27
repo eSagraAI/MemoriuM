@@ -135,7 +135,7 @@ describe('MCP stdio real — perfiles, tools y contrato', () => {
 
     const agent = await openClient(dataDir, 'agent');
     const agentTools = await listToolNames(agent.client);
-    expect(agentTools).toHaveLength(31);
+    expect(agentTools).toHaveLength(38);
     expect(agentTools).toContain('memory_timeline');
     expect(agentTools).toContain('memory_update');
     expect(agentTools).toContain('memory_review');
@@ -166,7 +166,7 @@ describe('MCP stdio real — perfiles, tools y contrato', () => {
 
     const admin = await openClient(dataDir, 'admin');
     const adminTools = await listToolNames(admin.client);
-    expect(adminTools).toHaveLength(57);
+    expect(adminTools).toHaveLength(64);
     expect(adminTools).toEqual(expect.arrayContaining([
       'memory_delete',
       'memory_ledger',
@@ -176,7 +176,7 @@ describe('MCP stdio real — perfiles, tools y contrato', () => {
     const doctor = await callOk(admin.client, 'memory_doctor');
     expect(doctor.envelope.data?.healthy).toBe(true);
     expect(doctor.envelope.data?.profile).toBe('admin');
-    expect(doctor.envelope.data?.schema_version).toBe(6);
+    expect(doctor.envelope.data?.schema_version).toBe(7);
     const stats = await callOk(admin.client, 'memory_stats');
     expect(stats.envelope.data?.workspace_slug).toBe('personal');
     await admin.close();

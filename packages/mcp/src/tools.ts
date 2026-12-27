@@ -32,6 +32,10 @@ import {
   type SkillUpdateInput,
   type TimelineInput,
   type UpdateObservationInput,
+  AUTOMATION_CATEGORIES,
+  WORK_ACTIONS,
+  WORK_LEASE_OUTCOMES,
+  type AutomationService,
 } from '@memorium/core';
 import type { ProfileName, ToolName } from './profiles.js';
 
@@ -41,6 +45,18 @@ export interface ToolRuntimeContext {
   version: string;
   cwd?: string | undefined;
   governance?: GovernanceService | undefined;
+  work?: AutomationService | undefined;
+}
+
+function requireWork(ctx: ToolRuntimeContext): AutomationService {
+  if (!ctx.work) {
+    throw new MemoriumError(
+      'unavailable',
+      'Work automation is not configured in this MCP runtime.',
+      'Start Memorium through the CLI (memorium mcp/serve) so workspace, tokens and audit are available.',
+    );
+  }
+  return ctx.work;
 }
 
 function requireGovernance(ctx: ToolRuntimeContext): GovernanceService {
@@ -484,6 +500,11 @@ const decisionEvaluateInput = z
   })
   .strict();
 
+const workQueueSchema = z.enum(AUTOMATION_CATEGORIES);
+const workQueuesSchema = z.array(workQueueSchema).min(1).max(AUTOMATION_CATEGORIES.length);
+const workActionSchema = z.enum(WORK_ACTIONS);
+const workLeaseOutcomeSchema = z.enum(WORK_LEASE_OUTCOMES);
+const confidenceSchema = z.number().min(0).max(1);
 const relationKindSchema = z.enum([
   'related',
   'compatible',
@@ -1553,6 +1574,163 @@ export const TOOLS: readonly ToolDefinition[] = [
         force: args.force,
         ...(args.project !== undefined ? { project: args.project } : {}),
         ...(args.cwd !== undefined ? { cwd: args.cwd } : {}),
+      }),
+  }),
+  defineTool({
+    name: 'work_inbox',
+    description:
+      'Agent work inbox: unified, role/scope/project-filtered queue across approvals, skill promotions, privacy reviews, relation candidates, sync conflicts, due reviews, orphan drafts, skill candidates and skill freshness. Returns policy summary, counts, lease state and allowed actions; never exposes secrets/raw PII previews. Human-only and disabled categories are excluded for MCP agents.',
+    inputSchema: z
+      .object({
+        queues: workQueuesSchema.optional(),
+        project: z.string().min(1).max(200).optional(),
+        limit: z.number().int().min(1).max(200).optional(),
+      })
+      .strict(),
+    handler: (args, ctx) =>
+      requireWork(ctx).inbox({
+        view: 'agent',
+        ...(args.queues !== undefined ? { queues: args.queues } : {}),
+        ...(args.project !== undefined ? { project: args.project } : {}),
+        ...(args.limit !== undefined ? { limit: args.limit } : {}),
+      }),
+  }),
+  defineTool({
+    name: 'work_inspect',
+    description:
+      'Agent work item inspection: returns redacted context/evidence for one open inbox item (entity previews, privacy flags, relation pair, sync payloads, skill gates, review metadata) plus policy mode/min confidence and allowed actions. Never shows raw secrets/PII; privacy reviews expose redacted previews only.',
+    inputSchema: z
+      .object({
+        queue: workQueueSchema,
+        id: nonEmpty('id', 128),
+      })
+      .strict(),
+    handler: (args, ctx) =>
+      requireWork(ctx).inspect({ queue: args.queue, id: args.id, view: 'agent' }),
+  }),
+  defineTool({
+    name: 'work_claim',
+    description:
+      'Agent work claim: acquire a temporary exclusive lease on an open inbox item (or renew your own active lease). Returns a lease token, expiry and inspection context. Another actor gets lease_conflict; reader/metrics and human-only categories are forbidden.',
+    inputSchema: z
+      .object({
+        queue: workQueueSchema,
+        id: nonEmpty('id', 128),
+        lease_seconds: z.number().int().min(15).max(3600).optional(),
+      })
+      .strict(),
+    handler: (args, ctx) =>
+      requireWork(ctx).claim(
+        {
+          queue: args.queue,
+          id: args.id,
+          ...(args.lease_seconds !== undefined ? { leaseSeconds: args.lease_seconds } : {}),
+        },
+        'agent',
+      ),
+  }),
+  defineTool({
+    name: 'work_release',
+    description:
+      'Agent work release: release your active lease with an outcome (released, needs_human or failed) and optional note. needs_human blocks further agent claims until a human owner/approver resolves it; impossible to release another actor lease.',
+    inputSchema: z
+      .object({
+        queue: workQueueSchema,
+        id: nonEmpty('id', 128),
+        lease_token: nonEmpty('lease_token', 200),
+        outcome: workLeaseOutcomeSchema.optional(),
+        note: z.string().max(500).optional(),
+      })
+      .strict(),
+    handler: (args, ctx) =>
+      requireWork(ctx).release({
+        queue: args.queue,
+        id: args.id,
+        leaseToken: args.lease_token,
+        ...(args.outcome !== undefined ? { outcome: args.outcome } : {}),
+        ...(args.note !== undefined ? { note: args.note } : {}),
+      }),
+  }),
+  defineTool({
+    name: 'work_resolve',
+    description:
+      'Agent work resolve: apply the queue action to an item you hold a lease for, with required reason/evidence and calibrated confidence (must meet the category min_confidence; low confidence returns gate_failed and should be released as needs_human). Delegate gates, RBAC, privacy and global/private boundaries remain enforced; audited with actor, policy version, rule and result; client_request_id makes retries idempotent.',
+    inputSchema: z
+      .object({
+        queue: workQueueSchema,
+        id: nonEmpty('id', 128),
+        action: workActionSchema,
+        lease_token: nonEmpty('lease_token', 200),
+        reason: nonEmpty('reason', 1_000),
+        evidence: z.string().max(4_000).optional(),
+        confidence: confidenceSchema.optional(),
+        relation: relationKindSchema.optional(),
+        outcome: skillOutcomeSchema.optional(),
+        source: skillOutcomeSourceSchema.optional(),
+        client_request_id: clientRequestIdSchema.optional(),
+      })
+      .strict(),
+    handler: (args, ctx) =>
+      requireWork(ctx).resolve(
+        {
+          queue: args.queue,
+          id: args.id,
+          action: args.action,
+          leaseToken: args.lease_token,
+          reason: args.reason,
+          ...(args.evidence !== undefined ? { evidence: args.evidence } : {}),
+          ...(args.confidence !== undefined ? { confidence: args.confidence } : {}),
+          ...(args.relation !== undefined ? { relation: args.relation } : {}),
+          ...(args.outcome !== undefined ? { outcome: args.outcome } : {}),
+          ...(args.source !== undefined ? { source: args.source } : {}),
+          ...(args.client_request_id !== undefined ? { clientRequestId: args.client_request_id } : {}),
+        },
+        'agent',
+      ),
+  }),
+  defineTool({
+    name: 'work_status',
+    description:
+      'Agent work status: without queue/id returns automation policy, visible queue counts, active leases, recent runs and governance-visible decisions; with queue+id returns item state (open or closed), leases and decision/result history. Project/scope filtered and never exposes raw content.',
+    inputSchema: z
+      .object({
+        queue: workQueueSchema.optional(),
+        id: nonEmpty('id', 128).optional(),
+        limit: z.number().int().min(1).max(100).optional(),
+      })
+      .strict(),
+    handler: (args, ctx) => {
+      if ((args.queue && !args.id) || (!args.queue && args.id)) {
+        throw new MemoriumError(
+          'invalid_argument',
+          'Provide both queue and id, or neither.',
+          'Use work_status with {queue, id} for one item or no arguments for workspace automation status.',
+        );
+      }
+      return requireWork(ctx).status('agent', {
+        ...(args.queue !== undefined ? { queue: args.queue } : {}),
+        ...(args.id !== undefined ? { id: args.id } : {}),
+        ...(args.limit !== undefined ? { limit: args.limit } : {}),
+      });
+    },
+  }),
+  defineTool({
+    name: 'work_automation_run',
+    description:
+      'Agent/owner work automation run: execute one deterministic automation pass permitted by the workspace policy (auto-mode categories only; dry_run previews planned actions without writes). Requires owner/approver role or local admin; bounded by max_items; leases prevent racing agents; every decision is audited and deduplicated.',
+    inputSchema: z
+      .object({
+        dry_run: z.boolean().optional(),
+        queues: workQueuesSchema.optional(),
+        max_items: z.number().int().min(1).max(500).optional(),
+      })
+      .strict(),
+    handler: (args, ctx) =>
+      requireWork(ctx).runAutomation({
+        trigger: 'mcp',
+        ...(args.dry_run !== undefined ? { dryRun: args.dry_run } : {}),
+        ...(args.queues !== undefined ? { queues: args.queues } : {}),
+        ...(args.max_items !== undefined ? { maxItems: args.max_items } : {}),
       }),
   }),
 ];

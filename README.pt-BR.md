@@ -9,7 +9,8 @@ O MemoriuM armazena conhecimento verificável e durável (observações) e proce
 ## Destaques
 
 - **Local-first e simples:** um único banco SQLite (`node:sqlite`, WAL, FTS5) com migrações ascendentes versionadas e checksums. Nenhum serviço externo é obrigatório em tempo de execução.
-- **MCP para qualquer agente:** servidor stdio (`memorium mcp`) e Streamable HTTP (`/mcp`) com o SDK oficial `@modelcontextprotocol/sdk`. Perfis: `core` (8 tools), `agent` (31), `admin` (57).
+- **MCP para qualquer agente:** servidor stdio (`memorium mcp`) e Streamable HTTP (`/mcp`) com o SDK oficial `@modelcontextprotocol/sdk`. Perfis: `core` (8 tools), `agent` (38), `admin` (64).
+- **Fila de trabalho e autonomia:** política de automação versionada por workspace (`personal` para rotinas seguras locais, `conservative` como padrão em equipes/servidor), fila unificada MCP/REST com leases, limiares de confiança, idempotência, resoluções determinísticas seguras, portões `human` e audit encadeado; CLI `memorium automation ...`, worker local, hooks de início de sessão e manutenção periódica do servidor. Guia: [docs/automation.md](docs/automation.md).
 - **Duas unidades de memória:** observações (fatos, decisões, bugs, descobertas, handoffs) e skills (procedimentos com trigger, passos, checks e razão). Skills nascem como `draft` e exigem aprovação explícita.
 - **Portão humano:** observações compartilhadas, contextos de projeto, regras de decisão e skills exigem aprovação; promover para team/global exige evidência, `skill_test` aprovado, ausência de conflitos abertos e varredura de privacidade limpa.
 - **Privacidade como fronteira real:** `scope: private` e prompts nunca saem do dispositivo por padrão. Segredos de alta confiança e blocos `<private>` são bloqueados no transporte compartilhado; PII é sinalizada para revisão auditada `redact|keep|suppress`. `forget-subject` apaga dados relacionados e audita apenas um hash.
@@ -89,6 +90,7 @@ Configuração MCP genérica:
 - `setup` nunca sobrescreve entradas `memorium` conflitantes; informa conflitos e não altera arquivos.
 - Reinicie o host MCP após atualizar o MemoriuM ou mudar o perfil — os hosts cacheiam `tools/list`.
 - Protocolo curto do agente: chame `memory_assist` no início de trabalho relevante, salve apenas conhecimento verificado e durável, crie rascunhos de fluxos reutilizáveis com `skill_create`, reporte outcomes com `skill_report_outcome` e encerre com `memory_session_finalize`. Texto completo: [docs/protocol/agent-protocol.md](docs/protocol/agent-protocol.md).
+- Fila de trabalho e automação: `pnpm memorium automation status|inbox|run|policy`; tools MCP `work_inbox`/`work_inspect`/`work_claim`/`work_release`/`work_resolve`/`work_status`/`work_automation_run`, além de resources e prompts. Veja [docs/automation.md](docs/automation.md).
 
 ## Selfhost, sync e túneis
 
@@ -170,6 +172,7 @@ Mais em [examples/skills/README.md](examples/skills/README.md).
 | [Selfhost](docs/selfhost.md) | Servidor de um nó, bootstrap, RBAC, TLS, túneis, Docker |
 | [Dashboard](docs/dashboard.md) | Dashboard integrado local/servidor: autenticação, telas, segurança, API, solução de problemas |
 | [Administração](docs/administration.md) | Workspaces, papéis, tokens, privacidade, audit, métricas |
+| [Automação e fila de trabalho](docs/automation.md) | Políticas, taxonomia de filas, tools MCP/REST/CLI, leases, auditoria, worker local e timer do servidor |
 | [Backup e restore](docs/backup-restore.md) | Backups `.mrmbk` cifrados, drills de restore, export/import |
 | [Segurança e hardening](docs/security-hardening.md) | Checklist do servidor, controles aplicados, supply chain, incidentes |
 | [Troubleshooting](docs/troubleshooting.md) | Erros comuns e soluções |

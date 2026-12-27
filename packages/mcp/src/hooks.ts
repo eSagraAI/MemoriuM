@@ -6,6 +6,7 @@ import {
 import { errorEnvelope, scrubSensitiveText } from './envelope.js';
 import {
   assertLocalDataDir,
+  AutomationService,
   databasePathForDataDir,
   MemoriumError,
   MemoryService,
@@ -305,14 +306,54 @@ export async function runHook(options: RunHookOptions): Promise<HookOutput> {
         } catch (error) {
           warnings.push(error instanceof MemoriumError ? error.code : 'assist_unavailable');
         }
+        let automationApplied = 0;
+        let inboxTotal = 0;
+        const inboxCounts: Record<string, number> = {};
+        try {
+          const work = new AutomationService({
+            repository: repo,
+            workspaceId: service.workspaceId,
+            actorId: service.actorId,
+            localAdmin: true,
+            role: 'owner',
+            authKind: 'local',
+            sharedTransport: false,
+            strictPrivacy: false,
+            dataDir: options.dataDir,
+            env,
+            ...(cwd !== undefined ? { cwd } : {}),
+            ...(options.now ? { now: options.now } : {}),
+          });
+          const run = work.runAutomation({ trigger: 'hook' });
+          automationApplied = run.counts.resolved;
+          const inbox = work.inbox({ view: 'human', limit: 5 });
+          inboxTotal = inbox.total;
+          for (const [queue, count] of Object.entries(inbox.counts)) {
+            if (typeof count === 'number') inboxCounts[queue] = count;
+          }
+        } catch (error) {
+          warnings.push(error instanceof MemoriumError ? error.code : 'automation_unavailable');
+        }
+        const inboxDetail = Object.entries(inboxCounts)
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([queue, count]) => `${queue}=${count}`)
+          .join(', ');
+        const automationContext =
+          `\n\n## Bandeja de automatización Memorium\n` +
+          `- Automatización determinista aplicada en inicio: ${automationApplied} decisión(es).\n` +
+          `- Trabajo pendiente visible: ${inboxTotal}${inboxDetail ? ` (${inboxDetail})` : ''}. ` +
+          `Usa work_inbox → work_inspect → work_claim → work_resolve con razón/evidencia/confianza; si no puedes decidir, work_release con outcome="needs_human".\n`;
         const context = assistText
-          ? `${AGENT_PROTOCOL_TEXT}\n${assistText}`
-          : `${AGENT_PROTOCOL_TEXT}\n(Memorium: sin contexto de proyecto disponible todavía.)\n`;
+          ? `${AGENT_PROTOCOL_TEXT}\n${assistText}${automationContext}`
+          : `${AGENT_PROTOCOL_TEXT}\n(Memorium: sin contexto de proyecto disponible todavía.)\n${automationContext}`;
         return base(
           {
             session_started: sessionId !== null,
             project,
             resumed,
+            automation_applied: automationApplied,
+            inbox_total: inboxTotal,
+            inbox_counts: inboxCounts,
             context_bytes: Buffer.byteLength(context, 'utf8'),
             warnings,
           },

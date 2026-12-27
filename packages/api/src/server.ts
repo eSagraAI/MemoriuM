@@ -9,6 +9,7 @@ import Fastify, {
 import {
   appendAuditEntry,
   assertLocalDataDir,
+  AutomationService,
   backupStatePath,
   checkMemoryHealth,
   createBackup,
@@ -36,11 +37,16 @@ import {
   resolveSettings,
   resolveSyncConflict,
   rollbackImportBatch,
+  runDeterministicAutomation,
   syncStatus,
   type AuthContext,
+  type AutomationCategory,
   type DoctorCheck,
   type Role,
   type TokenScopes,
+  type WorkAction,
+  type WorkResolveInput,
+  type WorkView,
 } from '@memorium/core';
 import {
   createMemoriumMcpServer,
@@ -75,6 +81,7 @@ export interface ServerConfig {
   dashboardProject?: string | undefined;
   now?: (() => Date) | undefined;
   env?: Record<string, string | undefined>;
+  automationIntervalSeconds: number;
 }
 
 export interface BuildServerOptions {
@@ -92,6 +99,7 @@ export interface BuildServerOptions {
   dashboardLocalAuth?: boolean;
   dashboardWorkspace?: string;
   dashboardProject?: string;
+  automationIntervalSeconds?: number;
   now?: (() => Date) | undefined;
 }
 
@@ -258,6 +266,10 @@ const MUTATING_TOOLS = new Set([
   'obsidian_export',
   'obsidian_index',
   'embeddings_reindex',
+  'work_claim',
+  'work_release',
+  'work_resolve',
+  'work_automation_run',
 ]);
 
 function resolveServerConfig(options: BuildServerOptions): ServerConfig {
@@ -291,6 +303,16 @@ function resolveServerConfig(options: BuildServerOptions): ServerConfig {
   const dashboardLocalAuth = (options.dashboardLocalAuth ?? false) && isLoopbackHost(host);
   const dashboardWorkspace = options.dashboardWorkspace?.trim() || undefined;
   const dashboardProject = options.dashboardProject?.trim() || undefined;
+  const automationIntervalRaw =
+    options.automationIntervalSeconds !== undefined
+      ? options.automationIntervalSeconds
+      : env.MEMORIUM_AUTOMATION_INTERVAL_SECONDS !== undefined
+        ? Number(env.MEMORIUM_AUTOMATION_INTERVAL_SECONDS)
+        : 60;
+  const automationIntervalSeconds =
+    Number.isFinite(automationIntervalRaw) && automationIntervalRaw > 0
+      ? automationIntervalRaw
+      : 0;
   return {
     host,
     port,
@@ -305,6 +327,7 @@ function resolveServerConfig(options: BuildServerOptions): ServerConfig {
     dashboardLocalAuth,
     ...(dashboardWorkspace !== undefined ? { dashboardWorkspace } : {}),
     ...(dashboardProject !== undefined ? { dashboardProject } : {}),
+    automationIntervalSeconds,
     now: options.now,
     env,
   };
@@ -452,6 +475,7 @@ function statusForError(error: MemoriumError): number {
     case 'budget_exceeded':
       return 413;
     case 'revision_conflict':
+    case 'lease_conflict':
     case 'project_ambiguous':
     case 'session_already_ended':
     case 'sync_conflict':
@@ -704,6 +728,27 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
       env,
       now: nowFn,
     });
+
+  const makeWorkForAuth = (auth: AuthContext): AutomationService =>
+    new AutomationService({
+      repository: repo,
+      workspaceId: auth.workspace.id,
+      actorId: auth.actor.id,
+      role: auth.role,
+      localAdmin: false,
+      authKind: auth.kind === 'session' ? 'session' : 'token',
+      sharedTransport: !localDashboard,
+      strictPrivacy: !localDashboard,
+      allowedScopes: auth.scopes.scopes,
+      allowedProjects: auth.scopes.projects,
+      dataDir: config.dataDir,
+      cwd: config.dataDir,
+      env,
+      now: nowFn,
+    });
+
+  const workViewForAuth = (auth: AuthContext): WorkView =>
+    auth.kind === 'session' ? 'human' : 'agent';
 
   const makeServiceForAuth = (auth: AuthContext, approverMode = false): MemoryService =>
     new MemoryService({
@@ -1774,7 +1819,7 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
     const auth = resolveAuth(request, false);
     assertHttpRole(['owner', 'approver', 'member', 'reader'], auth, 'pull sync mutations');
     const query = request.query as Record<string, string | undefined>;
-    const settings = resolveSettings(auth.workspace.settings_json);
+    const settings = resolveSettings(auth.workspace.settings_json, auth.workspace.kind);
     const sinceRaw = query.since;
     const since = sinceRaw && /^\d+$/.test(sinceRaw) ? Number(sinceRaw) : 0;
     const limitRaw = query.limit;
@@ -1829,7 +1874,7 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
     if (mutations.length > limit) {
       throw new MemoriumError('budget_exceeded', `Sync batch exceeds ${limit} mutations.`, 'Split the push into smaller batches.');
     }
-    const settings = resolveSettings(auth.workspace.settings_json);
+    const settings = resolveSettings(auth.workspace.settings_json, auth.workspace.kind);
     const data = pushServerMutations({
       repo,
       workspaceId: auth.workspace.id,
@@ -1889,6 +1934,149 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
         canApprove: auth.role === 'owner' || auth.role === 'approver',
         now: nowFn().toISOString(),
       }),
+    };
+  });
+
+  // ── Automation & work inbox ───────────────────────────────────────────────
+
+  app.get('/api/v1/automation/status', async (request) => {
+    const auth = resolveAuth(request, false);
+    assertHttpRole(['owner', 'approver', 'member', 'reader'], auth, 'read automation status');
+    return {
+      ok: true,
+      data: makeWorkForAuth(auth).status(workViewForAuth(auth)),
+    };
+  });
+
+  app.post('/api/v1/automation/run', async (request) => {
+    const auth = resolveAuth(request, true);
+    assertHttpRole(['owner', 'approver'], auth, 'run automation');
+    const body = withoutWorkspaceId(request.body);
+    const queues = strArray(body.queues);
+    const maxItems = num(body.max_items);
+    const dryRun = bool(body.dry_run) ?? bool(body.dryRun);
+    return {
+      ok: true,
+      data: makeWorkForAuth(auth).runAutomation({
+        trigger: 'api',
+        ...(dryRun !== undefined ? { dryRun } : {}),
+        ...(queues !== undefined ? { queues: queues as AutomationCategory[] } : {}),
+        ...(maxItems !== undefined ? { maxItems } : {}),
+      }),
+    };
+  });
+
+  app.get('/api/v1/work/inbox', async (request) => {
+    const auth = resolveAuth(request, false);
+    assertHttpRole(['owner', 'approver', 'member', 'reader'], auth, 'read work inbox');
+    const query = request.query as Record<string, string | undefined>;
+    const queues = query.queues
+      ? query.queues.split(',').map((entry) => entry.trim()).filter(Boolean)
+      : undefined;
+    const limit = query.limit && /^\d+$/.test(query.limit) ? Number(query.limit) : undefined;
+    return {
+      ok: true,
+      data: makeWorkForAuth(auth).inbox({
+        view: workViewForAuth(auth),
+        ...(queues && queues.length > 0 ? { queues: queues as AutomationCategory[] } : {}),
+        ...(query.project ? { project: query.project } : {}),
+        ...(limit !== undefined ? { limit } : {}),
+      }),
+    };
+  });
+
+  app.get('/api/v1/work/items/:queue/:id', async (request) => {
+    const auth = resolveAuth(request, false);
+    assertHttpRole(['owner', 'approver', 'member', 'reader'], auth, 'read work item');
+    const params = request.params as { queue?: string; id?: string };
+    return {
+      ok: true,
+      data: makeWorkForAuth(auth).status(workViewForAuth(auth), {
+        queue: (params.queue ?? '') as AutomationCategory,
+        id: params.id ?? '',
+      }),
+    };
+  });
+
+  app.post('/api/v1/work/items/:queue/:id/claim', async (request) => {
+    const auth = resolveAuth(request, true);
+    assertHttpRole(['owner', 'approver', 'member'], auth, 'claim work item');
+    const params = request.params as { queue?: string; id?: string };
+    const body = withoutWorkspaceId(request.body);
+    const leaseSeconds = num(body.lease_seconds);
+    return {
+      ok: true,
+      data: makeWorkForAuth(auth).claim(
+        {
+          queue: (params.queue ?? '') as AutomationCategory,
+          id: params.id ?? '',
+          ...(leaseSeconds !== undefined ? { leaseSeconds } : {}),
+        },
+        workViewForAuth(auth),
+      ),
+    };
+  });
+
+  app.post('/api/v1/work/items/:queue/:id/release', async (request) => {
+    const auth = resolveAuth(request, true);
+    assertHttpRole(['owner', 'approver', 'member'], auth, 'release work item');
+    const params = request.params as { queue?: string; id?: string };
+    const body = withoutWorkspaceId(request.body);
+    const leaseToken = str(body.lease_token);
+    if (!leaseToken) {
+      throw new MemoriumError('invalid_argument', 'lease_token is required.', 'Pass the lease_token returned by claim.');
+    }
+    const outcome = str(body.outcome);
+    const note = str(body.note);
+    return {
+      ok: true,
+      data: makeWorkForAuth(auth).release({
+        queue: (params.queue ?? '') as AutomationCategory,
+        id: params.id ?? '',
+        leaseToken,
+        ...(outcome !== undefined ? { outcome: outcome as never } : {}),
+        ...(note !== undefined ? { note } : {}),
+      }),
+    };
+  });
+
+  app.post('/api/v1/work/items/:queue/:id/resolve', async (request) => {
+    const auth = resolveAuth(request, true);
+    assertHttpRole(['owner', 'approver', 'member'], auth, 'resolve work item');
+    const params = request.params as { queue?: string; id?: string };
+    const body = withoutWorkspaceId(request.body);
+    const action = str(body.action);
+    const leaseToken = str(body.lease_token);
+    const reason = str(body.reason);
+    if (!action || !leaseToken || !reason) {
+      throw new MemoriumError(
+        'invalid_argument',
+        'action, lease_token and reason are required.',
+        'Inspect the item and call claim before resolve; include reason with evidence.',
+      );
+    }
+    const evidence = str(body.evidence);
+    const confidence = num(body.confidence);
+    const relation = str(body.relation);
+    const outcome = str(body.outcome);
+    const source = str(body.source);
+    const clientRequestId = str(body.client_request_id);
+    const resolveInput: WorkResolveInput = {
+      queue: (params.queue ?? '') as AutomationCategory,
+      id: params.id ?? '',
+      action: action as WorkAction,
+      leaseToken,
+      reason,
+      ...(evidence !== undefined ? { evidence } : {}),
+      ...(confidence !== undefined ? { confidence } : {}),
+      ...(relation !== undefined ? { relation: relation as WorkResolveInput['relation'] } : {}),
+      ...(outcome !== undefined ? { outcome: outcome as WorkResolveInput['outcome'] } : {}),
+      ...(source !== undefined ? { source: source as WorkResolveInput['source'] } : {}),
+      ...(clientRequestId !== undefined ? { clientRequestId } : {}),
+    };
+    return {
+      ok: true,
+      data: makeWorkForAuth(auth).resolve(resolveInput, workViewForAuth(auth)),
     };
   });
 
@@ -2599,6 +2787,19 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
         profile,
         version: MEMORIUM_VERSION,
         cwd: config.dataDir,
+        work: {
+          role: auth.role,
+          localAdmin: false,
+          authKind: auth.kind === 'session' ? 'session' : 'token',
+          sharedTransport: !localDashboard,
+          strictPrivacy: !localDashboard,
+          allowedScopes: auth.scopes.scopes,
+          allowedProjects: auth.scopes.projects,
+          dataDir: config.dataDir,
+          env,
+          cwd: config.dataDir,
+          now: nowFn,
+        },
         authorize: (toolName, args) => authorizeMcpTool(auth, toolName, args),
       });
       const transport = new StreamableHTTPServerTransport({
@@ -2687,7 +2888,46 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
     };
   });
 
+  let automationTimer: NodeJS.Timeout | null = null;
+  let automationSweepRunning = false;
+  const runScheduledAutomationSweep = (): void => {
+    if (automationSweepRunning) return;
+    automationSweepRunning = true;
+    try {
+      for (const workspace of repo.listWorkspaces()) {
+        try {
+          runDeterministicAutomation({
+            repository: repo,
+            workspaceId: workspace.id,
+            trigger: 'server_timer',
+            sharedTransport: !localDashboard,
+            strictPrivacy: !localDashboard,
+            dataDir: config.dataDir,
+            cwd: config.dataDir,
+            env,
+            now: nowFn,
+          });
+        } catch {
+          // Best effort: per-workspace failures must not stop other workspaces.
+        }
+      }
+    } finally {
+      automationSweepRunning = false;
+    }
+  };
+  if (config.automationIntervalSeconds > 0) {
+    automationTimer = setInterval(
+      runScheduledAutomationSweep,
+      Math.max(50, config.automationIntervalSeconds * 1_000),
+    );
+    automationTimer.unref?.();
+  }
+
   const close = async (): Promise<void> => {
+    if (automationTimer) {
+      clearInterval(automationTimer);
+      automationTimer = null;
+    }
     for (const session of mcpSessions.values()) {
       try {
         await session.transport.close();
@@ -2765,7 +3005,7 @@ export async function startMemoriumServer(options: BuildServerOptions): Promise<
         host,
         port: actualPort,
         version: MEMORIUM_VERSION,
-        schema_version: 6,
+        schema_version: 7,
         data_dir_configured: true,
         bootstrap_token_file: built.bootstrapTokenFile ? path.basename(built.bootstrapTokenFile) : null,
       })}\n`,

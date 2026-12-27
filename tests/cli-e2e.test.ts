@@ -241,7 +241,7 @@ describe('CLI memorium end-to-end', () => {
         'init',
       );
       expect(init.workspace_slug).toBe('personal');
-      expect(init.schema_version).toBe(6);
+      expect(init.schema_version).toBe(7);
 
       const doctor1 = okData<DoctorData>(
         runCli(['doctor', '--data-dir', dataDir, '--json']),

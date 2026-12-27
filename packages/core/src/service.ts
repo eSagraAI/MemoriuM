@@ -42,6 +42,7 @@ import {
   mergeSettingsJson,
   resolveSettings,
   reviewWindowDays,
+  summarizeAutomationSettings,
   type Settings,
 } from './config.js';
 import {
@@ -1649,12 +1650,16 @@ export class MemoryService {
     return this.actor.id;
   }
 
+  get strictPrivacyMode(): boolean {
+    return this.strictPrivacy;
+  }
+
   get settings(): Settings {
     // Refresca la fila del workspace para observar cambios de settings hechos por
     // otro proceso (CLI/MCP) sin reiniciar el servidor actual.
     const fresh = this.repo.getWorkspaceById(this.workspace.id);
     if (fresh) this.workspace = fresh;
-    return resolveSettings(this.workspace.settings_json);
+    return resolveSettings(this.workspace.settings_json, this.workspace.kind);
   }
 
   init(): InitResult {
@@ -1673,9 +1678,33 @@ export class MemoryService {
 
   updateSettings(overrides: unknown): Settings {
     const existing = this.repo.getWorkspaceById(this.workspace.id)?.settings_json ?? this.workspace.settings_json;
-    const merged = mergeSettingsJson(existing, overrides);
+    const merged = mergeSettingsJson(existing, overrides, { workspaceKind: this.workspace.kind });
     const now = this.nowIso();
-    this.repo.updateWorkspaceSettings(this.workspace.id, merged.json, now);
+    const changedKeys =
+      overrides && typeof overrides === 'object' && !Array.isArray(overrides)
+        ? Object.keys(overrides as Record<string, unknown>).sort()
+        : [];
+    if (changedKeys.includes('automation')) {
+      const configuredKey = merged.settings.automation.actor_key;
+      const existingActor = this.repo.getActorByKey(this.workspace.id, configuredKey);
+      if (existingActor && existingActor.kind !== 'service') {
+        throw new MemoriumError(
+          'invalid_argument',
+          `automation.actor_key "${configuredKey}" is already used by a non-service actor.`,
+          'Choose a dedicated actor_key for automation (for example "memorium-automation").',
+          { actor_key: configuredKey, actor_kind: existingActor.kind },
+        );
+      }
+    }
+    this.repo.transaction(() => {
+      this.repo.updateWorkspaceSettings(this.workspace.id, merged.json, now);
+      this.recordAudit('workspace.settings_update', 'workspace', this.workspace.id, {
+        changed_keys: changedKeys,
+        ...(changedKeys.includes('automation')
+          ? { automation: summarizeAutomationSettings(merged.settings.automation) }
+          : {}),
+      });
+    });
     this.workspace = this.repo.getWorkspaceById(this.workspace.id) ?? { ...this.workspace, settings_json: merged.json, updated_at: now };
     return merged.settings;
   }
@@ -9399,7 +9428,7 @@ export class MemoryService {
       slug: this.workspace.slug,
       name: this.workspace.name,
       kind: this.workspace.kind,
-      settings: resolveSettings(this.workspace.settings_json) as unknown as Record<string, unknown>,
+      settings: resolveSettings(this.workspace.settings_json, this.workspace.kind) as unknown as Record<string, unknown>,
       created_at: this.workspace.created_at,
       updated_at: this.workspace.updated_at,
     };
@@ -9653,7 +9682,7 @@ export class MemoryService {
     const now = this.nowIso();
     let settings: Settings;
     try {
-      settings = resolveSettings(payload.workspace.settings);
+      settings = resolveSettings(payload.workspace.settings, this.workspace.kind);
     } catch {
       throw importFailure(
         'Export workspace settings are invalid.',

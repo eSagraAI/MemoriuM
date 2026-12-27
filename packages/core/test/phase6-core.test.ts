@@ -75,7 +75,7 @@ describe('Fase 6 — migración v6, nodo, export v2 cifrado e import legacy', ()
     const t = createTempDb();
     try {
       const diag = t.repo.getDiagnostics();
-      expect(diag.migrations.currentVersion).toBe(6);
+      expect(diag.migrations.currentVersion).toBe(7);
       expect(diag.schema_tables).toEqual(
         expect.arrayContaining([
           'node_identity',
@@ -95,7 +95,7 @@ describe('Fase 6 — migración v6, nodo, export v2 cifrado e import legacy', ()
       expect(node1).toMatch(/^node_/);
       expect(node2).toBe(node1);
       const doctor = t.service.doctorReport();
-      expect(doctor.schema_version).toBe(6);
+      expect(doctor.schema_version).toBe(7);
       expect(doctor.healthy).toBe(true);
       expect(doctor.checks.map((check) => check.id)).toEqual(
         expect.arrayContaining(['sync_queue', 'sync_conflicts', 'sync_chunks', 'import_batches']),
@@ -1228,13 +1228,13 @@ describe('Fase 6 — backup/restore drill con esquema v6', () => {
         db.service.save({ project: 'alpha', title: 'Backup', content: 'Contenido backup drill.', type: 'decision', scope: 'project' });
         const backup = await createBackup({ dataDir, passphrase: 'drill passphrase 123' });
         backupPath = backup.file;
-        expect(backup.manifest.sqlite_schema_version).toBe(6);
+        expect(backup.manifest.sqlite_schema_version).toBe(7);
       } finally {
         db.db.close();
       }
       const restored = restoreBackup({ dataDir, backupPath, passphrase: 'drill passphrase 123' });
       expect(restored.restored).toBe(true);
-      expect(restored.schema_version).toBe(6);
+        expect(restored.schema_version).toBe(7);
       expect(restored.previous_database_saved).toBe(true);
       const reopened = new SqliteDatabase(path.join(dataDir, 'memorium.db'));
       try {

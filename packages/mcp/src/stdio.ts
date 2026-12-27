@@ -63,6 +63,17 @@ export async function runMcpStdio(options: RunMcpStdioOptions): Promise<void> {
     profile,
     version: MEMORIUM_MCP_VERSION,
     cwd: options.cwd,
+    work: {
+      localAdmin: true,
+      role: 'owner',
+      authKind: 'local',
+      sharedTransport: false,
+      strictPrivacy: false,
+      dataDir,
+      env: options.env ?? process.env,
+      ...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
+      ...(options.now !== undefined ? { now: options.now } : {}),
+    },
   });
   const transport = new StdioServerTransport();
   let finished = false;

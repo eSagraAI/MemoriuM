@@ -67,7 +67,7 @@ describe('CLI Fase 3 — skills, ledger y settings sin MCP', () => {
     fs.mkdirSync(projectDir, { recursive: true });
 
     const init = run(dataDir, ['init'], projectDir);
-    expect(data(init).schema_version).toBe(6);
+    expect(data(init).schema_version).toBe(7);
 
     const humanCreate = spawnSync(
       process.execPath,

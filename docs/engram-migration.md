@@ -144,6 +144,6 @@ Las pruebas automatizadas usan un fixture sintético que replica el JSON oficial
 - El export de Engram no incluye el historial completo de versiones; MemoriuM sintetiza **una** versión previa cuando `revision_count>1` y lo marca como discrepancia. No se inventan textos históricos.
 - `pinned` solo está presente en el export v0.2.0; en v0.1.0 se asume `false`.
 - Relaciones huérfanas/colgantes no se reconstruyen; se informan como discrepancia.
-- Los `org` de Engram no tienen equivalente nativo en el esquema v6: se mapean a `team` (discrepancia) y no se guardan como campo aparte.
+- Los `org` de Engram no tienen equivalente nativo en el esquema v7: se mapean a `team` (discrepancia) y no se guardan como campo aparte.
 - `topic_key` fuera de la gramática de MemoriuM se descarta con discrepancia (el contenido se conserva).
 - No se migran prompts por defecto ni `private`/`personal` sin opt-in; la UI de Engram y su dashboard no se tocan.
