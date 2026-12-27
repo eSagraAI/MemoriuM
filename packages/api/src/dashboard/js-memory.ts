@@ -63,7 +63,7 @@ async function viewObservations(route, seq) {
       let total = 0;
       const notes = [];
       if (query) {
-        const body = { query: query, all_projects: !state.project && !state.projectScoped, mode: get('mode') || 'default', limit: Math.min(limit, 50) };
+        const body = { query: query, all_projects: !state.project && !state.projectScoped, mode: get('mode') || 'default', limit: Math.min(limit, 200) };
         if (state.project) body.project = state.project;
         if (get('type')) body.type = get('type');
         if (get('status')) body.statuses = [get('status')];
