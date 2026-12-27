@@ -6,7 +6,7 @@ Todos los cambios relevantes se documentan aquí. Formato basado en [Keep a Chan
 
 ### Cambiado
 
-- **Panel local rediseñado (`/dashboard`):** identidad propia (cada memoria es una línea de un espectro y el ámbar marca solo lo que te necesita) y cinco secciones: Hoy, Bandeja, Memoria, Skills y reglas, y Sistema. La portada muestra las decisiones pendientes; la bandeja reúne las nueve colas con contexto, reserva y decisión; la automatización tiene su propia vista. Paleta de comandos, atajos, tema claro/oscuro/automático, móvil y español/inglés completos. Se conservan todas las funciones y las rutas anteriores, sin dependencias nuevas ni cambios de permisos. Guía: [docs/dashboard.md](docs/dashboard.md).
+- **Panel local rediseñado (`/dashboard`):** identidad propia (cada memoria es una línea de un espectro y el ámbar marca solo lo que te necesita) y cinco secciones: Hoy, Bandeja, Memoria, Skills y reglas, y Sistema. La portada muestra las decisiones pendientes; la bandeja reúne las nueve colas con contexto, reserva y decisión; la automatización tiene su propia vista. Paleta de comandos, atajos, tema claro/oscuro/automático, móvil y español/inglés completos. Se conservan todas las funciones y las rutas anteriores, sin dependencias nuevas ni cambios de permisos. Guía: [docs/dashboard.md](./docs/dashboard.md).
 - `GET /favicon.ico` devuelve la marca de MemoriuM en SVG en lugar de `204`.
 
 ### Añadido
