@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  applySyncMutation,
   AutomationService,
   ensurePendingApproval,
   GovernanceService,
@@ -1235,5 +1236,275 @@ describe('Automatización — sync conflicts, relaciones, drafts, revisión y sk
       expect(relWork.inbox({ view: 'agent', queues: ['skill_refresh'] }).items.some((item) => item.id === freshnessSkill.skill.id)).toBe(false);
     }
     expect(verifyAuditLog(h.repo).ok).toBe(true);
+  });
+});
+
+describe('Automatización — regresiones de revisión', () => {
+  it('no reabre aprobaciones rechazadas ni writebacks de Obsidian y acota dry-run por max_items', () => {
+    const h = makeHarness('personal');
+    const saved = h.service.save({
+      title: 'Base clean observation',
+      content: 'Base clean observation content for regression fixtures',
+      type: 'decision',
+      scope: 'project',
+      project: 'alpha',
+    });
+    const base = h.repo.getObservation(h.workspaceId, saved.observation.id)!;
+
+    const rejected = cloneAsOrphanDraft(h, base, {
+      title: 'Rejected draft',
+      content: 'Content that an approver explicitly rejected',
+    });
+    const rejectedRequest = ensurePendingApproval(h.repo, {
+      workspaceId: h.workspaceId,
+      entityType: 'observation',
+      entityId: rejected.id,
+      requestedBy: h.ownerId,
+      action: 'approve_observation',
+      payload: { scope: 'project', project_id: rejected.project_id },
+      now: h.clock.iso(),
+    });
+    h.gov.decideApproval({ id: rejectedRequest.id, decision: 'reject', reason: 'not acceptable' });
+
+    const writeback = cloneAsOrphanDraft(h, base, {
+      title: 'Obsidian writeback draft',
+      content: 'Content edited in the human Obsidian vault awaiting review',
+    });
+    const writebackRequest = ensurePendingApproval(h.repo, {
+      workspaceId: h.workspaceId,
+      entityType: 'observation',
+      entityId: writeback.id,
+      requestedBy: h.ownerId,
+      action: 'approve_observation',
+      payload: { scope: 'project', project_id: writeback.project_id, source: 'obsidian_writeback' },
+      now: h.clock.iso(),
+    });
+    const localWork = makeWork(h, h.ownerId, 'owner', {
+      localAdmin: true,
+      authKind: 'local',
+      sharedTransport: false,
+    });
+    expect(
+      localWork.inbox({ view: 'human', queues: ['approvals'] }).items.some((item) => item.id === writebackRequest.id),
+    ).toBe(false);
+
+    const noReopen = runEngine(h, { queues: ['approvals', 'drafts'] });
+    expect(noReopen.decisions.some((decision) => decision.item_id === rejected.id || decision.item_id === writeback.id)).toBe(false);
+    expect(h.repo.getObservation(h.workspaceId, rejected.id)?.status).toBe('draft');
+    expect(h.repo.getObservation(h.workspaceId, writeback.id)?.status).toBe('draft');
+
+    h.gov.updateWorkspaceSettings({ automation: { max_items_per_run: 1 } });
+    const pendingDrafts = [1, 2, 3].map((index) =>
+      cloneAsOrphanDraft(h, base, {
+        title: `Clean draft ${index}`,
+        content: `Clean draft content number ${index} for the cap test`,
+      }),
+    );
+    const dry = runEngine(h, { dryRun: true, queues: ['drafts'] });
+    expect(dry.counts.planned).toBe(1);
+    expect(dry.decisions).toHaveLength(1);
+    const real = runEngine(h, { queues: ['drafts'] });
+    expect(real.counts.resolved).toBe(1);
+    expect(real.decisions).toHaveLength(1);
+    expect(
+      pendingDrafts.filter(
+        (draft) => h.repo.getObservation(h.workspaceId, draft.id)?.status === 'approved',
+      ),
+    ).toHaveLength(1);
+    expect(
+      real.decisions.some((decision) => decision.item_id === rejected.id || decision.item_id === writeback.id),
+    ).toBe(false);
+  });
+
+  it('convierte el sync de un no-aprobador aprobado en solicitud explícita que no se auto-aprueba', () => {
+    const h = makeHarness('team');
+    h.gov.updateWorkspaceSettings({
+      automation: { categories: { approvals: { mode: 'auto' }, drafts: { mode: 'auto' } } },
+    });
+    const now = h.clock.iso();
+    const observationId = newId('observation');
+    const settings = resolveSettings(h.repo.getWorkspaceById(h.workspaceId)?.settings_json, 'team');
+    const applied = applySyncMutation(
+      { repo: h.repo, workspaceId: h.workspaceId, actorId: h.ownerId, settings, now },
+      {
+        id: newId('mutation'),
+        entity: 'observation',
+        entity_id: observationId,
+        op: 'upsert',
+        payload: {
+          id: observationId,
+          project: 'alpha',
+          type: 'decision',
+          title: 'Member sync approved push',
+          content: 'Clean project observation pushed by a non-approver',
+          scope: 'project',
+          status: 'approved',
+          created_at: now,
+          updated_at: now,
+        },
+        base_revision: null,
+        client_ts: now,
+      },
+      { canApprove: false, sharedTransport: true, originNode: 'server' },
+    );
+    expect(applied.status).toBe('applied');
+    const row = h.repo.getObservation(h.workspaceId, observationId);
+    expect(row?.status).toBe('draft');
+    const pending = h.repo.findPendingApproval(h.workspaceId, 'observation', observationId);
+    expect(pending).not.toBeNull();
+    expect(JSON.parse(pending!.payload_json).source).toBe('sync_non_approver');
+
+    const run = runEngine(h, { sharedTransport: true, queues: ['approvals', 'drafts'] });
+    expect(run.decisions.some((decision) => decision.item_id === observationId || decision.item_id === pending!.id)).toBe(false);
+    expect(h.repo.getObservation(h.workspaceId, observationId)?.status).toBe('draft');
+
+    const ownerWork = makeWork(h, h.ownerId, 'owner', {
+      localAdmin: false,
+      authKind: 'token',
+      sharedTransport: true,
+    });
+    const lease = ownerWork.claim({ queue: 'approvals', id: pending!.id }, 'agent').lease as { token: string };
+    ownerWork.resolve(
+      {
+        queue: 'approvals',
+        id: pending!.id,
+        action: 'approve',
+        leaseToken: lease.token,
+        reason: 'approver reviewed the non-approver sync push',
+        confidence: 0.9,
+      },
+      'agent',
+    );
+    expect(h.repo.getObservation(h.workspaceId, observationId)?.status).toBe('approved');
+  });
+
+  it('oculta relaciones/conflictos compuestos fuera de scope y bloquea work_status en colas human cerradas', () => {
+    const h = makeHarness('personal');
+    const saved = h.service.save({
+      title: 'Composite scope base',
+      content: 'Base content for composite visibility checks',
+      type: 'decision',
+      scope: 'project',
+      project: 'alpha',
+    });
+    const base = h.repo.getObservation(h.workspaceId, saved.observation.id)!;
+    const privateSide = cloneAsOrphanDraft(h, base, {
+      title: 'Private side of relation',
+      content: 'Private observation content for relation visibility',
+      scope: 'private',
+      status: 'approved',
+    });
+    const projectSide = cloneAsOrphanDraft(h, base, {
+      title: 'Project side of relation',
+      content: 'Project observation content for relation visibility',
+      scope: 'project',
+      status: 'approved',
+    });
+    const relationId = newId('relation');
+    h.repo.insertRelation({
+      id: relationId,
+      workspace_id: h.workspaceId,
+      source_observation_id: privateSide.id,
+      target_observation_id: projectSide.id,
+      relation: 'related',
+      status: 'pending',
+      confidence: null,
+      reason: null,
+      evidence: null,
+      marked_by: null,
+      created_at: h.clock.iso(),
+      updated_at: h.clock.iso(),
+      judgment_id: newId('judgment'),
+      detection_source: 'lexical',
+      score: 0.9,
+    });
+    const conflictId = insertConflict(h, {
+      entityId: newId('observation'),
+      kind: 'base_revision_stale',
+      local: { id: 'local_private', project: 'alpha', scope: 'private', content: 'private local payload' },
+      incoming: { id: 'incoming_project', project: 'alpha', scope: 'project', content: 'incoming project payload' },
+    });
+    const scoped = makeWork(h, h.ownerId, 'owner', {
+      localAdmin: false,
+      authKind: 'token',
+      sharedTransport: false,
+      allowedScopes: ['project'],
+    });
+    expect(scoped.inbox({ view: 'agent', queues: ['relations'] }).items.some((item) => item.id === relationId)).toBe(false);
+    expect(scoped.inbox({ view: 'agent', queues: ['sync_conflicts'] }).items.some((item) => item.id === conflictId)).toBe(false);
+    expect(() => scoped.inspect({ queue: 'relations', id: relationId, view: 'agent' })).toThrow(MemoriumError);
+    expect(() => scoped.inspect({ queue: 'sync_conflicts', id: conflictId, view: 'agent' })).toThrow(MemoriumError);
+
+    const modeDraft = cloneAsOrphanDraft(h, base, {
+      title: 'Mode-sensitive draft',
+      content: 'Content used to verify closed human-only queue visibility',
+    });
+    const modeApproval = ensurePendingApproval(h.repo, {
+      workspaceId: h.workspaceId,
+      entityType: 'observation',
+      entityId: modeDraft.id,
+      requestedBy: h.ownerId,
+      action: 'approve_observation',
+      payload: { scope: 'project', project_id: modeDraft.project_id },
+      now: h.clock.iso(),
+    });
+    const durableWork = makeWork(h, h.ownerId, 'owner', {
+      localAdmin: true,
+      authKind: 'local',
+      sharedTransport: false,
+    });
+    const modeLease = durableWork.claim({ queue: 'approvals', id: modeApproval.id }, 'agent').lease as { token: string };
+    durableWork.resolve(
+      {
+        queue: 'approvals',
+        id: modeApproval.id,
+        action: 'approve',
+        leaseToken: modeLease.token,
+        reason: 'approve before checking hidden closed state',
+        confidence: 0.9,
+      },
+      'agent',
+    );
+    h.gov.updateWorkspaceSettings({ automation: { categories: { approvals: { mode: 'human' } } } });
+    let hidden: unknown;
+    try {
+      scoped.status('agent', { queue: 'approvals', id: modeApproval.id });
+    } catch (error) {
+      hidden = error;
+    }
+    expect(hidden).toBeInstanceOf(MemoriumError);
+    expect((hidden as MemoriumError).code).toBe('not_found');
+  });
+
+  it('rechaza actor_key de un actor no-service y respeta max_claims en el motor determinista', () => {
+    const team = makeHarness('team');
+    expect(() =>
+      team.gov.updateWorkspaceSettings({ automation: { actor_key: 'owner' } }),
+    ).toThrow(MemoriumError);
+
+    const h = makeHarness('personal');
+    const saved = h.service.save({
+      title: 'Max claims base',
+      content: 'Content for max claims deterministic skip',
+      type: 'decision',
+      scope: 'project',
+      project: 'alpha',
+    });
+    const base = h.repo.getObservation(h.workspaceId, saved.observation.id)!;
+    const orphan = cloneAsOrphanDraft(h, base, {
+      title: 'Exhausted draft',
+      content: 'Clean draft that agents abandon three times',
+    });
+    const work = makeWork(h, h.ownerId, 'owner', {
+      localAdmin: true,
+      authKind: 'local',
+      sharedTransport: false,
+    });
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const lease = work.claim({ queue: 'drafts', id: orphan.id }, 'agent').lease as { token: string };
+      work.release({ queue: 'drafts', id: orphan.id, leaseToken: lease.token, outcome: 'released' });
+    }
+    const run = runEngine(h, { queues: ['drafts'] });
+    expect(run.decisions.some((decision) => decision.item_id === orphan.id)).toBe(false);
   });
 });

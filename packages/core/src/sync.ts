@@ -4,6 +4,7 @@ import path from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { z } from 'zod';
 import { appendAuditEntry } from './audit.js';
+import { ensurePendingApproval } from './approval-utils.js';
 import type { Settings } from './config.js';
 import { resolveSettings } from './config.js';
 import { MemoriumError } from './errors.js';
@@ -1129,6 +1130,7 @@ function applyObservationMutation(
       });
     }
   }
+  const requestedStatus = payload.status ?? 'approved';
   const row: ObservationRow = {
     id: payload.id,
     workspace_id: workspaceId,
@@ -1141,7 +1143,7 @@ function applyObservationMutation(
     norm_hash: normHash(incomingTitle, incomingContent),
     topic_key: topicKey,
     scope: payload.scope,
-    status: canApprove ? (payload.status ?? 'approved') : 'draft',
+    status: canApprove ? requestedStatus : 'draft',
     author_id: injectedActorId,
     origin: payload.origin ?? 'import',
     language: payload.language ?? null,
@@ -1173,6 +1175,21 @@ function applyObservationMutation(
   const tags = normalizeSyncTags(payload.tags);
   if (payload.tags !== undefined) {
     repo.setObservationTags(workspaceId, payload.id, tags, now);
+  }
+  if (!canApprove && requestedStatus === 'approved') {
+    ensurePendingApproval(repo, {
+      workspaceId,
+      entityType: 'observation',
+      entityId: row.id,
+      requestedBy: injectedActorId,
+      action: 'approve_observation',
+      payload: {
+        scope: row.scope,
+        project_id: row.project_id,
+        source: 'sync_non_approver',
+      },
+      now,
+    });
   }
   if (tombstone && restored) {
     repo.database().run(

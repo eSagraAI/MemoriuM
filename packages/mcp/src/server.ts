@@ -139,13 +139,13 @@ export function createMemoriumMcpServer(options: CreateMcpServerOptions): Server
     return new McpError(ErrorCode.InternalError, error instanceof Error ? error.message : String(error));
   };
 
-  const resources = [
-    {
-      uri: 'memorium://protocol/agent',
-      name: 'agent_protocol',
-      description: 'Memorium agent protocol: curation, work inbox, leases and safety rules.',
-      mimeType: 'text/markdown',
-    },
+  const protocolResource = {
+    uri: 'memorium://protocol/agent',
+    name: 'agent_protocol',
+    description: 'Memorium agent protocol: curation, work inbox, leases and safety rules.',
+    mimeType: 'text/markdown',
+  };
+  const workResources = [
     {
       uri: 'memorium://automation/policy',
       name: 'automation_policy',
@@ -160,7 +160,29 @@ export function createMemoriumMcpServer(options: CreateMcpServerOptions): Server
     },
   ];
 
-  server.setRequestHandler(ListResourcesRequestSchema, async () => ({ resources }));
+  const canUseWork = (tool: 'work_inbox' | 'work_inspect' = 'work_inbox'): boolean => {
+    if (!work || !profileHasTool(profile, tool)) return false;
+    try {
+      options.authorize?.(tool, {});
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const assertWorkReadAllowed = (tool: 'work_inbox' | 'work_inspect'): void => {
+    if (!work || !profileHasTool(profile, tool)) {
+      throw new McpError(
+        ErrorCode.InvalidParams,
+        `Memorium ${tool} is not available in the "${profile}" profile.`,
+      );
+    }
+    options.authorize?.(tool, {});
+  };
+
+  server.setRequestHandler(ListResourcesRequestSchema, async () => ({
+    resources: canUseWork('work_inbox') ? [protocolResource, ...workResources] : [protocolResource],
+  }));
 
   server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
     const uri = request.params.uri;
@@ -169,10 +191,14 @@ export function createMemoriumMcpServer(options: CreateMcpServerOptions): Server
         contents: [{ uri, mimeType: 'text/markdown', text: AGENT_PROTOCOL_TEXT }],
       };
     }
+    if (uri !== 'memorium://automation/policy' && uri !== 'memorium://automation/inbox') {
+      throw new McpError(ErrorCode.InvalidParams, `Unknown Memorium resource: ${uri}`);
+    }
     if (!work) {
       throw new McpError(ErrorCode.InvalidParams, 'Work automation is not configured in this MCP runtime.');
     }
     try {
+      assertWorkReadAllowed('work_inbox');
       if (uri === 'memorium://automation/policy') {
         return {
           contents: [
@@ -184,21 +210,18 @@ export function createMemoriumMcpServer(options: CreateMcpServerOptions): Server
           ],
         };
       }
-      if (uri === 'memorium://automation/inbox') {
-        return {
-          contents: [
-            {
-              uri,
-              mimeType: 'application/json',
-              text: JSON.stringify(work.inbox({ view: 'agent', limit: 25 }), null, 2),
-            },
-          ],
-        };
-      }
+      return {
+        contents: [
+          {
+            uri,
+            mimeType: 'application/json',
+            text: JSON.stringify(work.inbox({ view: 'agent', limit: 25 }), null, 2),
+          },
+        ],
+      };
     } catch (error) {
       throw toMcpError(error);
     }
-    throw new McpError(ErrorCode.InvalidParams, `Unknown Memorium resource: ${uri}`);
   });
 
   const prompts = [
@@ -224,15 +247,23 @@ export function createMemoriumMcpServer(options: CreateMcpServerOptions): Server
     },
   ];
 
-  server.setRequestHandler(ListPromptsRequestSchema, async () => ({ prompts }));
+  server.setRequestHandler(ListPromptsRequestSchema, async () => ({
+    prompts: prompts.filter((prompt) =>
+      canUseWork(prompt.name === 'memorium_work_item' ? 'work_inspect' : 'work_inbox'),
+    ),
+  }));
 
   server.setRequestHandler(GetPromptRequestSchema, async (request) => {
     if (!work) {
       throw new McpError(ErrorCode.InvalidParams, 'Work automation is not configured in this MCP runtime.');
     }
     const name = request.params.name;
+    if (name !== 'memorium_work_triage' && name !== 'memorium_work_item') {
+      throw new McpError(ErrorCode.InvalidParams, `Unknown Memorium prompt: ${name}`);
+    }
     const args = (request.params.arguments ?? {}) as Record<string, string | undefined>;
     try {
+      assertWorkReadAllowed(name === 'memorium_work_item' ? 'work_inspect' : 'work_inbox');
       if (name === 'memorium_work_triage') {
         const queue = args.queue;
         if (queue !== undefined && !(AUTOMATION_CATEGORIES as readonly string[]).includes(queue)) {

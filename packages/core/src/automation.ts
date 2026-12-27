@@ -610,7 +610,17 @@ function ensureAutomationActor(
   nowIso: string,
 ): ActorRow {
   const existing = repo.getActorByKey(workspaceId, actorKey);
-  if (existing) return existing;
+  if (existing) {
+    if (existing.kind !== 'service') {
+      throw new MemoriumError(
+        'invalid_argument',
+        `Configured automation actor_key "${actorKey}" belongs to a non-service actor.`,
+        'Choose a dedicated actor_key for automation (for example "memorium-automation").',
+        { actor_key: actorKey, actor_kind: existing.kind },
+      );
+    }
+    return existing;
+  }
   const row: ActorRow = {
     id: newId('actor'),
     workspace_id: workspaceId,
@@ -724,6 +734,8 @@ export interface WorkContext {
   nowFn: () => Date;
   sharedTransport: boolean;
   strictPrivacy: boolean;
+  allowedScopes?: readonly Scope[] | null | undefined;
+  allowedProjects?: readonly string[] | null | undefined;
   dataDir?: string | undefined;
   env?: Record<string, string | undefined> | undefined;
   cwd?: string | undefined;
@@ -891,6 +903,9 @@ function collectWorkItems(
   if (includes('approvals') || includes('skill_promotions')) {
     const approvals = repo.listApprovalRequests(wsId, { status: 'pending', limit: 500 });
     for (const approval of approvals) {
+      const approvalPayload = parseJsonRecord(approval.payload_json);
+      if (approvalPayload.source === 'obsidian_writeback') continue;
+      if (approval.entity_type === 'skill' && approval.action.includes('sync_conflict')) continue;
       const queue: AutomationCategory =
         approval.entity_type === 'skill' ? 'skill_promotions' : 'approvals';
       if (!includes(queue)) continue;
@@ -1083,7 +1098,18 @@ function collectWorkItems(
     );
     for (const row of drafts) {
       if (row.deleted_at !== null) continue;
-      if (repo.findPendingApproval(wsId, 'observation', row.id) !== null) continue;
+      const approvalHistory = repo.listApprovalRequests(wsId, {
+        entityType: 'observation',
+        entityId: row.id,
+      });
+      if (
+        approvalHistory.some(
+          (entry) =>
+            entry.status === 'pending' || entry.status === 'rejected' || entry.status === 'cancelled',
+        )
+      ) {
+        continue;
+      }
       items.push({
         queue: 'drafts',
         id: row.id,
@@ -1157,7 +1183,7 @@ function collectWorkItems(
     }
   }
 
-  return items;
+  return items.filter((item) => itemPassesVisibilityFilters(ctx, item));
 }
 
 function computeItemSignature(
@@ -1235,7 +1261,88 @@ function scopeVisible(ctx: WorkContext, scope: Scope | null): boolean {
 function scopeAllowedByPolicy(ctx: WorkContext, scope: Scope | null): boolean {
   const effective = scope ?? 'project';
   if (!ctx.settings.automation.allowed_scopes.includes(effective)) return false;
+  if (ctx.allowedScopes && !ctx.allowedScopes.includes(effective)) return false;
   return scopeVisible(ctx, effective);
+}
+
+function projectNameForProjectId(ctx: WorkContext, projectId: string | null): string | null {
+  if (!projectId) return null;
+  const project = ctx.repo.getProjectById(projectId);
+  return project ? normalizeProjectName(project.canonical_name) : null;
+}
+
+function itemVisibilityScopes(item: WorkInternal): Scope[] {
+  const raw = item.raw;
+  if (raw.kind === 'relation') {
+    return [raw.source.scope, raw.target.scope];
+  }
+  if (raw.kind === 'sync') {
+    const scopes: Scope[] = [];
+    for (const payload of [raw.conflict.incoming_payload, raw.conflict.local_payload]) {
+      const scope = scopeFromUnknown(payload.scope);
+      if (scope && !scopes.includes(scope)) scopes.push(scope);
+    }
+    return scopes.length > 0 ? scopes : [item.effective_scope];
+  }
+  if (raw.kind === 'approval' && raw.approval.entity_type === 'skill' && raw.entity) {
+    const skill = raw.entity as SkillRow;
+    const targetScope = item.scope ?? skill.scope;
+    return targetScope === skill.scope ? [skill.scope] : [skill.scope, targetScope];
+  }
+  return [item.effective_scope];
+}
+
+function itemVisibilityProjects(ctx: WorkContext, item: WorkInternal): Array<string | null> {
+  const projects: Array<string | null> = [];
+  const add = (value: string | null | undefined): void => {
+    const normalized = value ? normalizeProjectName(value) : null;
+    if (!projects.includes(normalized)) projects.push(normalized);
+  };
+  const raw = item.raw;
+  if (raw.kind === 'relation') {
+    add(projectNameForProjectId(ctx, raw.source.project_id));
+    add(projectNameForProjectId(ctx, raw.target.project_id));
+    return projects;
+  }
+  if (raw.kind === 'sync') {
+    for (const payload of [raw.conflict.incoming_payload, raw.conflict.local_payload]) {
+      if (typeof payload.project === 'string') add(payload.project);
+    }
+    if (projects.length === 0) add(item.project_name);
+    return projects;
+  }
+  if (raw.kind === 'approval' && raw.approval.entity_type === 'skill') {
+    if (raw.entity) add(projectNameForProjectId(ctx, (raw.entity as SkillRow).project_id));
+    add(item.project_name);
+    return projects;
+  }
+  add(item.project_name);
+  return projects;
+}
+
+function itemPassesVisibilityFilters(ctx: WorkContext, item: WorkInternal): boolean {
+  const scopes = itemVisibilityScopes(item);
+  if (!scopes.every((scope) => scopeVisible(ctx, scope))) return false;
+  if (ctx.allowedScopes && !scopes.every((scope) => ctx.allowedScopes!.includes(scope))) return false;
+  if (ctx.allowedProjects) {
+    const projects = itemVisibilityProjects(ctx, item);
+    if (projects.length === 0 || projects.some((project) => !project || !ctx.allowedProjects!.includes(project))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function observationHasDeniedApproval(
+  repo: MemoryRepository,
+  workspaceId: string,
+  observationId: string,
+): boolean {
+  const history = repo.listApprovalRequests(workspaceId, {
+    entityType: 'observation',
+    entityId: observationId,
+  });
+  return history.some((row) => row.status === 'rejected' || row.status === 'cancelled');
 }
 
 function parsePrivacyReviewFlags(review: PrivacyReviewRow): {
@@ -1684,16 +1791,33 @@ function normalizeFieldRef(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
+function canonicalUnknownValue(value: unknown): unknown {
+  if (value === null || value === undefined) return value;
+  if (Array.isArray(value)) return value.map(canonicalUnknownValue);
+  if (typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      out[key] = canonicalUnknownValue((value as Record<string, unknown>)[key]);
+    }
+    return out;
+  }
+  return value;
+}
+
 function canonicalPayloadForCompare(entity: string, payload: Record<string, unknown>): string {
   const pickString = (key: string): string => normalizeFieldRef(payload[key]);
   const pickList = (key: string, jsonKey: string): string => {
     const value = payload[key];
     if (Array.isArray(value)) {
-      return JSON.stringify(value.map((entry) => sanitizeText(String(entry), 100_000) ?? ''));
+      return JSON.stringify(value.map((entry) => normalizeFieldRef(String(entry))));
     }
-    if (typeof value === 'string') return JSON.stringify(parseStringArray(value));
+    if (typeof value === 'string') {
+      return JSON.stringify(parseStringArray(value).map((entry) => entry.trim()));
+    }
     const json = payload[jsonKey];
-    if (typeof json === 'string') return JSON.stringify(parseStringArray(json));
+    if (typeof json === 'string') {
+      return JSON.stringify(parseStringArray(json).map((entry) => entry.trim()));
+    }
     return '[]';
   };
   if (entity === 'observation') {
@@ -1738,7 +1862,7 @@ function canonicalPayloadForCompare(entity: string, payload: Record<string, unkn
   if (entity === 'prompt') {
     return JSON.stringify({ content: pickString('content'), content_hash: pickString('content_hash') });
   }
-  return JSON.stringify(sanitizeUnknown(payload));
+  return JSON.stringify(canonicalUnknownValue(payload));
 }
 
 function payloadsEquivalent(
@@ -2098,10 +2222,23 @@ export class AutomationService {
       nowFn: this.nowFn,
       sharedTransport: this.sharedTransport,
       strictPrivacy: this.strictPrivacy,
+      allowedScopes: this.allowedScopes,
+      allowedProjects: this.allowedProjects,
       dataDir: this.dataDir,
       env: this.env,
       cwd: this.cwd,
     };
+  }
+
+  private assertNotMetrics(action: string): void {
+    if (!this.localAdmin && this.role === 'metrics') {
+      throw new MemoriumError(
+        'forbidden',
+        `Role "metrics" cannot ${action} work items.`,
+        'Use a member, approver or owner token for work inbox operations.',
+        { role: this.role },
+      );
+    }
   }
 
   private overrideAllowed(view: WorkView): boolean {
@@ -2159,15 +2296,13 @@ export class AutomationService {
       const mode = policy.categories[item.queue].mode;
       if (mode === 'off') return false;
       if (options.view === 'agent' && mode === 'human') return false;
-      if (!scopeVisible(ctx, item.effective_scope)) return false;
-      if (this.allowedScopes && !this.allowedScopes.includes(item.effective_scope)) return false;
-      if (this.allowedProjects) {
-        const projectName = item.project_name ? normalizeProjectName(item.project_name) : null;
-        if (!projectName || !this.allowedProjects.includes(projectName)) return false;
-      }
+      if (!itemPassesVisibilityFilters(ctx, item)) return false;
       if (options.project) {
-        const projectName = item.project_name ? normalizeProjectName(item.project_name) : null;
-        if (!projectName || projectName !== options.project) return false;
+        const wantedProject = normalizeProjectName(options.project);
+        const projects = itemVisibilityProjects(ctx, item);
+        if (projects.length === 0 || projects.some((project) => !project || project !== wantedProject)) {
+          return false;
+        }
       }
       return true;
     });
@@ -2263,6 +2398,7 @@ export class AutomationService {
   }
 
   inbox(input: WorkInboxInput = {}): WorkInboxResult {
+    this.assertNotMetrics('read the work inbox');
     const view = input.view ?? this.defaultView;
     const projectFilter = this.normalizedProjectFilter(input.project);
     const queues = this.validateQueues(input.queues);
@@ -2302,6 +2438,7 @@ export class AutomationService {
   }
 
   inspect(input: WorkInspectInput): Record<string, unknown> {
+    this.assertNotMetrics('inspect work items');
     if (!isWorkQueue(input.queue)) {
       throw new MemoriumError('invalid_argument', 'Unknown work queue.', `Use one of: ${AUTOMATION_CATEGORIES.join(', ')}.`);
     }
@@ -2384,33 +2521,77 @@ export class AutomationService {
         { role: this.role, queue: input.queue },
       );
     }
-    const leaseSeconds = Math.min(
-      3_600,
-      Math.max(15, Math.floor(input.leaseSeconds ?? policy.lease_seconds)),
-    );
-    const nowIso = ctx.nowIso;
     const token = generateLeaseToken();
     const tokenHash = hashLeaseToken(token);
-    const expiresAt = new Date(validIsoMs(nowIso) + leaseSeconds * 1_000).toISOString();
     const override = this.overrideAllowed(view);
-    const leaseId = this.repo.transaction(() => {
+    const lease = this.repo.transaction(() => {
       const db = this.repo.database();
-      const existing = loadLeasesForItem(this.repo, ctx.workspace.id, input.queue, input.id);
-      for (const lease of existing) {
-        if (lease.status === 'active' && validIsoMs(lease.expires_at) <= validIsoMs(nowIso)) {
+      const freshCtx = this.workContext();
+      const freshPolicy = freshCtx.settings.automation;
+      if (!freshPolicy.enabled) {
+        throw new MemoriumError(
+          'forbidden',
+          'Work automation is disabled for this workspace.',
+          'An owner can enable it with automation policy or workspace settings.',
+          { reason: 'automation_disabled' },
+        );
+      }
+      const freshCategory = freshPolicy.categories[input.queue];
+      if (freshCategory.mode === 'off') {
+        throw new MemoriumError('forbidden', `Work queue "${input.queue}" is disabled.`, 'Enable the category in automation policy first.', {
+          queue: input.queue,
+          mode: 'off',
+        });
+      }
+      if (freshCategory.mode === 'human' && !(view === 'human' && this.humanOverride)) {
+        throw new MemoriumError(
+          'forbidden',
+          `Work queue "${input.queue}" is human-only.`,
+          'Resolve it from a human owner/approver session or via governance endpoints.',
+          { queue: input.queue, mode: 'human' },
+        );
+      }
+      const freshItems = this.visibleItems(freshCtx, { view, queues: [input.queue] });
+      const freshItem = freshItems.items.find((entry) => entry.id === input.id);
+      if (!freshItem) {
+        throw new MemoriumError(
+          'not_found',
+          'Work item was not found in the inbox.',
+          'List open items with work_inbox; it may already be resolved or hidden by scope/project.',
+          { queue: input.queue, id: input.id },
+        );
+      }
+      if (this.itemActions(freshItem).length === 0) {
+        throw new MemoriumError(
+          'forbidden',
+          `Role "${this.role}" cannot resolve work queue "${input.queue}".`,
+          'Use an approver/owner token or a human session for governance queues.',
+          { role: this.role, queue: input.queue },
+        );
+      }
+      const nowIso = freshCtx.nowIso;
+      const leaseSeconds = Math.min(
+        3_600,
+        Math.max(15, Math.floor(input.leaseSeconds ?? freshPolicy.lease_seconds)),
+      );
+      const expiresAt = new Date(validIsoMs(nowIso) + leaseSeconds * 1_000).toISOString();
+      const existing = loadLeasesForItem(this.repo, freshCtx.workspace.id, input.queue, input.id);
+      for (const existingLease of existing) {
+        if (existingLease.status === 'active' && validIsoMs(existingLease.expires_at) <= validIsoMs(nowIso)) {
           db.run(
             "UPDATE work_leases SET status = 'expired', ended_at = ?, updated_at = ? WHERE id = ?",
             nowIso,
             nowIso,
-            lease.id,
+            existingLease.id,
           );
-          lease.status = 'expired';
-          lease.ended_at = nowIso;
+          existingLease.status = 'expired';
+          existingLease.ended_at = nowIso;
         }
       }
       const active = existing.find(
-        (lease) => lease.status === 'active' && validIsoMs(lease.expires_at) > validIsoMs(nowIso),
+        (entry) => entry.status === 'active' && validIsoMs(entry.expires_at) > validIsoMs(nowIso),
       );
+      let leaseId: string;
       if (active) {
         if (active.holder_actor_id !== this.actorId) {
           throw new MemoriumError(
@@ -2433,67 +2614,69 @@ export class AutomationService {
           nowIso,
           active.id,
         );
-        return active.id;
-      }
-      const latest = existing[0] ?? null;
-      if (
-        latest &&
-        latest.status === 'released' &&
-        latest.outcome === 'needs_human' &&
-        !override
-      ) {
-        throw new MemoriumError(
-          'forbidden',
-          'Work item was marked needs_human and cannot be claimed by agents.',
-          'A human owner/approver must resolve or requeue it from a human session.',
-          { queue: input.queue, id: input.id, reason: 'needs_human' },
-        );
-      }
-      const attempts = existing.length;
-      if (attempts >= policy.max_claims && !override) {
+        leaseId = active.id;
+      } else {
+        const latest = existing[0] ?? null;
+        if (
+          latest &&
+          latest.status === 'released' &&
+          latest.outcome === 'needs_human' &&
+          !override
+        ) {
           throw new MemoriumError(
             'forbidden',
-            `Work item reached the maximum claim attempts (${policy.max_claims}).`,
-            'A human owner/approver must review or resolve it from a human session.',
-            { queue: input.queue, id: input.id, attempts, max_claims: policy.max_claims, reason: 'max_claims_reached' },
+            'Work item was marked needs_human and cannot be claimed by agents.',
+            'A human owner/approver must resolve or requeue it from a human session.',
+            { queue: input.queue, id: input.id, reason: 'needs_human' },
           );
+        }
+        const attempts = existing.length;
+        if (attempts >= freshPolicy.max_claims && !override) {
+          throw new MemoriumError(
+            'forbidden',
+            `Work item reached the maximum claim attempts (${freshPolicy.max_claims}).`,
+            'A human owner/approver must review or resolve it from a human session.',
+            { queue: input.queue, id: input.id, attempts, max_claims: freshPolicy.max_claims, reason: 'max_claims_reached' },
+          );
+        }
+        leaseId = newId('lease');
+        db.run(
+          `INSERT INTO work_leases(id, workspace_id, queue, item_id, entity_type, entity_id, project_name, scope, holder_actor_id, holder_actor_key, lease_token_hash, status, outcome, note, decision_id, claimed_at, expires_at, ended_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', NULL, NULL, NULL, ?, ?, NULL, ?, ?)`,
+          leaseId,
+          freshCtx.workspace.id,
+          input.queue,
+          input.id,
+          freshItem.entity_type,
+          freshItem.entity_id,
+          freshItem.project_name,
+          freshItem.scope,
+          this.actorId,
+          this.actorKey,
+          tokenHash,
+          nowIso,
+          expiresAt,
+          nowIso,
+          nowIso,
+        );
       }
-      const id = newId('lease');
-      db.run(
-        `INSERT INTO work_leases(id, workspace_id, queue, item_id, entity_type, entity_id, project_name, scope, holder_actor_id, holder_actor_key, lease_token_hash, status, outcome, note, decision_id, claimed_at, expires_at, ended_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', NULL, NULL, NULL, ?, ?, NULL, ?, ?)`,
-        id,
-        ctx.workspace.id,
-        input.queue,
-        input.id,
-        item.entity_type,
-        item.entity_id,
-        item.project_name,
-        item.scope,
-        this.actorId,
-        this.actorKey,
-        tokenHash,
-        nowIso,
-        expiresAt,
-        nowIso,
-        nowIso,
-      );
-      return id;
+      const inspected = this.inspect({ queue: input.queue, id: input.id, view });
+      return { leaseId, expiresAt, inspected };
     });
-    const inspected = this.inspect({ queue: input.queue, id: input.id, view });
     return {
-      ...inspected,
+      ...lease.inspected,
       lease: {
-        id: leaseId,
+        id: lease.leaseId,
         token,
         queue: input.queue,
         item_id: input.id,
-        expires_at: expiresAt,
+        expires_at: lease.expiresAt,
       },
     };
   }
 
   release(input: WorkReleaseInput): Record<string, unknown> {
+    this.assertNotMetrics('release work leases');
     if (!isWorkQueue(input.queue)) {
       throw new MemoriumError('invalid_argument', 'Unknown work queue.', `Use one of: ${AUTOMATION_CATEGORIES.join(', ')}.`);
     }
@@ -2875,6 +3058,7 @@ export class AutomationService {
     input: WorkResolveInput,
     view: WorkView = this.defaultView,
   ): WorkResolveResult {
+    this.assertNotMetrics('resolve work items');
     if (!isWorkQueue(input.queue)) {
       throw new MemoriumError('invalid_argument', 'Unknown work queue.', `Use one of: ${AUTOMATION_CATEGORIES.join(', ')}.`);
     }
@@ -3014,6 +3198,9 @@ export class AutomationService {
       const freshCategory = freshPolicy.categories[input.queue];
       if (!freshPolicy.enabled) {
         throw new MemoriumError('forbidden', 'Work automation was disabled before resolution.', 'Retry with automation enabled.');
+      }
+      if (freshCategory.mode === 'off') {
+        throw new MemoriumError('forbidden', 'Work queue was disabled before resolution.', 'Enable the category in automation policy first.');
       }
       if (freshCategory.mode === 'human' && !(view === 'human' && this.humanOverride)) {
         throw new MemoriumError('forbidden', 'Work queue became human-only.', 'Resolve from a human owner/approver session.');
@@ -3156,9 +3343,20 @@ export class AutomationService {
       case 'skill_promotions': {
         const approval = repo.getApprovalRequest(wsId, id);
         if (!approval) return null;
+        if (approval.entity_type === 'skill' && approval.action.includes('sync_conflict')) return null;
+        if (parseJsonRecord(approval.payload_json).source === 'obsidian_writeback') return null;
         const info = approvalEntityInfo(ctx, approval);
+        const sourceSkill = approval.entity_type === 'skill' ? repo.getSkill(wsId, approval.entity_id) : null;
+        const sourceVisible =
+          approval.entity_type !== 'skill' ||
+          (sourceSkill !== null &&
+            canSee(
+              sourceSkill.scope,
+              sourceSkill.project_id,
+              projectNameOf(sourceSkill.project_id, projects),
+            ));
         return {
-          visible: canSee(info.scope, info.project_id, projectNameOf(info.project_id, projects)),
+          visible: sourceVisible && canSee(info.scope, info.project_id, projectNameOf(info.project_id, projects)),
           state: {
             id: approval.id,
             status: approval.status,
@@ -3202,8 +3400,21 @@ export class AutomationService {
         const relation = repo.getRelation(wsId, id);
         if (!relation) return null;
         const source = repo.getObservation(wsId, relation.source_observation_id);
+        const target = repo.getObservation(wsId, relation.target_observation_id);
         return {
-          visible: canSee(source?.scope ?? null, source?.project_id ?? null, source ? projectNameOf(source.project_id, projects) : null),
+          visible:
+            source !== null &&
+            target !== null &&
+            canSee(
+              source.scope,
+              source.project_id,
+              projectNameOf(source.project_id, projects),
+            ) &&
+            canSee(
+              target.scope,
+              target.project_id,
+              projectNameOf(target.project_id, projects),
+            ),
           state: {
             id: relation.id,
             status: relation.status,
@@ -3218,15 +3429,21 @@ export class AutomationService {
       case 'sync_conflicts': {
         const conflict = getSyncConflict(repo, wsId, id);
         if (!conflict) return null;
-        const scope = scopeFromConflict(conflict);
-        const rawProject = typeof conflict.incoming_payload.project === 'string'
-          ? conflict.incoming_payload.project
-          : typeof conflict.local_payload.project === 'string'
-            ? conflict.local_payload.project
-            : null;
-        const projectName = rawProject ? normalizeProjectName(rawProject) : null;
+        const scopes = [
+          scopeFromUnknown(conflict.incoming_payload.scope),
+          scopeFromUnknown(conflict.local_payload.scope),
+        ].filter((scope): scope is Scope => scope !== null);
+        if (scopes.length === 0) scopes.push(scopeFromConflict(conflict));
+        const projectNames = [conflict.incoming_payload.project, conflict.local_payload.project]
+          .filter((value): value is string => typeof value === 'string')
+          .map((value) => normalizeProjectName(value));
+        const sameProject =
+          projectNames.length <= 1 || projectNames.every((value) => value === projectNames[0]);
+        const projectName = projectNames[0] ?? null;
         return {
-          visible: canSee(scope, null, projectName),
+          visible:
+            sameProject &&
+            scopes.every((scope) => canSee(scope, null, projectName)),
           state: {
             id: conflict.id,
             status: conflict.status,
@@ -3296,6 +3513,7 @@ export class AutomationService {
   }
 
   status(view: WorkView = this.defaultView, itemInput?: WorkStatusInput): Record<string, unknown> {
+    this.assertNotMetrics('read work status');
     const ctx = this.workContext();
     const policy = ctx.settings.automation;
     if (itemInput?.queue && itemInput.id) {
@@ -3304,6 +3522,19 @@ export class AutomationService {
       }
       const queue = itemInput.queue;
       const id = itemInput.id;
+      const categoryPolicy = policy.categories[queue];
+      if (
+        !this.queueRoleVisible(queue) ||
+        categoryPolicy.mode === 'off' ||
+        (categoryPolicy.mode === 'human' && view === 'agent')
+      ) {
+        throw new MemoriumError(
+          'not_found',
+          'Work item was not found.',
+          'List open items with work_inbox; it may be hidden by role/scope/project or queue mode.',
+          { queue, id },
+        );
+      }
       const { items } = this.visibleItems(ctx, { view, queues: [queue] });
       const item = items.find((entry) => entry.id === id);
       const leaseIndex = buildLeaseIndex(loadLeasesForWorkspace(this.repo, ctx.workspace.id));
@@ -3322,7 +3553,6 @@ export class AutomationService {
         actor: actorDisplay(this.repo, ctx.workspace.id, actorByKey, decision.actor_id),
       });
       if (item) {
-        const categoryPolicy = policy.categories[queue];
         return {
           workspace_id: ctx.workspace.id,
           generated_at: ctx.nowIso,
@@ -3373,7 +3603,7 @@ export class AutomationService {
       if (!this.queueRoleVisible(category)) continue;
       const mode = policy.categories[category].mode;
       if (mode === 'off') continue;
-      if (view === 'agent' && mode === 'human') continue;
+      if (mode === 'human' && view === 'agent') continue;
       queues[category] = { mode, pending: 0, claimable: 0, claimed: 0 };
     }
     let activeLeases = 0;
@@ -3426,6 +3656,7 @@ export class AutomationService {
       trigger?: AutomationRunTrigger | undefined;
     } = {},
   ): AutomationRunResult {
+    this.assertNotMetrics('run work automation');
     if (!this.canManageAutomation) {
       throw new MemoriumError(
         'forbidden',
@@ -3445,6 +3676,8 @@ export class AutomationService {
       triggeredByActorId: this.actorId,
       sharedTransport: this.sharedTransport,
       strictPrivacy: this.strictPrivacy,
+      ...(this.allowedScopes ? { allowedScopes: this.allowedScopes } : {}),
+      ...(this.allowedProjects ? { allowedProjects: this.allowedProjects } : {}),
       ...(this.dataDir !== undefined ? { dataDir: this.dataDir } : {}),
       env: this.env,
       ...(this.cwd !== undefined ? { cwd: this.cwd } : {}),
@@ -3657,6 +3890,8 @@ export interface RunDeterministicAutomationOptions {
   triggeredByActorId?: string | null;
   sharedTransport?: boolean;
   strictPrivacy?: boolean;
+  allowedScopes?: readonly Scope[] | null;
+  allowedProjects?: readonly string[] | null;
   dataDir?: string;
   env?: Record<string, string | undefined>;
   cwd?: string;
@@ -3837,6 +4072,8 @@ function evaluateAutoRule(
     case 'approvals': {
       const request = repo.getApprovalRequest(wsId, item.id);
       if (!request || request.status !== 'pending' || request.entity_type === 'skill') return null;
+      const approvalSource = parseJsonRecord(request.payload_json).source;
+      if (approvalSource === 'sync_non_approver' || approvalSource === 'obsidian_writeback') return null;
       if (request.entity_type === 'observation') {
         const observation = repo.getObservation(wsId, request.entity_id);
         if (!observation || observation.deleted_at !== null || observation.status !== 'draft') return null;
@@ -3925,8 +4162,11 @@ function evaluateAutoRule(
       if (!request || request.status !== 'pending' || request.entity_type !== 'skill') return null;
       if (request.action.includes('sync_conflict')) return null;
       const skill = repo.getSkill(wsId, request.entity_id);
-      if (!skill || skill.deleted_at !== null || skill.status !== 'draft') return null;
+      if (!skill || skill.deleted_at !== null) return null;
       const targetScope = targetScopeFromApproval(request) ?? skill.scope;
+      const eligibleStatus =
+        skill.status === 'draft' || (skill.status === 'approved' && targetScope !== skill.scope);
+      if (!eligibleStatus) return null;
       if (!scopeAllowedByPolicy(ctx, targetScope)) return null;
       if (targetScope === 'global' && !ctx.settings.global_sharing_enabled) return null;
       const gates = skillPromotionGatesFor(repo, ctx.settings, ctx.nowIso, skill, targetScope);
@@ -3955,6 +4195,7 @@ function evaluateAutoRule(
       const observation = repo.getObservation(wsId, item.id);
       if (!observation || observation.deleted_at !== null || observation.status !== 'draft') return null;
       if (repo.findPendingApproval(wsId, 'observation', observation.id) !== null) return null;
+      if (observationHasDeniedApproval(repo, wsId, observation.id)) return null;
       if (!scopeAllowedByPolicy(ctx, observation.scope)) return null;
       const scan = scanObservationPrivacy(observation);
       if (scan.blocked || scan.flags.has_pii) return null;
@@ -4080,7 +4321,8 @@ function hasBlockingLease(
   queue: AutomationCategory,
   itemId: string,
   nowIso: string,
-): 'active' | 'needs_human' | null {
+  maxClaims: number,
+): 'active' | 'needs_human' | 'max_claims' | null {
   const leases = loadLeasesForItem(repo, workspaceId, queue, itemId);
   const active = leases.find(
     (lease) => lease.status === 'active' && validIsoMs(lease.expires_at) > validIsoMs(nowIso),
@@ -4088,6 +4330,7 @@ function hasBlockingLease(
   if (active) return 'active';
   const latest = leases[0];
   if (latest && latest.status === 'released' && latest.outcome === 'needs_human') return 'needs_human';
+  if (leases.length >= maxClaims) return 'max_claims';
   return null;
 }
 
@@ -4146,6 +4389,20 @@ export function runDeterministicAutomation(
   const automationActor = dryRun
     ? null
     : ensureAutomationActor(repo, workspace.id, actorKey, nowIso);
+  const allowedScopes =
+    options.allowedScopes && options.allowedScopes.length > 0
+      ? [...new Set(options.allowedScopes)]
+      : null;
+  const allowedProjects =
+    options.allowedProjects && options.allowedProjects.length > 0
+      ? [
+          ...new Set(
+            options.allowedProjects
+              .map((entry) => normalizeProjectName(entry))
+              .filter((entry) => entry.length > 0),
+          ),
+        ]
+      : null;
   const ctx: WorkContext = {
     repo,
     workspace,
@@ -4154,6 +4411,8 @@ export function runDeterministicAutomation(
     nowFn,
     sharedTransport,
     strictPrivacy,
+    allowedScopes,
+    allowedProjects,
     dataDir: options.dataDir,
     env,
     cwd: options.cwd,
@@ -4197,7 +4456,7 @@ export function runDeterministicAutomation(
     if (queueFilter && !queueFilter.has(queue)) continue;
     order.push(queue);
   }
-  const processed = (): number => counts.resolved + counts.failed;
+  const processed = (): number => counts.resolved + counts.failed + counts.planned;
   try {
     for (const queue of order) {
       if (processed() >= maxItems) break;
@@ -4208,11 +4467,11 @@ export function runDeterministicAutomation(
         if (processed() >= maxItems) break;
         summary.checked += 1;
         counts.checked += 1;
-        const blocked = hasBlockingLease(repo, workspace.id, queue, candidate.id, nowIso);
+        const blocked = hasBlockingLease(repo, workspace.id, queue, candidate.id, nowIso, policy.max_claims);
         if (blocked) {
           summary.skipped += 1;
           counts.skipped += 1;
-          incrementReason(summary.reasons, blocked === 'active' ? 'leased' : 'needs_human');
+          incrementReason(summary.reasons, blocked === 'active' ? 'leased' : blocked);
           continue;
         }
         if (dryRun) {
@@ -4257,8 +4516,8 @@ export function runDeterministicAutomation(
           | { kind: 'error'; code: string };
         try {
           txOutcome = repo.transaction(() => {
-            const blockedNow = hasBlockingLease(repo, workspace.id, queue, candidate.id, nowIso);
-            if (blockedNow) return { kind: 'skip', reason: blockedNow === 'active' ? 'leased' : 'needs_human' };
+            const blockedNow = hasBlockingLease(repo, workspace.id, queue, candidate.id, nowIso, policy.max_claims);
+            if (blockedNow) return { kind: 'skip', reason: blockedNow === 'active' ? 'leased' : blockedNow };
             const rule = evaluateAutoRule(ctx, candidate, automationActor?.id ?? '', engine);
             if (!rule) return { kind: 'skip', reason: 'not_applicable' };
             if (rule.confidence < minConfidence) return { kind: 'skip', reason: 'below_threshold' };

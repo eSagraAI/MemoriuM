@@ -1208,6 +1208,18 @@ export class GovernanceService {
       overrides && typeof overrides === 'object' && !Array.isArray(overrides)
         ? Object.keys(overrides as Record<string, unknown>).sort()
         : [];
+    if (changedKeys.includes('automation')) {
+      const configuredKey = merged.settings.automation.actor_key;
+      const existingActor = this.repo.getActorByKey(target.id, configuredKey);
+      if (existingActor && existingActor.kind !== 'service') {
+        throw new MemoriumError(
+          'invalid_argument',
+          `automation.actor_key "${configuredKey}" is already used by a non-service actor.`,
+          'Choose a dedicated actor_key for automation (for example "memorium-automation").',
+          { actor_key: configuredKey, actor_kind: existingActor.kind },
+        );
+      }
+    }
     this.repo.transaction(() => {
       this.repo.updateWorkspaceSettings(target.id, merged.json, now);
       this.audit(target.id, this.actorRow?.id ?? null, 'workspace.settings_update', 'workspace', target.id, {
@@ -2224,6 +2236,45 @@ export class GovernanceService {
         scrubEntity('observation', observations.map((row) => row.id));
         scrubEntity('skill', skills.map((row) => row.id));
         scrubEntity('prompt', prompts.map((row) => row.id), true);
+        const escapedSubject = subject.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const subjectPattern = new RegExp(escapedSubject, 'gi');
+        const scrubSubjectText = (value: string | null): string | null => {
+          if (!value || !normalizeForMatch(value).includes(needle)) return value;
+          return value.replace(subjectPattern, '[forgotten]');
+        };
+        const leaseRows = db.all(
+          'SELECT id, note FROM work_leases WHERE workspace_id = ?',
+          target.id,
+        ) as Array<{ id: string; note: string | null }>;
+        for (const lease of leaseRows) {
+          const scrubbed = scrubSubjectText(lease.note);
+          if (scrubbed !== lease.note) {
+            db.run(
+              'UPDATE work_leases SET note = ?, updated_at = ? WHERE workspace_id = ? AND id = ?',
+              scrubbed,
+              purgeAt,
+              target.id,
+              lease.id,
+            );
+          }
+        }
+        const decisionRows = db.all(
+          'SELECT id, reason, evidence_json FROM automation_decisions WHERE workspace_id = ?',
+          target.id,
+        ) as Array<{ id: string; reason: string | null; evidence_json: string }>;
+        for (const decision of decisionRows) {
+          const scrubbedReason = scrubSubjectText(decision.reason);
+          const scrubbedEvidence = scrubSubjectText(decision.evidence_json) ?? '{}';
+          if (scrubbedReason !== decision.reason || scrubbedEvidence !== decision.evidence_json) {
+            db.run(
+              'UPDATE automation_decisions SET reason = ?, evidence_json = ? WHERE workspace_id = ? AND id = ?',
+              scrubbedReason,
+              scrubbedEvidence,
+              target.id,
+              decision.id,
+            );
+          }
+        }
         this.audit(target.id, this.actorRow?.id ?? null, 'privacy.forget_subject', 'subject', subjectHash, {
           subject_hash: subjectHash,
           counts: {

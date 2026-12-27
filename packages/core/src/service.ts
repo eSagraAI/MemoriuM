@@ -1684,6 +1684,18 @@ export class MemoryService {
       overrides && typeof overrides === 'object' && !Array.isArray(overrides)
         ? Object.keys(overrides as Record<string, unknown>).sort()
         : [];
+    if (changedKeys.includes('automation')) {
+      const configuredKey = merged.settings.automation.actor_key;
+      const existingActor = this.repo.getActorByKey(this.workspace.id, configuredKey);
+      if (existingActor && existingActor.kind !== 'service') {
+        throw new MemoriumError(
+          'invalid_argument',
+          `automation.actor_key "${configuredKey}" is already used by a non-service actor.`,
+          'Choose a dedicated actor_key for automation (for example "memorium-automation").',
+          { actor_key: configuredKey, actor_kind: existingActor.kind },
+        );
+      }
+    }
     this.repo.transaction(() => {
       this.repo.updateWorkspaceSettings(this.workspace.id, merged.json, now);
       this.recordAudit('workspace.settings_update', 'workspace', this.workspace.id, {

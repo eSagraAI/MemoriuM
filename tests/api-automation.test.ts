@@ -663,3 +663,128 @@ describe('API MCP HTTP y timer — work tools con RBAC/scopes y mantenimiento pe
     }
   });
 });
+
+describe('API — regresiones de revisión de automatización', () => {
+  it('restringe recursos y prompts MCP por perfil, rol y scopes.tools', async () => {
+    const h = await setupApi();
+    await h.built.app.ready();
+    await h.built.app.listen({ host: '127.0.0.1', port: 0 });
+    const address = h.built.app.server.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+    const mcpUrl = new URL(`http://127.0.0.1:${port}/mcp`);
+    const local = new GovernanceService({
+      repository: h.built.repo,
+      localAdmin: true,
+      dataDir: h.dataDir,
+      env: {},
+    });
+    local.addMembership({ workspaceRef: 'auto-team', actorKey: 'metrics', role: 'metrics', actorKind: 'agent' });
+    const metricsToken = local.createToken({
+      actorKey: 'metrics',
+      role: 'metrics',
+      workspaceRef: 'auto-team',
+      label: 'metrics',
+    }).token;
+    const coreToken = local.createToken({
+      actorKey: 'approver',
+      role: 'approver',
+      workspaceRef: 'auto-team',
+      label: 'core-profile',
+      scopes: { profile: 'core' },
+    }).token;
+    const limitedToken = local.createToken({
+      actorKey: 'approver',
+      role: 'approver',
+      workspaceRef: 'auto-team',
+      label: 'tool-limited',
+      scopes: { profile: 'agent', tools: ['memory_search'] },
+    }).token;
+
+    const open = async (token: string): Promise<{ client: Client; close: () => Promise<void> }> => {
+      const transport = new StreamableHTTPClientTransport(mcpUrl, {
+        requestInit: { headers: { Authorization: `Bearer ${token}` } },
+      });
+      const client = new Client({ name: 'memorium-review-gating', version: '0.0.1' });
+      await client.connect(transport);
+      const close = async () => {
+        try {
+          await client.close();
+        } finally {
+          await transport.close();
+        }
+      };
+      cleanups.push(close);
+      return { client, close };
+    };
+    const assertOpaque = async (token: string): Promise<void> => {
+      const opened = await open(token);
+      try {
+        const resources = await opened.client.listResources();
+        expect(resources.resources.map((entry) => entry.uri)).toEqual(['memorium://protocol/agent']);
+        const prompts = await opened.client.listPrompts();
+        expect(prompts.prompts).toEqual([]);
+        await expect(
+          opened.client.readResource({ uri: 'memorium://automation/inbox' }),
+        ).rejects.toThrow();
+        await expect(
+          opened.client.getPrompt({ name: 'memorium_work_triage', arguments: {} }),
+        ).rejects.toThrow();
+      } finally {
+        await opened.close();
+      }
+    };
+    await assertOpaque(metricsToken);
+    await assertOpaque(coreToken);
+    await assertOpaque(limitedToken);
+  });
+
+  it('filtra automation run por proyectos/scopes del token y oculta ítems cerrados en colas human', async () => {
+    const h = await setupApi();
+    const configure = await h.inject('PATCH', '/api/v1/workspaces/settings', {
+      token: h.tokens.owner,
+      body: { overrides: { automation: { preset: 'personal' } } },
+    });
+    expect(configure.status).toBe(200);
+    const alpha = await createDraft(h, { title: 'Alpha scoped draft' });
+    const beta = await createDraft(h, { title: 'Beta out of scope draft', project: 'beta' });
+
+    const run = await h.inject('POST', '/api/v1/automation/run', {
+      token: h.tokens.scoped,
+      body: { queues: ['approvals'] },
+    });
+    expect(run.status).toBe(200);
+    const decisions = dataOf(run).decisions as Array<{ item_id: string }>;
+    expect(decisions.some((decision) => decision.item_id === alpha.approvalId)).toBe(true);
+    expect(decisions.some((decision) => decision.item_id === beta.approvalId)).toBe(false);
+    expect(h.built.repo.getObservation(h.workspaceId, alpha.observationId)?.status).toBe('approved');
+    expect(h.built.repo.getObservation(h.workspaceId, beta.observationId)?.status).toBe('draft');
+
+    const gamma = await createDraft(h, { title: 'Closed human mode draft' });
+    const claim = await h.inject('POST', `/api/v1/work/items/approvals/${gamma.approvalId}/claim`, {
+      token: h.tokens.approver,
+      body: {},
+    });
+    expect(claim.status).toBe(200);
+    const lease = dataOf(claim).lease as { token: string };
+    const resolved = await h.inject('POST', `/api/v1/work/items/approvals/${gamma.approvalId}/resolve`, {
+      token: h.tokens.approver,
+      body: {
+        action: 'approve',
+        lease_token: lease.token,
+        reason: 'approver validated closed human-mode fixture',
+        confidence: 0.9,
+      },
+    });
+    expect(resolved.status).toBe(200);
+    const modeChange = await h.inject('PATCH', '/api/v1/workspaces/settings', {
+      token: h.tokens.owner,
+      body: { overrides: { automation: { categories: { approvals: { mode: 'human' } } } } },
+    });
+    expect(modeChange.status).toBe(200);
+    const hidden = await h.inject('GET', `/api/v1/work/items/approvals/${gamma.approvalId}`, {
+      token: h.tokens.approver,
+    });
+    expect(hidden.status).toBe(404);
+    expect((hidden.json.error as { code: string }).code).toBe('not_found');
+  });
+});
