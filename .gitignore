@@ -61,3 +61,6 @@ backups/
 
 # Artefactos locales de release
 release-out/
+
+# Web pública (repositorio Git independiente)
+web/
