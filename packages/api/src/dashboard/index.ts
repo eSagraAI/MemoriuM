@@ -1,23 +1,29 @@
-import { DASHBOARD_CSS, DASHBOARD_HTML } from './assets.js';
+import { DASHBOARD_HTML, DASHBOARD_ICON } from './assets.js';
 import { JS_CORE } from './js-core.js';
-import { JS_VIEWS_MEMORY } from './js-views-memory.js';
-import { JS_VIEWS_CURATION } from './js-views-curation.js';
-import { JS_VIEWS_GOVERNANCE } from './js-views-governance.js';
-import { JS_VIEWS_OPS } from './js-views-ops.js';
+import { JS_CURATION } from './js-curation.js';
+import { JS_HOME } from './js-home.js';
+import { EN } from './js-i18n.js';
+import { JS_INBOX } from './js-inbox.js';
+import { JS_MEMORY } from './js-memory.js';
+import { JS_SKILLS } from './js-skills.js';
+import { JS_SYSTEM } from './js-system.js';
+import { JS_UI } from './js-ui.js';
+import { DASHBOARD_CSS } from './styles.js';
 
-export { DASHBOARD_CSS, DASHBOARD_HTML };
+export { DASHBOARD_CSS, DASHBOARD_HTML, DASHBOARD_ICON };
 
-/**
- * SPA autocontenida del dashboard (sin CDN, sin recursos externos, sin innerHTML/eval).
- * Se concatena en un único IIFE servido en /dashboard.js bajo CSP `script-src 'self'`.
- */
 export const DASHBOARD_JS = [
   '(function () {',
+  "'use strict';",
+  `const EN = ${JSON.stringify(EN)};`,
   JS_CORE,
-  JS_VIEWS_MEMORY,
-  JS_VIEWS_CURATION,
-  JS_VIEWS_GOVERNANCE,
-  JS_VIEWS_OPS,
+  JS_UI,
+  JS_HOME,
+  JS_INBOX,
+  JS_MEMORY,
+  JS_CURATION,
+  JS_SKILLS,
+  JS_SYSTEM,
   'init();',
   '})();',
   '',

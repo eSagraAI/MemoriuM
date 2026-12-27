@@ -177,6 +177,17 @@ describe('Fase 4 — identidad, tokens, RBAC, gobernanza y privacidad (núcleo)'
       const ownerMembership = members.memberships.find((m) => m.role === 'owner');
       expect(ownerMembership).toBeDefined();
       expect(() => governance.removeMembership({ actorId: ownerMembership?.actor_id })).toThrowError(/last owner/i);
+      expect(() =>
+        governance.createToken({ actorKey: ownerMembership!.actor_key, role: 'member', workspaceRef: 'acme' }),
+      ).toThrowError(/last owner/i);
+      expect(() =>
+        governance.addMembership({ actorKey: ownerMembership!.actor_key, role: 'member', workspaceRef: 'acme' }),
+      ).toThrowError(/last owner/i);
+      expect(governance.listMemberships().memberships.find((m) => m.actor_key === ownerMembership!.actor_key)?.role).toBe('owner');
+      governance.addMembership({ actorKey: 'second-owner', role: 'owner', workspaceRef: 'acme' });
+      expect(
+        governance.addMembership({ actorKey: ownerMembership!.actor_key, role: 'member', workspaceRef: 'acme' }).role,
+      ).toBe('member');
     } finally {
       t.close();
     }

@@ -122,6 +122,22 @@ async function openLocalDashboard(prefix: string) {
 }
 
 describe('Dashboard integrado (API, assets y seguridad)', () => {
+  it('traduce al inglés todos los textos de la interfaz conservando sus variables', async () => {
+    const { inject } = await openLocalDashboard('memorium-dash-i18n-');
+    const js = (await inject('GET', '/dashboard.js')).body;
+    const dictionary = /^const EN = (\{.*\});$/m.exec(js)?.[1];
+    expect(dictionary).toBeDefined();
+    const english = JSON.parse(dictionary!) as Record<string, string>;
+    const source = js.replace(dictionary!, '');
+    const texts = new Set(
+      [...source.matchAll(/\b(?:t|msg)\('((?:[^'\\]|\\.)*)'/g)].map((match) => match[1]!.replace(/\\(.)/g, '$1')),
+    );
+    expect(texts.size).toBeGreaterThan(500);
+    const variables = (text: string): string[] => (text.match(/\{\w+\}/g) ?? []).sort();
+    expect([...texts].filter((text) => !english[text])).toEqual([]);
+    expect([...texts].filter((text) => variables(text).join() !== variables(english[text]!).join())).toEqual([]);
+  });
+
   it('sirve /dashboard con assets propios, CSP estricta, sin tokens en HTML y sin recursos externos', async () => {
     const { built, inject, dataDir } = await openLocalDashboard('memorium-dash-assets-');
     const html = await inject('GET', '/dashboard');
@@ -187,6 +203,12 @@ describe('Dashboard integrado (API, assets y seguridad)', () => {
     expect(js.body).toContain('x-memorium-csrf');
     expect(js.body).toContain('localStorage');
     expect(js.body).not.toContain("localStorage.setItem('token'");
+
+    const icon = await inject('GET', '/favicon.ico');
+    expect(icon.status).toBe(200);
+    expect(String(icon.headers['content-type'])).toContain('image/svg+xml');
+    expect(icon.body).toMatch(/^<svg /);
+    expect(icon.body).not.toContain('<script');
 
     const alias = await inject('GET', '/dashboard/');
     expect(alias.status).toBe(200);

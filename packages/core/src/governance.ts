@@ -507,6 +507,16 @@ export class GovernanceService {
     const now = this.nowIso();
     if (existing) {
       if (existing.role !== role) {
+        if (existing.role === 'owner' && role !== 'owner') {
+          const owners = this.repo.listMemberships(workspaceId).filter((membership) => membership.role === 'owner');
+          if (owners.length <= 1) {
+            throw new MemoriumError(
+              'invalid_argument',
+              'Cannot demote the last owner of the workspace.',
+              'Add another owner before changing this role.',
+            );
+          }
+        }
         const updated: MembershipRow = { ...existing, role, updated_at: now };
         this.repo.updateMembership(updated);
         return updated;

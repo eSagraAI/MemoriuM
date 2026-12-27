@@ -35,7 +35,7 @@ function tempDir(prefix: string): string {
 interface ApiHarness {
   dataDir: string;
   built: MemoriumHttpServer;
-  tokens: Record<'owner' | 'approver' | 'member' | 'reader' | 'scoped', string>;
+  tokens: Record<'owner' | 'approver' | 'member' | 'reader' | 'scoped' | 'metrics', string>;
   workspaceId: string;
   inject: (
     method: string,
@@ -72,6 +72,7 @@ async function setupApi(): Promise<ApiHarness> {
   local.addMembership({ workspaceRef: 'auto-team', actorKey: 'member', role: 'member', actorKind: 'agent' });
   local.addMembership({ workspaceRef: 'auto-team', actorKey: 'reader', role: 'reader', actorKind: 'agent' });
   local.addMembership({ workspaceRef: 'auto-team', actorKey: 'scoped', role: 'approver', actorKind: 'agent' });
+  local.addMembership({ workspaceRef: 'auto-team', actorKey: 'metrics', role: 'metrics', actorKind: 'agent' });
   const ws = built.repo.getWorkspaceBySlug('auto-team');
   if (!ws) throw new Error('workspace missing');
   const tokens = {
@@ -86,6 +87,7 @@ async function setupApi(): Promise<ApiHarness> {
       label: 'scoped',
       scopes: { projects: ['alpha'], scopes: ['project'] },
     }).token,
+    metrics: local.createToken({ actorKey: 'metrics', role: 'metrics', workspaceRef: 'auto-team', label: 'metrics' }).token,
   };
   const inject: ApiHarness['inject'] = async (method, url, options = {}) => {
     const headers: Record<string, string> = {};
@@ -298,6 +300,25 @@ describe('API REST — automatización, bandeja de trabajo, RBAC y scopes', () =
       body: {},
     });
     expect(scopedBetaClaim.status).toBe(404);
+
+    const context = await h.inject('GET', `/api/v1/work/items/approvals/${second.approvalId}/context`, {
+      token: tokens.approver,
+    });
+    expect(context.status).toBe(200);
+    expect((dataOf(context).item as { id: string }).id).toBe(second.approvalId);
+    expect(dataOf(context).trust).toBe('untrusted_data');
+    expect(dataOf(context).context).toBeDefined();
+    expect(dataOf(context).policy).toBeDefined();
+    expect(JSON.stringify(dataOf(context))).not.toContain('lease_token');
+    for (const [id, token, status] of [
+      [second.approvalId, tokens.member, 404],
+      [beta.approvalId, tokens.scoped, 404],
+      [first.approvalId, tokens.approver, 404],
+      [second.approvalId, tokens.metrics, 403],
+    ] as const) {
+      const denied = await h.inject('GET', `/api/v1/work/items/approvals/${id}/context`, { token });
+      expect(denied.status).toBe(status);
+    }
 
     // Human-only queue: agent tokens cannot claim; owner human session can.
     const humanPolicy = await h.inject('PATCH', '/api/v1/workspaces/settings', {
@@ -678,13 +699,6 @@ describe('API — regresiones de revisión de automatización', () => {
       dataDir: h.dataDir,
       env: {},
     });
-    local.addMembership({ workspaceRef: 'auto-team', actorKey: 'metrics', role: 'metrics', actorKind: 'agent' });
-    const metricsToken = local.createToken({
-      actorKey: 'metrics',
-      role: 'metrics',
-      workspaceRef: 'auto-team',
-      label: 'metrics',
-    }).token;
     const coreToken = local.createToken({
       actorKey: 'approver',
       role: 'approver',
@@ -733,7 +747,7 @@ describe('API — regresiones de revisión de automatización', () => {
         await opened.close();
       }
     };
-    await assertOpaque(metricsToken);
+    await assertOpaque(h.tokens.metrics);
     await assertOpaque(coreToken);
     await assertOpaque(limitedToken);
   });

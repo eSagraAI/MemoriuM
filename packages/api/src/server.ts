@@ -56,7 +56,7 @@ import {
 import type { Server as McpLowLevelServer } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { UI_CSS, UI_HTML, UI_JS } from './ui.js';
-import { DASHBOARD_CSS, DASHBOARD_HTML, DASHBOARD_JS } from './dashboard/index.js';
+import { DASHBOARD_CSS, DASHBOARD_HTML, DASHBOARD_ICON, DASHBOARD_JS } from './dashboard/index.js';
 
 export interface ServerConfig {
   host: string;
@@ -1072,7 +1072,11 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
     reply.type('application/javascript; charset=utf-8');
     return DASHBOARD_JS;
   });
-  app.get('/favicon.ico', async (_request, reply) => reply.code(204).send());
+  app.get('/favicon.ico', async (_request, reply) => {
+    reply.header('cache-control', 'no-cache');
+    reply.type('image/svg+xml; charset=utf-8');
+    return DASHBOARD_ICON;
+  });
 
   // ── Auth ────────────────────────────────────────────────────────────────
 
@@ -1994,6 +1998,20 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
       data: makeWorkForAuth(auth).status(workViewForAuth(auth), {
         queue: (params.queue ?? '') as AutomationCategory,
         id: params.id ?? '',
+      }),
+    };
+  });
+
+  app.get('/api/v1/work/items/:queue/:id/context', async (request) => {
+    const auth = resolveAuth(request, false);
+    assertHttpRole(['owner', 'approver', 'member', 'reader'], auth, 'inspect work item');
+    const params = request.params as { queue?: string; id?: string };
+    return {
+      ok: true,
+      data: makeWorkForAuth(auth).inspect({
+        queue: (params.queue ?? '') as AutomationCategory,
+        id: params.id ?? '',
+        view: workViewForAuth(auth),
       }),
     };
   });
