@@ -1,0 +1,25 @@
+{
+  "format": "memorium.context.template",
+  "version": 1,
+  "name": "Librería y CLI",
+  "description": "Plantilla de contexto de proyecto para una librería TypeScript con CLI y empaquetado local.",
+  "goals": [
+    "Ofrecer una API programática estable y una CLI con salida humana en español y errores estructurados en JSON.",
+    "Distribuir artefactos reproducibles con checksums y verificación local."
+  ],
+  "conventions": [
+    "TypeScript estricto sin any implícito y validación Zod en todas las fronteras.",
+    "IDs con prefijo y timestamps UTC; fechas de documentos YYYY-MM-DD-descripcion.md.",
+    "Scripts de validación y release ejecutables 100 % en local."
+  ],
+  "constraints": [
+    "Node.js 24 LTS y pnpm workspace; dependencias mínimas y lockfile versionado.",
+    "Windows first-class: rutas con path de Node, sin comandos shell específicos.",
+    "No publicar artefactos ni etiquetas fuera de los canales autorizados del proyecto."
+  ],
+  "references": [
+    "README.md",
+    "CONTRIBUTING.md",
+    "docs/upgrade-rollback.md"
+  ]
+}

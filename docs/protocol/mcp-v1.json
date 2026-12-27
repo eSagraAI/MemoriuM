@@ -1,0 +1,2722 @@
+{
+  "contract": "memorium.mcp",
+  "contract_version": "mcp-v1",
+  "memory_version": "1.0.0",
+  "profiles": {
+    "core": {
+      "tool_count": 8,
+      "tools": [
+        "memory_assist",
+        "memory_search",
+        "memory_get",
+        "memory_context",
+        "memory_save",
+        "memory_session_finalize",
+        "skill_create",
+        "skill_report_outcome"
+      ]
+    },
+    "agent": {
+      "tool_count": 31,
+      "tools": [
+        "memory_assist",
+        "memory_search",
+        "memory_get",
+        "memory_context",
+        "memory_save",
+        "memory_session_finalize",
+        "memory_timeline",
+        "memory_update",
+        "memory_review",
+        "memory_session_start",
+        "memory_session_end",
+        "memory_session_summary",
+        "memory_current_project",
+        "memory_list_projects",
+        "memory_stats",
+        "memory_doctor",
+        "memory_save_prompt",
+        "skill_create",
+        "skill_update",
+        "skill_get",
+        "skill_search",
+        "skill_test",
+        "skill_report_outcome",
+        "skill_candidates",
+        "skill_promote",
+        "skill_deprecate",
+        "project_context_get",
+        "project_context_save",
+        "decision_evaluate",
+        "memory_judge",
+        "memory_compare"
+      ]
+    },
+    "admin": {
+      "tool_count": 57,
+      "tools": [
+        "memory_assist",
+        "memory_search",
+        "memory_get",
+        "memory_timeline",
+        "memory_context",
+        "memory_save",
+        "memory_update",
+        "memory_review",
+        "memory_delete",
+        "memory_session_start",
+        "memory_session_end",
+        "memory_session_summary",
+        "memory_session_finalize",
+        "memory_current_project",
+        "memory_list_projects",
+        "memory_stats",
+        "memory_doctor",
+        "memory_save_prompt",
+        "memory_export",
+        "memory_import",
+        "memory_ledger",
+        "skill_create",
+        "skill_update",
+        "skill_get",
+        "skill_search",
+        "skill_test",
+        "skill_report_outcome",
+        "skill_candidates",
+        "skill_promote",
+        "skill_deprecate",
+        "project_context_get",
+        "project_context_save",
+        "decision_evaluate",
+        "memory_judge",
+        "memory_compare",
+        "memory_consolidate",
+        "obsidian_export",
+        "obsidian_index",
+        "embeddings_status",
+        "embeddings_reindex",
+        "approval_list",
+        "approval_decide",
+        "privacy_review",
+        "memory_forget_subject",
+        "memory_health",
+        "audit_log",
+        "team_metrics",
+        "workspace_create",
+        "workspace_list",
+        "workspace_update_settings",
+        "workspace_bootstrap_token",
+        "token_create",
+        "token_list",
+        "token_revoke",
+        "membership_add",
+        "membership_list",
+        "membership_remove"
+      ]
+    }
+  },
+  "envelope": {
+    "success": [
+      "ok",
+      "data",
+      "meta"
+    ],
+    "error": [
+      "ok",
+      "error.code",
+      "error.message",
+      "error.remediation",
+      "error.details?"
+    ],
+    "error_codes": [
+      "invalid_argument",
+      "not_found",
+      "project_ambiguous",
+      "project_required",
+      "owner_mismatch",
+      "revision_conflict",
+      "session_already_ended",
+      "approval_required",
+      "gate_failed",
+      "privacy_blocked",
+      "secret_detected",
+      "scope_forbidden",
+      "token_revoked",
+      "unauthorized",
+      "forbidden",
+      "budget_exceeded",
+      "sync_conflict",
+      "unavailable",
+      "migration_failed",
+      "integrity_failed",
+      "import_failed",
+      "export_failed",
+      "unsupported_version",
+      "ambiguous_id",
+      "database_error"
+    ]
+  },
+  "tools": {
+    "memory_assist": {
+      "description": "Start-of-work context bundle for a project: recent handoffs/session summaries, relevant observations (by intent or recency), budgeted compact text and next actions. Honest no_match when nothing applies.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "kind": {
+            "default": "start",
+            "type": "string",
+            "enum": [
+              "start",
+              "stuck",
+              "workflow"
+            ]
+          },
+          "intent": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "cwd": {
+            "type": "string",
+            "minLength": 1
+          },
+          "scopes": {
+            "minItems": 1,
+            "maxItems": 4,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "private",
+                "project",
+                "team",
+                "global"
+              ]
+            }
+          },
+          "files": {
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            }
+          },
+          "max_bytes": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 1000000
+          },
+          "compact": {
+            "default": false,
+            "type": "boolean"
+          },
+          "force_no_match": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "memory_search": {
+      "description": "Search approved observations in the current project with FTS5 (accent-insensitive), complete-first default ranking, filters and honest no_match. Use memory_get for full content.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "all_projects": {
+            "default": false,
+            "type": "boolean"
+          },
+          "scopes": {
+            "minItems": 1,
+            "maxItems": 4,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "private",
+                "project",
+                "team",
+                "global"
+              ]
+            }
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "decision",
+              "architecture",
+              "bugfix",
+              "discovery",
+              "pattern",
+              "config",
+              "preference",
+              "learning",
+              "policy",
+              "session_summary",
+              "handoff"
+            ]
+          },
+          "statuses": {
+            "minItems": 1,
+            "maxItems": 3,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "draft",
+                "approved",
+                "archived"
+              ]
+            }
+          },
+          "mode": {
+            "default": "default",
+            "type": "string",
+            "enum": [
+              "default",
+              "any",
+              "all"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "cwd": {
+            "type": "string",
+            "minLength": 1
+          },
+          "force_no_match": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "memory_get": {
+      "description": "Get one observation by full obs_<ULID>, optionally with paginated version history. Soft-deleted observations require include_deleted.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "history": {
+            "default": false,
+            "type": "boolean"
+          },
+          "history_limit": {
+            "default": 50,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "history_cursor": {
+            "type": "string",
+            "minLength": 1
+          },
+          "include_deleted": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "memory_timeline": {
+      "description": "List recent approved observations in chronological (updated_at desc) order with filters and pagination.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "all_projects": {
+            "default": false,
+            "type": "boolean"
+          },
+          "scopes": {
+            "minItems": 1,
+            "maxItems": 4,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "private",
+                "project",
+                "team",
+                "global"
+              ]
+            }
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "decision",
+              "architecture",
+              "bugfix",
+              "discovery",
+              "pattern",
+              "config",
+              "preference",
+              "learning",
+              "policy",
+              "session_summary",
+              "handoff"
+            ]
+          },
+          "statuses": {
+            "minItems": 1,
+            "maxItems": 3,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "draft",
+                "approved",
+                "archived"
+              ]
+            }
+          },
+          "since": {
+            "type": "string",
+            "minLength": 1
+          },
+          "until": {
+            "type": "string",
+            "minLength": 1
+          },
+          "limit": {
+            "default": 20,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "offset": {
+            "default": 0,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "cwd": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "memory_context": {
+      "description": "Build project context text within a byte budget (16 KiB default, 64 KiB max), with UTF-8 safe truncation, compact mode and optional older_history buckets. Use explicitly, not on every turn.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "all_projects": {
+            "default": false,
+            "type": "boolean"
+          },
+          "scopes": {
+            "minItems": 1,
+            "maxItems": 4,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "private",
+                "project",
+                "team",
+                "global"
+              ]
+            }
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "decision",
+              "architecture",
+              "bugfix",
+              "discovery",
+              "pattern",
+              "config",
+              "preference",
+              "learning",
+              "policy",
+              "session_summary",
+              "handoff"
+            ]
+          },
+          "budget_bytes": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 1000000
+          },
+          "compact": {
+            "default": false,
+            "type": "boolean"
+          },
+          "older_history": {
+            "default": false,
+            "type": "boolean"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "cwd": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "memory_save": {
+      "description": "Save verified, durable knowledge as an observation. Redacts <private> blocks and high-confidence secrets before UTF-8 truncation; supports topic_key upsert, dedupe and client_request_id idempotency.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 20000
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 4000000
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "decision",
+              "architecture",
+              "bugfix",
+              "discovery",
+              "pattern",
+              "config",
+              "preference",
+              "learning",
+              "policy",
+              "session_summary",
+              "handoff"
+            ]
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "private",
+              "project",
+              "team",
+              "global"
+            ]
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "user",
+              "agent",
+              "tool",
+              "web",
+              "import"
+            ]
+          },
+          "topic_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "tags": {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "language": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 20
+          },
+          "cwd": {
+            "type": "string",
+            "minLength": 1
+          },
+          "client_request_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          }
+        },
+        "required": [
+          "title",
+          "content"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "memory_update": {
+      "description": "Update an observation by full ID preserving a previous-content version snapshot. Supports optimistic locking (expected_revision), topic_key changes/clear and client_request_id idempotency.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 20000
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 4000000
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "decision",
+              "architecture",
+              "bugfix",
+              "discovery",
+              "pattern",
+              "config",
+              "preference",
+              "learning",
+              "policy",
+              "session_summary",
+              "handoff"
+            ]
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "private",
+              "project",
+              "team",
+              "global"
+            ]
+          },
+          "topic_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "clear_topic_key": {
+            "type": "boolean"
+          },
+          "tags": {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "expected_revision": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "client_request_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "memory_review": {
+      "description": "List observations due for review and pending drafts, or confirm/approve/archive one observation by full ID. Never deletes.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "all_projects": {
+            "default": false,
+            "type": "boolean"
+          },
+          "scopes": {
+            "minItems": 1,
+            "maxItems": 4,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "private",
+                "project",
+                "team",
+                "global"
+              ]
+            }
+          },
+          "limit": {
+            "default": 50,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "confirm": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "approve": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "archive": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "cwd": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "memory_delete": {
+      "description": "Admin: soft-delete an observation by default, or permanently delete it with hard=true (audited ledger event).",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "hard": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "memory_session_start": {
+      "description": "Start an agent session for the resolved project with a local runtime lease. resume=true continues from a previous session using a new ID without reopening the root session.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "host": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "agent": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "directory": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "cwd": {
+            "type": "string",
+            "minLength": 1
+          },
+          "resume": {
+            "default": false,
+            "type": "boolean"
+          },
+          "parent_session_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "lease_minutes": {
+            "default": 30,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1440
+          },
+          "client_request_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "memory_session_end": {
+      "description": "End an active session without a summary (no finalization journal). Retrying an ended session returns session_already_ended; use memory_session_finalize for durable handoff.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "client_request_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "memory_session_summary": {
+      "description": "Create or update the structured session_summary observation linked to an active session (goal, instructions, discoveries, accomplished, next steps, relevant files). Idempotent by content and client_request_id.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 20000
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 4000000
+          },
+          "goal": {
+            "type": "string",
+            "maxLength": 20000
+          },
+          "instructions": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 5000
+            }
+          },
+          "discoveries": {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 5000
+            }
+          },
+          "accomplished": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 5000
+            }
+          },
+          "next_steps": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 5000
+            }
+          },
+          "relevant_files": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 1000
+            }
+          },
+          "client_request_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "memory_session_finalize": {
+      "description": "Atomically write/update the session summary observation, close the session and record a local finalization journal entry. Retrying the same session returns already_finalized=true without duplicates or reopening.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 20000
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 4000000
+          },
+          "goal": {
+            "type": "string",
+            "maxLength": 20000
+          },
+          "instructions": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 5000
+            }
+          },
+          "discoveries": {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 5000
+            }
+          },
+          "accomplished": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 5000
+            }
+          },
+          "next_steps": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 5000
+            }
+          },
+          "relevant_files": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 1000
+            }
+          },
+          "client_request_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "memory_current_project": {
+      "description": "Resolve the current project from explicit project, MEMORIUM_PROJECT, .memorium/config.json, git/cwd aliases or directory name without exposing absolute paths.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "cwd": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "memory_list_projects": {
+      "description": "List known projects in the workspace with their live observation counts.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    "memory_stats": {
+      "description": "Operational statistics: schema version, table counts, session active/ended/finalized counts and ledger totals by event type. Measured counts only, no content.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    "memory_doctor": {
+      "description": "Read-only health check: migrations/checksums, schema tables, integrity, foreign keys, FTS5, PRAGMAs, workspace and MCP profile/version.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    "memory_save_prompt": {
+      "description": "Opt-in prompt capture (OFF by default). Requires opt_in=true; content is redacted/truncated, stored locally, excluded from export by default, and deduplicated by source_inbox_id.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "content": {
+            "type": "string",
+            "maxLength": 4000000
+          },
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "cwd": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source_inbox_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "opt_in": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "memory_export": {
+      "description": "Admin: export a versioned JSON payload with checksum. Excludes private scope always, and prompts/drafts/archived unless opted in.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "private",
+                  "project",
+                  "team",
+                  "global"
+                ]
+              },
+              {
+                "type": "string",
+                "const": "all"
+              }
+            ]
+          },
+          "include_prompts": {
+            "default": false,
+            "type": "boolean"
+          },
+          "include_drafts": {
+            "default": false,
+            "type": "boolean"
+          },
+          "include_archived": {
+            "default": false,
+            "type": "boolean"
+          },
+          "cwd": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "memory_import": {
+      "description": "Admin: transactionally import a versioned Memorium export payload after validating format, version, checksum, schema and references. Fails atomically on conflicts.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "payload": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "payload"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "memory_ledger": {
+      "description": "Admin: read the append-only ledger (newest first) with optional filters (event_type, entity_type, entity_id, skill_id, query_hash). Contains IDs, hashes and bounded metadata, never content; explains why a skill appeared (skill_load) or not (no_match).",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "limit": {
+            "default": 50,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "event_type": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "entity_type": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "entity_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "skill_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "query_hash": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "skill_create": {
+      "description": "Create a procedurally reusable skill (trigger, steps, checks, why; optional anti-patterns/references). Always born as draft, only visible to its author, and never shown in assist/search until explicitly approved.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "slug": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "trigger": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "steps": {
+            "minItems": 1,
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 2000
+            }
+          },
+          "checks": {
+            "minItems": 1,
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 2000
+            }
+          },
+          "why": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "anti_patterns": {
+            "default": [],
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 2000
+            }
+          },
+          "references": {
+            "default": [],
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 2000
+            }
+          },
+          "tags": {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "private",
+              "project",
+              "team",
+              "global"
+            ]
+          },
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "cwd": {
+            "type": "string",
+            "minLength": 1
+          },
+          "language": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 20
+          },
+          "client_request_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          }
+        },
+        "required": [
+          "name",
+          "trigger",
+          "steps",
+          "checks",
+          "why"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "skill_update": {
+      "description": "Update a draft or approved skill. Creates a new version snapshot; updating an approved skill resets it to draft (no in-place edits). Only touched freshness blocks are refreshed.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "trigger": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "steps": {
+            "minItems": 1,
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 2000
+            }
+          },
+          "checks": {
+            "minItems": 1,
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 2000
+            }
+          },
+          "why": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "anti_patterns": {
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 2000
+            }
+          },
+          "references": {
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 2000
+            }
+          },
+          "tags": {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "expected_version": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "client_request_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "skill_get": {
+      "description": "Get one skill by full skl_<ULID>, unique prefix or exact slug, with freshness per block, outcome strength components and optional version history. Drafts are only visible to their author.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "history": {
+            "default": false,
+            "type": "boolean"
+          },
+          "history_limit": {
+            "default": 50,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "skill_search": {
+      "description": "Search approved skills with FTS5 lexical ranking fused into RRF * scope * strength * freshness. Honest no_match with reason and suggested_queries; drafts only if include_drafts=true and owned by the caller.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "all_projects": {
+            "default": false,
+            "type": "boolean"
+          },
+          "scopes": {
+            "minItems": 1,
+            "maxItems": 4,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "private",
+                "project",
+                "team",
+                "global"
+              ]
+            }
+          },
+          "statuses": {
+            "minItems": 1,
+            "maxItems": 4,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "draft",
+                "approved",
+                "deprecated",
+                "archived"
+              ]
+            }
+          },
+          "include_drafts": {
+            "default": false,
+            "type": "boolean"
+          },
+          "mode": {
+            "default": "default",
+            "type": "string",
+            "enum": [
+              "default",
+              "any",
+              "all"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "cwd": {
+            "type": "string",
+            "minLength": 1
+          },
+          "force_no_match": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "skill_test": {
+      "description": "Deterministic skill test: structure (trigger, >=1 step, >=1 check, why), concision (byte budget), freshness (needs_refresh) and trigger coverage against optional queries.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "query": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "queries": {
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "skill_report_outcome": {
+      "description": "Report a skill outcome (helped | not_helped | stale | passed | failed) with provenance (user_confirmed | agent_reported | inferred | ci) and optional evidence. Evidence is redacted; helped/passed with evidence refreshes steps/checks; stale opens refresh.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "helped",
+              "not_helped",
+              "stale",
+              "passed",
+              "failed"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "user_confirmed",
+              "agent_reported",
+              "inferred",
+              "ci"
+            ]
+          },
+          "evidence": {
+            "type": "string",
+            "maxLength": 20000
+          },
+          "session_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "host": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "skill_version": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "actor_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "actor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "client_request_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          }
+        },
+        "required": [
+          "id",
+          "outcome",
+          "source"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "skill_candidates": {
+      "description": "Offer or list reusable-flow skill candidates. Offers are persisted once per dedupe_key (idempotent); optional decision marks a candidate drafted/dismissed.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "cwd": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "offered",
+              "drafted",
+              "dismissed"
+            ]
+          },
+          "limit": {
+            "default": 20,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "dedupe_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 20000
+              },
+              {
+                "maxItems": 50,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 5000
+                }
+              },
+              {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              }
+            ]
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "drafted",
+              "dismissed"
+            ]
+          },
+          "client_request_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "skill_promote": {
+      "description": "Approve/promote a skill with gates: explicit human approval (approve=true) for project/team/global; private may auto-approve per settings; team/global also require >=3 distinct positive actors, weighted success >= 0.70, skill_test passed, clean privacy scan and no open conflicts.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "target_scope": {
+            "type": "string",
+            "enum": [
+              "private",
+              "project",
+              "team",
+              "global"
+            ]
+          },
+          "approve": {
+            "default": false,
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "client_request_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "skill_deprecate": {
+      "description": "Deprecate an approved skill (hidden from default assist/search; never deleted) or archive a deprecated skill with archive=true.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "archive": {
+            "default": false,
+            "type": "boolean"
+          },
+          "client_request_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "project_context_get": {
+      "description": "Get the approved project context bundle {goals, conventions, constraints, references} for a project, optionally with version history. Loaded by memory_assist within budget.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "cwd": {
+            "type": "string",
+            "minLength": 1
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "private",
+              "project",
+              "team",
+              "global"
+            ]
+          },
+          "history": {
+            "default": false,
+            "type": "boolean"
+          },
+          "history_limit": {
+            "default": 50,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "project_context_save": {
+      "description": "Create/update a versioned project context bundle (goals, conventions, constraints, references) within the configured byte budget. Shared scopes become draft until approved; privacy redaction applies.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "cwd": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "private",
+              "project",
+              "team",
+              "global"
+            ]
+          },
+          "goals": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 4000
+            }
+          },
+          "conventions": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 4000
+            }
+          },
+          "constraints": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 4000
+            }
+          },
+          "references": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 1000
+            }
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "expected_version": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "client_request_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "decision_evaluate": {
+      "description": "Evaluate approved IF/THEN decision rules for a situation (first match by priority wins; ties return ask). apply suggests steps/skill, ask stops and asks, refresh requires review. Every evaluation is journaled without sensitive content.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "situation": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "tags": {
+            "default": [],
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "cwd": {
+            "type": "string",
+            "minLength": 1
+          },
+          "session_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "situation"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "memory_judge": {
+      "description": "Judge a pending relation candidate (by judgment_id, relation_id or source_id+target_id): related|compatible|scoped|conflicts_with|supersedes|not_conflict with confidence/reason/evidence. not_conflict suppresses future candidates; confidence < 0.7 returns must_confirm guidance.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "judgment_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "relation_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "source_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "target_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "relation": {
+            "type": "string",
+            "enum": [
+              "related",
+              "compatible",
+              "scoped",
+              "conflicts_with",
+              "supersedes",
+              "not_conflict"
+            ]
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "evidence": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "client_request_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          }
+        },
+        "required": [
+          "relation",
+          "confidence"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "memory_compare": {
+      "description": "Explicitly compare two observations and record a judged relation with confidence/reason/evidence (creates the relation if none exists). Confidence < 0.7 requires asking the user.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "target_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "relation": {
+            "type": "string",
+            "enum": [
+              "related",
+              "compatible",
+              "scoped",
+              "conflicts_with",
+              "supersedes",
+              "not_conflict"
+            ]
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "evidence": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "client_request_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          }
+        },
+        "required": [
+          "source_id",
+          "target_id",
+          "relation",
+          "confidence"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "memory_consolidate": {
+      "description": "Admin: preview (confirm=false, no observation writes) or confirm (confirm=true + repeated args + fingerprint) a consolidation that supersedes source into target, merging tags and archiving source. Stale fingerprint/owner/revision returns a new preview and writes nothing; uncertain writes are never retried automatically. Audited.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "target_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 20000
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 4000000
+          },
+          "tags": {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "confirm": {
+            "default": false,
+            "type": "boolean"
+          },
+          "fingerprint": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128
+          },
+          "client_request_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          }
+        },
+        "required": [
+          "source_id",
+          "target_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "obsidian_export": {
+      "description": "Admin: idempotent one-way Markdown export into {vault}/memorium/ (frontmatter, wikilinks, project/session/topic/collection hubs, skill freshness). Never touches files outside the namespace, never exports private/prompts/secrets; cleans renamed/deleted managed notes with state; preserves human edits by default.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "vault_path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "cwd": {
+            "type": "string",
+            "minLength": 1
+          },
+          "graph_config": {
+            "default": "preserve",
+            "type": "string",
+            "enum": [
+              "preserve",
+              "force",
+              "skip"
+            ]
+          },
+          "on_human_edit": {
+            "default": "preserve",
+            "type": "string",
+            "enum": [
+              "preserve",
+              "force"
+            ]
+          },
+          "include_archived": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "vault_path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "obsidian_index": {
+      "description": "Admin: read-only vault indexer (include/exclude globs, max bytes/files) extracting frontmatter, headings and wikilinks with vault://path.md#anchor citations and hash+mtime incremental updates. Never writes to the vault.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "vault_path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "include_globs": {
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          "exclude_globs": {
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          "max_file_bytes": {
+            "type": "integer",
+            "minimum": 64,
+            "maximum": 10000000
+          },
+          "max_files": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "include_private": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "vault_path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "embeddings_status": {
+      "description": "Admin: report optional local embedding provider state (disabled by default), stored vectors, eligible observations and missing/stale vectors. Lexical FTS always remains available.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "cwd": {
+            "type": "string",
+            "minLength": 1
+          },
+          "all_projects": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "embeddings_reindex": {
+      "description": "Admin: build/refresh local embeddings for approved non-private observations (cashe by content hash+model) and remove orphans. Provider failure returns failed=true and lexical fallback remains active; private/prompts/secrets are never sent.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "cwd": {
+            "type": "string",
+            "minLength": 1
+          },
+          "all_projects": {
+            "default": false,
+            "type": "boolean"
+          },
+          "force": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "approval_list": {
+      "description": "Admin: list approval requests (observations and skills) for the authenticated workspace. Gate decisions are audited; promotion requires human approver/owner role.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "approved",
+              "rejected",
+              "cancelled"
+            ]
+          },
+          "entity_type": {
+            "type": "string",
+            "enum": [
+              "observation",
+              "skill"
+            ]
+          },
+          "entity_id": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "limit": {
+            "default": 100,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "approval_decide": {
+      "description": "Admin: approve or reject a pending approval request with a reason. Approving a skill re-checks promotion gates (skill_test, privacy, conflicts, evidence for team/global) and blocks if they fail. Every decision is appended to the hash-chained audit log.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "approve",
+              "reject"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "id",
+          "decision"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "privacy_review": {
+      "description": "Admin: list, scan or decide privacy reviews. Scan stores flags (secret kinds, PII kinds) and an always-redacted preview item by item; decisions redact/keep/suppress are audited. Secrets block hard and can never be kept.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "list",
+              "scan",
+              "decide"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "redacted",
+              "kept",
+              "suppressed"
+            ]
+          },
+          "entity_type": {
+            "type": "string",
+            "enum": [
+              "observation",
+              "skill"
+            ]
+          },
+          "entity_id": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "review_id": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "redact",
+              "keep",
+              "suppress"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "limit": {
+            "default": 100,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "memory_forget_subject": {
+      "description": "Admin: purges observations, skills, prompts and outcome evidence matching a subject identifier across the authenticated workspace. Subject text is never written to ledger/audit (only its hash).",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 200
+          },
+          "dry_run": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "subject"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "memory_health": {
+      "description": "Real health check: DB access, migrations/schema, SQLite integrity, foreign keys, FTS5, audit hash chain, a persisted ledger write probe and recent verified backup status. Never reports OK if persistence fails.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    "audit_log": {
+      "description": "Admin: read the append-only hash-chained audit log for the authenticated workspace and optionally verify the whole chain (prev_hash/hash/payload_hash/seq), detecting tampering.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "limit": {
+            "default": 50,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "after_seq": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "verify": {
+            "default": true,
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "team_metrics": {
+      "description": "Admin/metrics: aggregated team signals without content. Suppresses UTC days with fewer than metrics_min_active_actors (default 3) and withholds totals/weak topics whenever any day is suppressed.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 90
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "workspace_create": {
+      "description": "Admin/local: create a workspace with an owner actor/membership and a one-time bootstrap token (shown once) to exchange for a UI session. Audited.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 48
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "kind": {
+            "default": "team",
+            "type": "string",
+            "enum": [
+              "personal",
+              "team",
+              "org"
+            ]
+          },
+          "owner_key": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 80
+          },
+          "owner_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "bootstrap": {
+            "default": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "slug",
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "workspace_list": {
+      "description": "Admin: list workspaces visible to the authenticated identity with role and actor count.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    "workspace_update_settings": {
+      "description": "Admin(owner): update versioned workspace settings (auto-approval, global_sharing_enabled, transport policies, metrics thresholds, ranking). Audited by changed keys.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "overrides": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "overrides"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "workspace_bootstrap_token": {
+      "description": "Admin(owner): issue a new one-time bootstrap token (mboot_<prefix>_<secret>) for an owner/approver actor; shown once and audited.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "actor_key": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 80
+          },
+          "expires_minutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10080
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "token_create": {
+      "description": "Admin(owner): create an API token mrm_<prefix>_<secret> for an actor/role with optional scopes (profile, projects, scopes, tools) and expiration. Only scrypt hash+salt is stored; the secret is shown once; audited.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "actor_key": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 80
+          },
+          "actor_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "owner",
+              "approver",
+              "member",
+              "reader",
+              "metrics"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "expires_in_days": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 3650
+          },
+          "expires_at": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "scopes": {
+            "type": "object",
+            "properties": {
+              "profile": {
+                "type": "string",
+                "enum": [
+                  "core",
+                  "agent",
+                  "admin"
+                ]
+              },
+              "projects": {
+                "maxItems": 200,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                }
+              },
+              "scopes": {
+                "minItems": 1,
+                "maxItems": 4,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "private",
+                    "project",
+                    "team",
+                    "global"
+                  ]
+                }
+              },
+              "tools": {
+                "maxItems": 100,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "actor_key",
+          "role"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "token_list": {
+      "description": "Admin(owner): list API token metadata (prefix, actor, scopes, expiry, revocation, last_used_at). Never exposes hashes or secrets.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    "token_revoke": {
+      "description": "Admin(owner): revoke an API token by id/prefix, or by visible prefix. Revoked tokens return 401/403 afterwards; audited.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "token_id": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "prefix": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 16
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "membership_add": {
+      "description": "Admin(owner): add or update a membership (owner/approver/member/reader/metrics) for an actor key, creating the actor if needed. Audited.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "actor_key": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 80
+          },
+          "actor_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "owner",
+              "approver",
+              "member",
+              "reader",
+              "metrics"
+            ]
+          },
+          "actor_kind": {
+            "type": "string",
+            "enum": [
+              "user",
+              "agent",
+              "service"
+            ]
+          }
+        },
+        "required": [
+          "actor_key",
+          "role"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "membership_list": {
+      "description": "Admin(owner/approver): list workspace memberships with actor key, display name and role.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    "membership_remove": {
+      "description": "Admin(owner): remove a membership by actor id/key; the last owner cannot be removed. Audited.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "actor_id": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "actor_key": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 80
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

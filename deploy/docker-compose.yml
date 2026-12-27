@@ -1,0 +1,67 @@
+# Memorium selfhost: un nodo SQLite + volumen /data + reverse proxy opcional.
+# Uso:
+#   docker compose -f deploy/docker-compose.yml up -d --build
+#   docker compose -f deploy/docker-compose.yml exec memorium \
+#     cat /data/bootstrap-token   # token de un solo uso del primer arranque
+# TLS opcional (Caddy, perfil "tls"):
+#   MEMORIUM_DOMAIN=memorium.example.com docker compose -f deploy/docker-compose.yml --profile tls up -d
+services:
+  memorium:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: memorium:local
+    restart: unless-stopped
+    environment:
+      MEMORIUM_MODE: server
+      MEMORIUM_DATA_DIR: /data
+      # 0.0.0.0 dentro del contenedor es necesario para el puerto publicado y para
+      # Caddy; la exposición del host se limita en `ports` a 127.0.0.1.
+      MEMORIUM_HOST: 0.0.0.0
+      MEMORIUM_PORT: 8787
+      MEMORIUM_AUTO_BOOTSTRAP: "${MEMORIUM_AUTO_BOOTSTRAP:-1}"
+      MEMORIUM_COOKIE_SECURE: "${MEMORIUM_COOKIE_SECURE:-0}"
+      MEMORIUM_CORS_ORIGINS: "${MEMORIUM_CORS_ORIGINS:-}"
+      MEMORIUM_RATE_LIMIT_PER_MINUTE: "${MEMORIUM_RATE_LIMIT_PER_MINUTE:-240}"
+      MEMORIUM_BODY_LIMIT_BYTES: "${MEMORIUM_BODY_LIMIT_BYTES:-1048576}"
+      MEMORIUM_TRUST_PROXY: "${MEMORIUM_TRUST_PROXY:-0}"
+    volumes:
+      - memorium-data:/data
+    ports:
+      - "127.0.0.1:8787:8787"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        # Solo status=ok (persistencia/WAL y backup reciente verificados); degraded falla.
+        - "fetch('http://127.0.0.1:8787/health').then(async (r) => { if (!r.ok) process.exit(1); const b = await r.json(); if (b?.data?.status !== 'ok') process.exit(1); }).catch(() => process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    # El proceso no necesita root. El volumen nombrado hereda /data (node) del
+    # imagen; si montas un bind externo, aplica antes `chown -R 1000:1000 <dir>`.
+    user: "node"
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["tls"]
+    restart: unless-stopped
+    depends_on:
+      memorium:
+        condition: service_healthy
+    environment:
+      MEMORIUM_DOMAIN: "${MEMORIUM_DOMAIN:-localhost}"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  memorium-data:
+  caddy-data:
+  caddy-config:

@@ -1,0 +1,25 @@
+{
+  "format": "memorium.context.template",
+  "version": 1,
+  "name": "Service API",
+  "description": "Plantilla de contexto de proyecto para un servicio HTTP con base de datos relacional y despliegue selfhosted.",
+  "goals": [
+    "Exponer una API REST versionada con errores estructurados y contratos congelados.",
+    "Mantener la persistencia local como fuente de verdad antes de añadir servicios externos."
+  ],
+  "conventions": [
+    "Validación de entrada en la frontera y errores con código, mensaje y remedio.",
+    "Migraciones ascendentes con checksum y tests de preservación de datos.",
+    "Logs JSON sin contenido sensible; secretos solo por variables de entorno o fichero restringido."
+  ],
+  "constraints": [
+    "Sin dependencias de pago ni servicios externos obligatorios.",
+    "TLS terminado en un reverse proxy de confianza; bind a loopback por defecto.",
+    "Cambios de comportamiento cubiertos por test estrecho o eval determinista."
+  ],
+  "references": [
+    "docs/quickstart.md",
+    "docs/security-hardening.md",
+    "SECURITY.md"
+  ]
+}

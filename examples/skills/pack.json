@@ -1,0 +1,247 @@
+{
+  "format": "memorium.skills.pack",
+  "version": 1,
+  "description": "Paquete inicial curado de skills de ejemplo para Memorium. Se importan siempre como borradores (draft) y requieren revisión y aprobación explícita antes de usarse en team/global.",
+  "skills": [
+    {
+      "name": "Reproducir un bug antes de corregirlo",
+      "slug": "reproduce-bug-before-fix",
+      "summary": "Convertir un reporte de fallo en una reproducción mínima y determinista antes de tocar código.",
+      "trigger": "Un usuario reporta un fallo, un test falla de forma intermitente o el comportamiento observado no coincide con el esperado.",
+      "steps": [
+        "Escribe el comportamiento esperado y el observado en una frase cada uno.",
+        "Ejecuta el camino afectado con los datos mínimos del reporte (sin datos reales de usuarios) y guarda la salida exacta.",
+        "Reduce el caso hasta una entrada pequeña que siga fallando; si el fallo es intermitente, repítelo hasta acotar la condición de carrera o la dependencia externa.",
+        "Registra la reproducción como test o script temporal y confirma que falla antes de cambiar el código de producción.",
+        "Solo entonces aplica el arreglo y verifica que la reproducción pasa y que los tests vecinos siguen en verde."
+      ],
+      "checks": [
+        "Existe una reproducción mínima que falla sin el arreglo.",
+        "La reproducción pasa después del arreglo.",
+        "Los tests del módulo afectado siguen en verde.",
+        "La reproducción no contiene datos personales, tokens ni credenciales reales."
+      ],
+      "why": "Sin una reproducción determinista no se sabe si el arreglo ataca la causa o solo un síntoma, y no queda una barrera contra regresiones.",
+      "anti_patterns": [
+        "Parchear la línea donde aparece el error sin ejecutar el flujo completo.",
+        "Convertir un caso intermitente en test que se ignora para que la suite quede verde.",
+        "Reproducir con datos de producción copiados a mano."
+      ],
+      "references": [
+        "CONTRIBUTING.md",
+        "docs/quickstart.md"
+      ],
+      "tags": ["debugging", "tests", "calidad"],
+      "language": "es"
+    },
+    {
+      "name": "Triaje de test que falla en local",
+      "slug": "triage-failing-test",
+      "summary": "Separar fallo ambiental, regresión real y test frágil con un orden de comprobación barato.",
+      "trigger": "La suite local falla en un test que antes pasaba o que pasa en otra máquina.",
+      "steps": [
+        "Ejecuta solo el archivo de test fallido y anota el error completo, el comando y el entorno (Node, sistema operativo, ruta temporal).",
+        "Comprueba que el fallo se reproduce con el mismo comando dos veces seguidas para descartar intermitencia.",
+        "Si solo falla en un archivo/orden concreto, ejecuta el test aislado y el archivo completo para distinguir estado compartido de dependencia de orden.",
+        "Revisa los cambios recientes que tocan el módulo o el contrato que el test afirma; en Windows comprueba bloqueo de archivos o fin de línea.",
+        "Corrige la causa en el código o en el test (nunca desactivando la aserción sin explicar por qué)."
+      ],
+      "checks": [
+        "El archivo de test fallido pasa aislado y en la suite.",
+        "No se ha añadido .skip ni se ha relajado la aserción sin una razón documentada.",
+        "El fallo tiene una explicación reproducible en una frase."
+      ],
+      "why": "La mayoría de fallos locales se explican por estado compartido, entorno o una aserción desactualizada; aislarlos primero evita arreglos a ciegas.",
+      "anti_patterns": [
+        "Reintentar la suite completa hasta que pase.",
+        "Subir el timeout como primer remedio.",
+        "Cambiar el código de producción antes de saber si el test es frágil."
+      ],
+      "references": [
+        "docs/troubleshooting.md"
+      ],
+      "tags": ["tests", "debugging", "windows"],
+      "language": "es"
+    },
+    {
+      "name": "Validación local antes de integrar",
+      "slug": "verify-local-before-merge",
+      "summary": "Ejecutar la batería mínima de validación local antes de dar por terminado un cambio.",
+      "trigger": "Un cambio está listo para commit en una rama de desarrollo y se va a reportar como terminado.",
+      "steps": [
+        "Identifica el manifiesto (package.json) y los scripts de verificación del proyecto.",
+        "Ejecuta las comprobaciones estáticas que definen el proyecto (lint, typecheck) sobre el estado final.",
+        "Ejecuta los tests más estrechos que cubren el comportamiento cambiado y sus llamadores, y la suite del área afectada.",
+        "Si el cambio altera rendimiento, ejecuta la medición o el benchmark disponible y guarda el resultado.",
+        "Comprueba que no quedan artefactos temporales ni secretos en el diff."
+      ],
+      "checks": [
+        "lint y typecheck terminan sin errores.",
+        "Los tests del área afectada están en verde después del último cambio.",
+        "No hay archivos temporales ni credenciales en el diff."
+      ],
+      "why": "La validación local es la única compuerta cuando no hay CI remoto; ejecutarla después del último cambio evita reportar verde sobre código que ya no existe.",
+      "anti_patterns": [
+        "Ejecutar la suite antes de terminar los cambios.",
+        "Omitir typecheck porque Vitest transpila igualmente.",
+        "Afirmar que algo pasa sin haberlo ejecutado."
+      ],
+      "references": [
+        "CONTRIBUTING.md",
+        "CHANGELOG.md"
+      ],
+      "tags": ["proceso", "verificación", "local"],
+      "language": "es"
+    },
+    {
+      "name": "Compatibilidad de contrato MCP al añadir una tool",
+      "slug": "mcp-contract-compatibility",
+      "summary": "Añadir o cambiar una tool sin romper hosts con listas de herramientas cacheadas.",
+      "trigger": "Se va a añadir, renombrar o cambiar los campos de entrada de una tool MCP o de un perfil.",
+      "steps": [
+        "Localiza el esquema de la tool y el perfil (core/agent/admin) en packages/mcp y el snapshot normativo en docs/protocol/.",
+        "Decide si el cambio es aditivo (campo opcional nuevo, tool nueva en admin) o incompatible (renombrar, quitar, cambiar tipo o semántica).",
+        "Para cambios aditivos: mantén el perfil core en 8 o menos, añade tests de contrato y regenera el snapshot con el script del manifiesto.",
+        "Para cambios incompatibles: versiona el contrato (por ejemplo mcp-v1), conserva el snapshot anterior como referencia de compatibilidad y documenta la rotura.",
+        "Ejecuta los tests de contrato y la integración MCP real; recuerda documentar que el host debe reiniciarse tras actualizar tools."
+      ],
+      "checks": [
+        "El snapshot normativo coincide con el contrato generado.",
+        "Las tools y campos del contrato anterior siguen existiendo con el mismo esquema.",
+        "El perfil core no supera 8 tools y los tests de integración MCP pasan."
+      ],
+      "why": "Los hosts cachean la lista de tools; un cambio silencioso de esquema rompe llamadas existentes sin aviso. Un snapshot probado convierte el contrato en algo verificable.",
+      "anti_patterns": [
+        "Renombrar un campo en snake_case sin versión nueva de contrato.",
+        "Añadir tools de administración al perfil core por comodidad.",
+        "Regenerar el snapshot sin revisar el diff."
+      ],
+      "references": [
+        "docs/protocol/mcp-contract.md",
+        "docs/protocol/hosts.md"
+      ],
+      "tags": ["mcp", "contratos", "compatibilidad"],
+      "language": "es"
+    },
+    {
+      "name": "Migración ascendente de esquema SQLite",
+      "slug": "sqlite-upward-migration",
+      "summary": "Añadir una migración de esquema sin romper bases existentes ni checksums.",
+      "trigger": "Una funcionalidad necesita tablas, columnas o índices nuevos en la base SQLite de Memorium.",
+      "steps": [
+        "Crea una migración numerada nueva en el módulo de migraciones; no edites checksums de migraciones ya publicadas.",
+        "Escribe el DDL de forma idempotente y ascendente: ALTER TABLE ADD COLUMN o reconstrucción controlada, sin perder filas.",
+        "Actualiza tablas requeridas/de diagnóstico, la versión de esquema esperada y los chequeos de doctor/health.",
+        "Añade tests que abran una base con el esquema anterior, apliquen la migración y verifiquen integridad, FKs y datos conservados.",
+        "Documenta la migración en el CHANGELOG y en la guía de actualización/rollback."
+      ],
+      "checks": [
+        "Una base creada con el esquema anterior migra sin errores y conserva sus filas.",
+        "doctor y health reportan la nueva versión de esquema.",
+        "Los tests de checksum manipulado siguen detectando alteraciones."
+      ],
+      "why": "SQLite es la fuente de verdad local; una migración destructiva o no versionada puede perder memoria irrecuperable.",
+      "anti_patterns": [
+        "Modificar una migración existente en lugar de añadir una nueva.",
+        "Borrar y recrear tablas con datos de usuario.",
+        "Olvidar actualizar doctor/health y los tests de esquemas previos."
+      ],
+      "references": [
+        "packages/core/src/store/migrations.ts",
+        "docs/upgrade-rollback.md"
+      ],
+      "tags": ["sqlite", "migraciones", "datos"],
+      "language": "es"
+    },
+    {
+      "name": "Redactar secretos antes de persistir",
+      "slug": "redact-before-persist",
+      "summary": "Evitar que credenciales y bloques privados entren en memoria, logs, ledger o exports.",
+      "trigger": "Se va a guardar una observación, skill, evidencia de outcome o nota que puede contener credenciales, tokens o PII.",
+      "steps": [
+        "Sustituye valores reales por marcadores plausibles antes de guardar; no copies secretos al borrador.",
+        "Elimina o envuelve en etiquetas de bloque privado el contexto sensible que no debe salir del dispositivo.",
+        "Confía en la redacción del núcleo, pero verifica el resultado: si el escáner reporta secreto, no insistas con keep.",
+        "Si hay PII, usa la revisión de privacidad con previsualización redactada y decide redact o suppress con razón.",
+        "Comprueba que la consulta y el ledger solo dejan hashes, nunca el texto en claro."
+      ],
+      "checks": [
+        "La respuesta de guardado no muestra el secreto original ni en warnings ni en previews.",
+        "El ledger y el audit no contienen el valor en claro.",
+        "Si hay PII pendiente, existe una revisión de privacidad decidida antes de compartir."
+      ],
+      "why": "La privacidad es una frontera de transporte y de almacenamiento: una vez que un secreto se guarda o se exporta, filtrarlo es irreversible.",
+      "anti_patterns": [
+        "Guardar un token real para 'probarlo más tarde'.",
+        "Forzar keep en una revisión con secretos detectados.",
+        "Confiar en que un filtro de búsqueda ocultará el contenido."
+      ],
+      "references": [
+        "SECURITY.md",
+        "docs/security-hardening.md"
+      ],
+      "tags": ["privacidad", "seguridad", "redacción"],
+      "language": "es"
+    },
+    {
+      "name": "Handoff estructurado al cerrar sesión",
+      "slug": "structured-session-handoff",
+      "summary": "Cerrar una sesión de agente con un resumen útil y verificable para la siguiente sesión.",
+      "trigger": "Una sesión de trabajo relevante va a terminar, se compacta el contexto o hay que pasar el relevo a otro agente.",
+      "steps": [
+        "Resume el objetivo real, no la lista de mensajes.",
+        "Anota las decisiones e instrucciones que condicionan el trabajo futuro.",
+        "Enumera los descubrimientos verificados y los comandos o rutas relevantes.",
+        "Lista lo completado y los siguientes pasos concretos con los IDs o archivos que correspondan.",
+        "Finaliza la sesión con la tool de finalize para que el resumen quede persistido de forma atómica e idempotente."
+      ],
+      "checks": [
+        "El resumen contiene objetivo, instrucciones, hallazgos, completado y siguientes pasos.",
+        "El finalize devuelve un resumen persistido; reintentarlo no duplica la observación.",
+        "No se incluyen secretos, prompts completos ni volcados de transcripción."
+      ],
+      "why": "La memoria entre sesiones solo funciona si el relevo es breve, estructurado y persistido antes de que el contexto se pierda.",
+      "anti_patterns": [
+        "Guardar la transcripción completa de la conversación.",
+        "Escribir un resumen vago sin próximos pasos ni archivos.",
+        "Cerrar sesión sin resumen y reabrirla después con otro ID."
+      ],
+      "references": [
+        "docs/protocol/agent-protocol.md",
+        "docs/protocol/mcp-contract.md"
+      ],
+      "tags": ["sesiones", "handoff", "mcp"],
+      "language": "es"
+    },
+    {
+      "name": "Documentar una decisión técnica durable",
+      "slug": "document-technical-decision",
+      "summary": "Registrar una decisión técnica durable con contexto, alternativas y consecuencias.",
+      "trigger": "Se elige una arquitectura, una dependencia, un formato de contrato o un umbral que afectará a trabajo futuro.",
+      "steps": [
+        "Registra la decisión en la documentación de diseño o en el CHANGELOG del proyecto con contexto, fecha y alcance.",
+        "Escribe el contexto con hechos y restricciones confirmadas, separando lo medido de lo inferido.",
+        "Registra la decisión concreta, las alternativas consideradas y por qué se descartaron.",
+        "Anota consecuencias positivas, negativas, riesgos y condiciones que reabrirían la decisión.",
+        "Enlaza la decisión desde el CHANGELOG y la documentación operativa afectada."
+      ],
+      "checks": [
+        "La decisión documentada incluye contexto, decisión, alternativas y consecuencias.",
+        "Los enlaces relativos a la documentación resuelven a archivos existentes.",
+        "Las afirmaciones no verificadas están marcadas como inferencia o pendientes."
+      ],
+      "why": "Las decisiones que solo viven en el chat se pierden y se contradicen; documentarlas conserva el razonamiento y los criterios para revisarlas.",
+      "anti_patterns": [
+        "Escribir una justificación retrospectiva con afirmaciones no comprobadas.",
+        "Dejar decisiones de diseño solo en el mensaje de commit.",
+        "No fijar condiciones para revisar la decisión en el futuro."
+      ],
+      "references": [
+        "CONTRIBUTING.md",
+        "CHANGELOG.md"
+      ],
+      "tags": ["documentación", "decisiones", "calidad"],
+      "language": "es"
+    }
+  ]
+}

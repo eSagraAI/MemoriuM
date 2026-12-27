@@ -1,0 +1,34 @@
+{
+  "name": "memorium",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Memoria operativa local-first para agentes de IA",
+  "license": "MIT",
+  "packageManager": "pnpm@11.7.0",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "build": "pnpm --filter @memorium/core build && pnpm --filter @memorium/mcp build && pnpm --filter @memorium/api build && pnpm --filter @memorium/cli build",
+    "lint": "eslint .",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "pnpm build && vitest run",
+    "memorium": "node packages/cli/dist/index.js",
+    "contract:print": "pnpm --filter @memorium/mcp build && node packages/mcp/dist/contract-cli.js --write",
+    "contract:print:v1": "pnpm --filter @memorium/mcp build && node packages/mcp/dist/contract-cli.js --v1 --write",
+    "contract:openapi:print": "pnpm --filter @memorium/api build && node packages/api/dist/openapi-cli.js --write",
+    "check:links": "node scripts/check-links.mjs",
+    "audit:deps": "node scripts/audit-deps.mjs",
+    "release:check": "node scripts/release-check.mjs",
+    "release:pack": "node scripts/release-pack.mjs",
+    "docker:multiarch": "node scripts/docker-multiarch.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "eslint": "^10.17.0",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.77.0",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,11 @@
+# Reverse proxy de ejemplo (TLS automático de Caddy).
+# El servidor Memorium no termina TLS directamente: escucha en la red interna
+# y Caddy aporta HTTPS. Con MEMORIUM_COOKIE_SECURE=1 las cookies llevan Secure.
+{$MEMORIUM_DOMAIN:localhost} {
+	encode zstd gzip
+	reverse_proxy memorium:8787
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-X-Powered-By
+	}
+}

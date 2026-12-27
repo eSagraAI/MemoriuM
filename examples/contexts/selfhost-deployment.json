@@ -1,0 +1,26 @@
+{
+  "format": "memorium.context.template",
+  "version": 1,
+  "name": "Selfhost y operación",
+  "description": "Plantilla de contexto para el despliegue selfhosted de un equipo pequeño con backup y reverse proxy.",
+  "goals": [
+    "Operar un único nodo con base SQLite, backup cifrado verificado y healthcheck real.",
+    "Publicar la API y MCP solo a través de TLS (Caddy, Cloudflare Tunnel o Tailscale)."
+  ],
+  "conventions": [
+    "Configuración por variables de entorno documentadas; passphrases nunca en argv.",
+    "Backup fuera del directorio de datos y restore con el servicio detenido.",
+    "Cambios de despliegue con rollback documentado y smoke posterior."
+  ],
+  "constraints": [
+    "Sin SaaS, Postgres, Redis ni secretos en el repositorio.",
+    "Cookies Secure tras TLS y CSRF obligatorio en mutaciones con cookie.",
+    "Directorio de datos local (no NFS/SMB) con permisos 0700/0600."
+  ],
+  "references": [
+    "docs/selfhost.md",
+    "docs/backup-restore.md",
+    "docs/security-hardening.md",
+    "deploy/README.md"
+  ]
+}

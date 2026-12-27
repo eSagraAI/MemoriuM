@@ -1,0 +1,63 @@
+# Dependencias
+node_modules/
+.pnpm-store/
+
+# Build y cobertura
+dist/
+build/
+out/
+coverage/
+*.tsbuildinfo
+
+# Datos locales y bases de datos (nunca versionar)
+.memorium/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+data/
+
+# Secretos y configuración local
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+
+# Logs y temporales
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+tmp/
+.tmp/
+*.tmp
+
+# Editores
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Sistema operativo
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Python (utilidades locales)
+__pycache__/
+.pytest_cache/
+.venv/
+
+# Exportaciones y artefactos locales
+exports/
+backups/
+
+# Artefactos locales de release
+release-out/

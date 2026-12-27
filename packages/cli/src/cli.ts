@@ -1,0 +1,4390 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import {
+  assertLocalDataDir,
+  applyRepair,
+  applySyncMutation,
+  createBackup,
+  databasePathForDataDir,
+  DATABASE_FILENAME,
+  decryptExportEnvelope,
+  encryptExportPayload,
+  enqueueLocalMutationsForServer,
+  ensureNodeIdentity,
+  ensurePrivateDir,
+  ensurePrivateFile,
+  gitExportSync,
+  gitImportSync,
+  GovernanceService,
+  isEncryptedExportEnvelope,
+  listImportBatches,
+  listOfflineQueue,
+  listSyncConflicts,
+  MEMORIUM_VERSION,
+  MemoriumError,
+  MemoryService,
+  migrateEngram,
+  previewRepair,
+  processOfflineQueue,
+  resolveSettings,
+  resolveSyncConflict,
+  restoreBackup,
+  rollbackImportBatch,
+  syncStatus,
+  verifyGitSyncDirectory,
+  OBSERVATION_STATUSES,
+  OBSERVATION_TYPES,
+  ORIGINS,
+  resolveDataDir,
+  runDoctor,
+  SEARCH_MODES,
+  SCOPES,
+  SKILL_OUTCOME_SOURCES,
+  SKILL_OUTCOMES,
+  SKILL_STATUSES,
+  SqliteDatabase,
+  SqliteRepository,
+  resetStuckState,
+  stuckStateSummary,
+  toMemoriumError,
+  type ContextInput,
+  type DoctorReport,
+  type ExportInput,
+  type SyncMutation,
+  type GetObservationOptions,
+  type ObservationOrigin,
+  type ObservationStatus,
+  type ObservationType,
+  type ReviewInput,
+  type SaveObservationInput,
+  type Scope,
+  type SearchInput,
+  type SearchMode,
+  type TimelineInput,
+  type UpdateObservationInput,
+} from '@memorium/core';
+import { startMemoriumServer } from '@memorium/api';
+import {
+  HOOK_EVENTS,
+  isProfileName,
+  PROFILE_NAMES,
+  runHook,
+  runMcpStdio,
+  runSetup,
+  SETUP_HOSTS,
+} from '@memorium/mcp';
+import { createProcessIO, type CliIO } from './io.js';
+
+const CLI_ENTRY = fileURLToPath(new URL('./index.js', import.meta.url));
+
+type CliOption = {
+  type: 'string' | 'boolean';
+  short?: string;
+  multiple?: boolean;
+};
+type Values = Record<string, string | boolean | undefined>;
+type OptionMap = Record<string, CliOption>;
+
+const GLOBAL_OPTIONS: OptionMap = {
+  'data-dir': { type: 'string' },
+  json: { type: 'boolean' },
+  help: { type: 'boolean', short: 'h' },
+};
+
+const MAIN_HELP = `Memorium ${MEMORIUM_VERSION} — memoria operativa local-first para agentes
+
+Uso: memorium <comando> [opciones]
+
+Comandos:
+  init       Inicializa la base local, workspace y ajustes
+  doctor     Comprueba integridad, migraciones, FTS y PRAGMAs
+  save       Guarda una observación (redacta y trunca antes de almacenar)
+  search     Busca observaciones (FTS5 con acentos y modo mejores-completas-primero)
+  get        Obtiene una observación; --history muestra versiones paginadas
+  timeline   Lista observaciones recientes con filtros
+  context    Construye contexto acotado por presupuesto de bytes
+  update     Actualiza una observación (snapshot de versión previa)
+  delete     Soft delete por defecto; --hard borra definitivamente
+  pin        Fija localmente una observación
+  unpin      Desfija localmente una observación
+  review     Lista revisiones/borradores; --confirm/--approve/--archive actúan
+  export     Exporta JSON versionado (excluye private y prompts por defecto)
+  import     Importa un export JSON versionado de forma transaccional
+  project    Lista proyectos o añade alias (project alias <alias> --project <nombre>)
+  mcp        Sirve MCP stdio (perfiles core|agent|admin)
+  hook       Runner de hooks nativo: memorium hook <host> <evento> (JSON por stdin/stdout)
+  setup      Configuración MCP idempotente (claude-code, generic, codex, opencode, ...)
+  skill      Skills: create|update|get|search|test|outcome|candidates|promote|deprecate
+  ledger     Consulta el ledger append-only (activaciones, no_match, outcomes, aprobaciones)
+  settings   Muestra o actualiza ajustes versionados (fórmulas, umbrales, presupuestos)
+  serve      Servidor selfhost Fastify: REST /api/v1, MCP Streamable HTTP /mcp, UI y /health
+  backup     Snapshot consistente SQLite + archivo cifrado AES-256-GCM + manifest/checksum
+  restore    Valida y restaura un backup cifrado; aplica migraciones pendientes
+  workspace  Workspaces: create|list|bootstrap|settings
+  membership Memberships/RBAC: add|list|remove
+  token      Tokens API: create|list|revoke
+  approval   Cola de aprobaciones: list|decide
+  privacy    Revisiones de privacidad: list|scan|decide
+  forget-subject  Purga entidades relacionadas por identificador (hash en audit)
+  audit      Consulta/verifica la cadena de audit_log
+  health     Salud real: DB, migraciones, integridad, ledger, audit, backup
+  metrics    Métricas agregadas de equipo con supresión de días con <3 activos
+  project-context  Contextos de proyecto versionados: get|list|save|delete
+  decision   Reglas de decisión IF/THEN: create|update|rules|decide|evaluate|journal
+  judge      Juzga relaciones (related|compatible|scoped|conflicts_with|supersedes|not_conflict)
+  compare    Compara dos observaciones y registra una relación juzgada
+  conflicts  Lista candidatos y conflictos juzgados (not_conflict excluido)
+  consolidate  Consolida con previsualización + fingerprint + --confirm
+  embeddings Estado/reindexado de embeddings locales opt-in (off por defecto)
+  obsidian   Espejo Obsidian: export|index|search|writeback|status --vault <ruta>
+  stuck      Estado local de señales de atascado de hooks (sin telemetría)
+  sync       Sync Git por chunks y replicación servidor: init|export|import|pull|status|conflicts|resolve|queue|push|server-pull
+  migrate    Migrador Engram desde export JSON oficial: engram|rollback|batches
+  repair     Previsualización/aplicación de reparaciones seguras de sync (sin pérdida de contenido)
+
+Opciones globales:
+  --data-dir <ruta>   Directorio de datos (por defecto MEMORIUM_DATA_DIR o ~/.memorium)
+  --json              Salida JSON estructurada {ok,data,meta} / {ok:false,error}
+  -h, --help          Ayuda (también: memorium help [comando])
+  --version           Muestra la versión
+
+Ejemplos:
+  memorium init
+  memorium save --title "Política de reintentos" --content "..." --type decision --topic-key auth/retries --tags auth,retries
+  memorium search "reintentos" --project mi-proyecto
+  memorium get obs_... --history
+  memorium context --older-history --budget-bytes 8192
+  memorium export --project mi-proyecto --out export.json
+`;
+
+const COMMAND_HELP: Record<string, string> = {
+  init: `Uso: memorium init [--review-days tipo=dias,...] [--auto-approve true|false] [--data-dir ruta] [--json]
+
+Crea el directorio de datos, aplica migraciones y garantiza workspace/actor local.
+También actualiza ajustes si se pasan --review-days o --auto-approve.
+Tipos de revisión: ${OBSERVATION_TYPES.join(', ')}.
+Ejemplo: memorium init --review-days config=30,decision=90`,
+  doctor: `Uso: memorium doctor [--data-dir ruta] [--json]
+
+Comprueba esquema/migraciones (con checksum), integridad, claves foráneas, FTS5 y PRAGMAs.`,
+  save: `Uso: memorium save --title <título> --content <texto|-> [--type <tipo>] [--scope <ámbito>]
+       [--project <nombre>] [--topic-key familia/tema] [--tags a,b] [--origin <origen>]
+       [--language <código>] [--data-dir ruta] [--json]
+
+Valores por defecto: type=discovery, scope=project, origin=agent.
+El contenido se redacta (<private>, secretos de alta confianza) antes de truncar en UTF-8.`,
+  search: `Uso: memorium search <consulta> [--project <nombre> | --all-projects] [--scope <ámbito|all>]
+       [--type <tipo>] [--status <estado|all>] [--mode default|any|all] [--limit N]
+       [--data-dir ruta] [--json]`,
+  get: `Uso: memorium get <obs_id|prefijo> [--history [--limit N] [--cursor C]] [--include-deleted]
+       [--data-dir ruta] [--json]`,
+  timeline: `Uso: memorium timeline [--project <nombre> | --all-projects] [--scope <ámbito|all>] [--type <tipo>]
+       [--status <estado|all>] [--since <ISO>] [--until <ISO>] [--limit N] [--offset N]
+       [--data-dir ruta] [--json]`,
+  context: `Uso: memorium context [--project <nombre> | --all-projects] [--scope <ámbito|all>] [--type <tipo>]
+       [--budget-bytes N] [--compact] [--older-history] [--limit N] [--data-dir ruta] [--json]`,
+  update: `Uso: memorium update <obs_id|prefijo> [--title <título>] [--content <texto|->] [--type <tipo>]
+       [--scope <ámbito>] [--topic-key familia/tema | --clear-topic-key] [--tags a,b] [--reason <motivo>]
+       [--expected-revision N] [--data-dir ruta] [--json]`,
+  delete: `Uso: memorium delete <obs_id|prefijo> [--hard] [--data-dir ruta] [--json]`,
+  pin: `Uso: memorium pin <obs_id|prefijo> [--data-dir ruta] [--json]`,
+  unpin: `Uso: memorium unpin <obs_id|prefijo> [--data-dir ruta] [--json]`,
+  review: `Uso: memorium review [--project <nombre> | --all-projects] [--scope <ámbito|all>] [--limit N]
+       [--confirm <obs_id|prefijo>] [--approve <obs_id|prefijo>] [--archive <obs_id|prefijo>]
+       [--data-dir ruta] [--json]
+
+Sin acción lista observaciones vencidas (review_after) y borradores pendientes.
+--confirm reinicia review_after; --approve aprueba un borrador; --archive archiva. Nunca borra.`,
+  export: `Uso: memorium export [--out <archivo|->] [--project <nombre>] [--scope project|team|global|all]
+       [--include-prompts] [--include-drafts] [--include-archived] [--data-dir ruta] [--json]
+
+Por defecto excluye ámbito private, prompts, borradores y archivados. El JSON lleva schema_version y checksum.`,
+  import: `Uso: memorium import <archivo.json> [--data-dir ruta] [--json]
+
+Valida versión, checksum, esquema y referencias; escribe en una única transacción.`,
+  project: `Uso: memorium project [list] [--json]
+       memorium project alias <alias> --project <nombre> [--json]`,
+  mcp: `Uso: memorium mcp [--profile core|agent|admin] [--data-dir ruta]
+
+Servidor MCP stdio (JSON-RPC por stdin/stdout). El perfil se elige con --profile
+o MEMORIUM_PROFILE (por defecto agent). Perfiles: ${PROFILE_NAMES.join(', ')}.
+No escribe logs ni contenido en stdout; errores estructurados con code/message/remediation.
+Tras actualizar Memorium y cambiar la lista de tools, reinicia el host MCP.`,
+  hook: `Uso: memorium hook <host> <evento> [--data-dir ruta]
+
+Runner nativo de hooks: lee un objeto JSON por stdin y escribe JSON por stdout.
+Eventos: ${HOOK_EVENTS.join(', ')}. Sin jq/curl/shell; fail-open (código 0 siempre,
+continue=true) y nunca escribe contenido en logs. user-prompt solo captura si
+MEMORIUM_HOOK_CAPTURE_PROMPTS=1 (opt-in explícito).`,
+  skill: `Uso: memorium skill <subcomando> [opciones]
+  create --name <n> --trigger <t> --steps "a|b" --checks "c|d" --why <w> [--summary <s>] [--scope project|private|team|global] [--project <n>] [--tags a,b]
+  import <pack.json> [--project <n>] [--scope <ámbito>]
+  update <id|prefijo> [--name] [--summary] [--trigger] [--steps] [--checks] [--why] [--anti-patterns] [--references] [--tags] [--reason] [--expected-version N]
+  get <id|slug> [--history [--history-limit N]]
+  search [consulta] [--project <n> | --all-projects] [--scope <ámbito>] [--status <estado>] [--include-drafts] [--mode default|any|all] [--limit N] [--force-no-match]
+  test <id> [--query <q>] [--queries "a|b"]
+  outcome <id> <helped|not_helped|stale|passed|failed> --source <user_confirmed|agent_reported|inferred|ci> [--evidence <texto>] [--session <id>] [--host <host>] [--actor-key <k>]
+  candidates [--dedupe-key <k> --evidence <texto>] [--decision drafted|dismissed] [--status offered|drafted|dismissed] [--project <n>]
+  promote <id> [--scope project|team|global|private] [--approve] [--reason <motivo>]
+  deprecate <id> [--reason <motivo>] [--archive]
+  Las skills nacen en borrador; nunca aparecen en assist/search hasta aprobación explícita.
+  Argumentos --steps/--checks/--anti-patterns/--references aceptan JSON array o lista separada por | o saltos de línea.`,
+  ledger: `Uso: memorium ledger [--event-type <tipo>] [--entity-type <tipo>] [--entity-id <id>]
+       [--skill <skl_id>] [--query-hash <sha256>] [--limit N] [--data-dir ruta] [--json]
+
+Explica activaciones (skill_load), búsquedas/no_match, outcomes y aprobaciones sin contenido en claro.`,
+  settings: `Uso: memorium settings [--set '<json>'] [--data-dir ruta] [--json]
+
+Muestra los ajustes versionados o aplica un override validado (fórmulas, semividas, umbrales de no_match, promoción).`,
+  serve: `Uso: memorium serve [--host 127.0.0.1] [--port 8787] [--data-dir ruta] [--json]
+
+Inicia el servidor selfhost Fastify con REST /api/v1, MCP Streamable HTTP /mcp,
+UI mínima de login/sesión y /health. Variables: MEMORIUM_HOST, MEMORIUM_PORT,
+MEMORIUM_DATA_DIR, MEMORIUM_CORS_ORIGINS, MEMORIUM_BODY_LIMIT_BYTES,
+MEMORIUM_RATE_LIMIT_PER_MINUTE, MEMORIUM_COOKIE_SECURE (detrás de TLS),
+MEMORIUM_AUTO_BOOTSTRAP=0 para desactivar el bootstrap automático en primer arranque.
+En el primer arranque sin workspaces crea "default" (team) y escribe un token de
+bootstrap de un solo uso en <data-dir>/bootstrap-token (0600, nunca en logs).
+TLS: usa un reverse proxy (Caddy/Cloudflare Tunnel/Tailscale) delante; el bind
+por defecto es loopback 127.0.0.1.`,
+  backup: `Uso: memorium backup [--out <archivo>] [--passphrase-file <fichero>] [--passphrase-stdin] [--data-dir ruta] [--json]
+
+Snapshot consistente con la API de backup de SQLite (WAL) y lo cifra con AES-256-GCM
+(clave derivada con scrypt) en un archivo .mrmbk + <archivo>.manifest.json (checksums).
+La passphrase se toma de MEMORIUM_BACKUP_PASSPHRASE, MEMORIUM_BACKUP_PASSPHRASE_FILE,
+--passphrase-file o --passphrase-stdin; JAMÁS por argv. Permisos 0700/0600.`,
+  restore: `Uso: memorium restore <archivo.mrmbk> [--passphrase-file <fichero>] [--passphrase-stdin] [--data-dir ruta] [--json]
+
+Verifica checksum del archivo y manifest, descifra, valida integridad/migraciones,
+guarda la base actual como memorium.db.pre-restore-<ts> y restaura atómicamente.
+La passphrase se toma de env/fichero/stdin, nunca por argv.`,
+  workspace: `Uso: memorium workspace <create|list|bootstrap|settings> [opciones]
+  create --slug <slug> --name <nombre> [--kind personal|team|org] [--owner-key <k>] [--owner-name <n>] [--no-bootstrap]
+  list
+  bootstrap [--workspace <slug>] [--actor-key <k>] [--expires-minutes N]
+  settings --workspace <slug> --set '<json>'
+Crea workspaces, emite tokens de bootstrap de un solo uso o actualiza settings (owner).`,
+  membership: `Uso: memorium membership <add|list|remove> [opciones]
+  add --workspace <slug> --actor-key <k> --role owner|approver|member|reader|metrics [--actor-name <n>] [--actor-kind user|agent|service]
+  list [--workspace <slug>]
+  remove --workspace <slug> --actor-key <k> | --actor-id <id>`,
+  token: `Uso: memorium token <create|list|revoke> [opciones]
+  create --workspace <slug> --actor-key <k> --role <rol> [--actor-name <n>] [--label <l>] [--expires-days N] [--expires-at ISO] [--scopes '<json>']
+  list [--workspace <slug>]
+  revoke [--workspace <slug>] --id <tok_id|prefix> | --prefix <prefijo>
+El secreto mrm_<prefix>_<secret> se muestra UNA vez; en la base solo queda scrypt+sal.`,
+  approval: `Uso: memorium approval list [--workspace <slug>] [--status pending|approved|rejected|cancelled] [--entity-type observation|skill] [--entity-id <id>] [--limit N]
+       memorium approval decide <approval_id> --decision approve|reject [--reason <texto>] [--workspace <slug>]
+Toda decisión queda en audit_log; aprobar una skill re-evalúa sus gates.`,
+  privacy: `Uso: memorium privacy list [--workspace <slug>] [--status pending|redacted|kept|suppressed]
+       memorium privacy scan <observation|skill> <entity_id> [--workspace <slug>]
+       memorium privacy decide <review_id> --decision redact|keep|suppress [--reason <texto>] [--workspace <slug>]
+Previsualización siempre redactada ítem por ítem; secretos bloquean duro (keep prohibido).`,
+  'forget-subject': `Uso: memorium forget-subject <subject> [--dry-run] [--workspace <slug>] [--data-dir ruta] [--json]
+
+Purga observaciones, skills, prompts y evidencia de outcomes que contengan el sujeto.
+El sujeto nunca se guarda en audit/ledger (solo su hash).`,
+  audit: `Uso: memorium audit [--workspace <slug>] [--limit N] [--after-seq N] [--no-verify] [--data-dir ruta] [--json]
+
+Lista el audit_log del workspace y verifica la cadena prev_hash/hash/payload_hash/seq.`,
+  health: `Uso: memorium health [--workspace <slug>] [--data-dir ruta] [--json]
+
+Salud real: DB accesible, migraciones, esquema, integridad, FKs, FTS5, cadena de audit,
+sonda persistente de escritura en ledger y estado del backup reciente (degradado si falta).`,
+  metrics: `Uso: memorium metrics [--days N] [--workspace <slug>] [--data-dir ruta] [--json]
+
+Métricas agregadas de equipo: días UTC con <3 actores activos se suprimen sin cifras;
+si hay días suprimidos se anulan totales y temas débiles. Nunca devuelve contenido.`,
+  'project-context': `Uso: memorium project-context <get|list|save|import|delete> [opciones]
+  import <plantilla.json> --project <n> [--name <n>] [--scope <ámbito>]
+  get [--project <n>] [--scope project|team|global|private] [--history] [--history-limit N]
+  list [--project <n>] [--all-projects]
+  save --project <n> [--name <n>] [--scope ...] [--goals "a|b"] [--conventions ...] [--constraints ...] [--references ...] [--reason <r>] [--expected-version N]
+  delete <ctx_id> [--reason <r>]
+Presupuesto por defecto 4 KiB (project_context_max_bytes). En ámbito compartido nace draft hasta aprobación.`,
+  decision: `Uso: memorium decision <subcomando> [opciones]
+  create --if <situación> --then <acción> --action apply|ask|refresh [--priority N] [--if-tags a,b] [--project <n>] [--skill <id>] [--reason <r>]
+  update <rul_id> [--if] [--then] [--action] [--priority] [--if-tags] [--skill] [--reason]
+  rules [--project <n> | --all-projects] [--status draft|approved|deprecated] [--limit N]
+  decide <rul_id> approve|deprecate [--reason <r>]  (o approve/deprecate como subcomando)
+  evaluate <situación> [--tags a,b] [--project <n>]
+  journal [--rule <id>] [--limit N]
+Solo se evalúan reglas aprobadas; primera por prioridad gana, empate -> ask; cada evaluación queda en decision_journal.`,
+  judge: `Uso: memorium judge [<judgment_id>] --relation <tipo> --confidence 0..1 [--relation-id <rel_id>] [--source <obs_id> --target <obs_id>] [--reason <r>] [--evidence <e>]
+       memorium judge compare <source> <target> --relation <tipo> --confidence 0..1 [--reason] [--evidence]
+Tipos: related, compatible, scoped, conflicts_with, supersedes, not_conflict.
+Confianza < 0.7 devuelve must_confirm; not_conflict suprime futuros candidatos.`,
+  compare: `Uso: memorium compare <source_id> <target_id> --relation <tipo> --confidence 0..1 [--reason <r>] [--evidence <e>]`,
+  conflicts: `Uso: memorium conflicts [--project <n> | --all-projects] [--include-not-conflict] [--limit N]`,
+  consolidate: `Uso: memorium consolidate <source_id> <target_id> [--title <t>] [--content <texto|->] [--tags a,b] [--reason <r>] [--json]
+       memorium consolidate <source_id> <target_id> ... --confirm --fingerprint <fp>
+Sin --confirm solo previsualiza (no escribe). Confirmar exige repetir argumentos y fingerprint; si cambia el fingerprint, owner o revisión, devuelve nueva previsualización y no escribe. auditado.`,
+  embeddings: `Uso: memorium embeddings <status|reindex> [--project <n> | --all-projects] [--force] [--json]
+Proveedor local opt-in por ajustes: embedding_provider=none|ollama|openai-compatible, embedding_base_url, embedding_model. Desactivado por defecto; fallback léxico siempre operativo.`,
+  obsidian: `Uso: memorium obsidian export --vault <ruta> [--project <n>] [--graph-config preserve|force|skip] [--on-human-edit preserve|force] [--include-archived]
+       memorium obsidian index --vault <ruta> [--include-globs ...] [--exclude-globs ...] [--max-file-bytes N] [--max-files N] [--include-private]
+       memorium obsidian search <consulta> [--limit N]
+       memorium obsidian writeback --vault <ruta> --note <ruta_nota> [--reason <r>]
+       memorium obsidian status [--vault <ruta>]
+Solo escribe dentro de {vault}/memorium/; nunca toca archivos fuera del namespace ni exporta private/prompts/secretos.`,
+  stuck: `Uso: memorium stuck [status|reset] [--data-dir ruta] [--json]
+Muestra o limpia el estado local de señales de atascado del hook stuck-signal. Sin telemetría remota.`,
+  setup: `Uso: memorium setup [host] [--profile core|agent|admin] [--data-dir ruta]
+       [--target-dir ruta] [--print] [--json]
+
+Hosts: ${SETUP_HOSTS.join(', ')}. Escribe la configuración MCP nativa del host de forma
+idempotente en --target-dir (por defecto cwd): .mcp.json (generic/claude-code), .codex/config.toml
+(TOML), opencode.json, .cursor/mcp.json, .gemini/settings.json o .windsurf/mcp_config.json.
+"claude-code" añade además hooks SessionStart/PreCompact/SessionEnd/UserPromptSubmit/PostToolUse/SubagentStop.
+Muestra plan/diff de cambios; si hay conflictos no modifica ningún archivo y lo reporta.
+--print muestra el plan y el snippet sin escribir.`,
+  sync: `Uso: memorium sync init [--dir .memorium-sync] [--data-dir ruta] [--json]
+       memorium sync export [--dir .memorium-sync] [--include-prompts] [--json]
+       memorium sync import [--dir .memorium-sync] [--json]      (alias: pull)
+       memorium sync status [--dir .memorium-sync] [--verify] [--json]
+       memorium sync conflicts [--status open] [--json]
+       memorium sync resolve <conflict-id> --keep-local|--take-remote|--dismiss [--json]
+       memorium sync queue [list|enqueue] [--target server] [--status pending] [--json]
+       memorium sync push --url <url> [--token-file <f>] [--include-prompts] [--json]
+       memorium sync server-pull --url <url> [--token-file <f>] [--since N] [--limit N] [--json]
+
+Git: chunks inmutables chunks/<hash>.jsonl.gz + manifest.json append-only. Exporta solo
+project/team aprobados no privados; --include-prompts exige política de workspace y audita.
+Import valida hash/gzip/esquema, aplica por seq, es idempotente y registra conflictos.
+Servidor: la cola offline persiste mutaciones (reintentos con backoff, orden por entidad)
+y push/pull usan POST /api/v1/sync/push y GET /api/v1/sync/pull con server_seq y tombstones.
+El token se lee de MEMORIUM_HTTP_TOKEN o --token-file, jamás de argv.`,
+  migrate: `Uso: memorium migrate engram <engram-export.json> [--shadow] [--apply --confirm]
+       [--shadow-dir <dir>] [--include-prompts] [--include-private] [--workspace <slug>] [--data-dir ruta] [--json]
+       memorium migrate rollback <batch-id> [--data-dir ruta] [--json]
+       memorium migrate batches [--workspace <slug>] [--limit N] [--data-dir ruta] [--json]
+
+Consume solo el export JSON oficial de Engram (versiones 0.1.0/0.2.0), nunca su SQLite interno.
+Por defecto ejecuta en sombra sobre una base temporal y no toca la instalación real. --apply
+exige --confirm; prompts y privados se excluyen por defecto (opt-in auditado). Rollback elimina
+las entidades insertadas por el batch conservando Engram y los proyectos/actores previos intactos.`,
+  repair: `Uso: memorium repair [--dry-run|--confirm] [--data-dir ruta] [--json]
+
+Previsualiza (por defecto) o aplica (--confirm) reparaciones seguras de sync: reencolar filas
+offline fallidas/retry sin borrar contenido y limpiar estado rejected de chunks inmutables para
+reimportar. No resuelve conflictos ni borra observaciones; queda auditado.`,
+};
+
+function parseCliArgs(args: string[], options: OptionMap = {}): { values: Values; positionals: string[] } {
+  try {
+    const parsed = parseArgs({
+      args,
+      options: { ...GLOBAL_OPTIONS, ...options },
+      allowPositionals: true,
+      strict: true,
+    });
+    return {
+      values: parsed.values as Values,
+      positionals: parsed.positionals,
+    };
+  } catch {
+    throw new MemoriumError(
+      'invalid_argument',
+      'Invalid CLI arguments.',
+      'Run "memorium --help" or "memorium <comando> --help" to see valid options.',
+    );
+  }
+}
+
+function stringValue(values: Values, name: string): string | undefined {
+  const value = values[name];
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') {
+    throw new MemoriumError(
+      'invalid_argument',
+      `Option --${name} requires a string value.`,
+      'Run "memorium <comando> --help" to see valid options.',
+    );
+  }
+  return value;
+}
+
+function boolValue(values: Values, name: string): boolean {
+  return values[name] === true;
+}
+
+function intValue(values: Values, name: string): number | undefined {
+  const raw = stringValue(values, name);
+  if (raw === undefined) return undefined;
+  if (!/^-?\d+$/.test(raw)) {
+    throw new MemoriumError(
+      'invalid_argument',
+      `Option --${name} must be an integer.`,
+      'Provide a whole number.',
+    );
+  }
+  return Number(raw);
+}
+
+function listValue(raw: string | undefined): string[] | undefined {
+  if (raw === undefined) return undefined;
+  return raw
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+}
+
+function scopeFromOption(raw: string | undefined): Scope | undefined {
+  if (raw === undefined) return undefined;
+  if (!(SCOPES as readonly string[]).includes(raw)) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'Invalid scope option.',
+      'Use one of: private, project, team, global.',
+    );
+  }
+  return raw as Scope;
+}
+
+function scopesFromOption(raw: string | undefined): Scope[] | undefined {
+  if (raw === undefined || raw === 'all') return undefined;
+  const scope = scopeFromOption(raw);
+  return scope ? [scope] : undefined;
+}
+
+function exportScopeFromOption(raw: string | undefined): Scope | 'all' | undefined {
+  if (raw === undefined || raw === 'all') return raw;
+  return scopeFromOption(raw);
+}
+
+function statusesFromOption(raw: string | undefined): ObservationStatus[] | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === 'all') return ['draft', 'approved', 'archived'];
+  if (!(OBSERVATION_STATUSES as readonly string[]).includes(raw)) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'Invalid status option.',
+      'Use one of: draft, approved, archived, all.',
+    );
+  }
+  return [raw as ObservationStatus];
+}
+
+function typeFromOption(raw: string | undefined): ObservationType | undefined {
+  if (raw === undefined) return undefined;
+  if (!(OBSERVATION_TYPES as readonly string[]).includes(raw)) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'Invalid observation type option.',
+      `Use one of: ${OBSERVATION_TYPES.join(', ')}.`,
+    );
+  }
+  return raw as ObservationType;
+}
+
+function originFromOption(raw: string | undefined): ObservationOrigin | undefined {
+  if (raw === undefined) return undefined;
+  if (!(ORIGINS as readonly string[]).includes(raw)) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'Invalid origin option.',
+      `Use one of: ${ORIGINS.join(', ')}.`,
+    );
+  }
+  return raw as ObservationOrigin;
+}
+
+function modeFromOption(raw: string | undefined): SearchMode | undefined {
+  if (raw === undefined) return undefined;
+  if (!(SEARCH_MODES as readonly string[]).includes(raw)) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'Invalid search mode option.',
+      'Use one of: default, any, all.',
+    );
+  }
+  return raw as SearchMode;
+}
+
+function dataDirFrom(values: Values, io: CliIO): string {
+  const dataDir = resolveDataDir({
+    dataDir: stringValue(values, 'data-dir'),
+    env: io.env,
+  });
+  assertLocalDataDir(dataDir);
+  return dataDir;
+}
+
+function showHelp(io: CliIO, command?: string): number {
+  if (command) {
+    const text = COMMAND_HELP[command];
+    if (!text) {
+      throw new MemoriumError(
+        'invalid_argument',
+        'Unknown command.',
+        'Run "memorium --help" to list available commands.',
+      );
+    }
+    io.stdout(`${text}\n`);
+    return 0;
+  }
+  io.stdout(MAIN_HELP);
+  return 0;
+}
+
+function notInitializedError(): MemoriumError {
+  return new MemoriumError(
+    'not_found',
+    'Database has not been initialized.',
+    'Run "memorium init" first.',
+    { database: DATABASE_FILENAME },
+  );
+}
+
+function okOutput(data: unknown, meta: Record<string, unknown> = {}): string {
+  return `${JSON.stringify({ ok: true, data, meta }, null, 2)}\n`;
+}
+
+const OUTCOME_LABEL: Record<string, string> = {
+  created: 'creada',
+  updated: 'actualizada',
+  deduplicated: 'duplicada (sin insertar)',
+};
+
+const STATUS_LABEL: Record<ObservationStatus, string> = {
+  draft: 'borrador',
+  approved: 'aprobada',
+  archived: 'archivada',
+};
+
+const SCOPE_LABEL: Record<Scope, string> = {
+  private: 'privado',
+  project: 'proyecto',
+  team: 'equipo',
+  global: 'global',
+};
+
+const FRESHNESS_LABEL: Record<string, string> = {
+  fresh: 'fresca',
+  needs_review: 'necesita revisión',
+};
+
+const DOCTOR_CHECK_LABEL: Record<string, string> = {
+  migrations: 'migraciones',
+  schema: 'esquema',
+  integrity: 'integridad',
+  foreign_keys: 'claves foráneas',
+  fts: 'FTS5',
+  pragmas: 'PRAGMAs',
+  workspace: 'workspace/actor',
+};
+
+function formatDoctor(report: DoctorReport): string {
+  const lines: string[] = [];
+  lines.push(`sano: ${report.healthy ? 'sí' : 'no'}`);
+  lines.push(`esquema: v${report.schema_version}`);
+  for (const check of report.checks) {
+    const label = DOCTOR_CHECK_LABEL[check.id] ?? check.id;
+    lines.push(`[${check.ok ? 'ok' : 'fallo'}] ${label}: ${check.detail}`);
+  }
+  const counts = report.counts;
+  lines.push(
+    `recuentos: observaciones=${counts.observations ?? 0} versiones=${counts.observation_versions ?? 0} proyectos=${counts.projects ?? 0} etiquetas=${counts.tags ?? 0} prompts=${counts.prompts ?? 0} ledger=${counts.ledger_events ?? 0}`,
+  );
+  return `${lines.join('\n')}\n`;
+}
+
+function parseReviewDaysOverrides(raw: string): Record<string, number | null> {
+  const result: Record<string, number | null> = {};
+  for (const part of raw.split(',')) {
+    const piece = part.trim();
+    if (!piece) continue;
+    const eq = piece.indexOf('=');
+    if (eq <= 0 || eq === piece.length - 1) {
+      throw new MemoriumError(
+        'invalid_argument',
+        'Invalid format in --review-days.',
+        'Use comma-separated pairs tipo=dias, e.g. --review-days config=30,decision=90,learning=null.',
+      );
+    }
+    const type = piece.slice(0, eq).trim();
+    const value = piece.slice(eq + 1).trim();
+    if (!(OBSERVATION_TYPES as readonly string[]).includes(type)) {
+      throw new MemoriumError(
+        'invalid_argument',
+        'Unknown observation type in --review-days.',
+        `Use types: ${OBSERVATION_TYPES.join(', ')}.`,
+      );
+    }
+    if (['null', 'none', 'off'].includes(value.toLowerCase())) {
+      result[type] = null;
+    } else if (/^\d+$/.test(value) && Number(value) > 0) {
+      result[type] = Number(value);
+    } else {
+      throw new MemoriumError(
+        'invalid_argument',
+        'Invalid review window in --review-days.',
+        'Use a positive number of days or null (e.g. config=30,learning=null).',
+      );
+    }
+  }
+  if (Object.keys(result).length === 0) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'No review windows were provided to --review-days.',
+      'Use comma-separated pairs tipo=dias, e.g. --review-days config=30.',
+    );
+  }
+  return result;
+}
+
+function resolveIdArg(service: MemoryService, raw: string | undefined): string {
+  if (!raw || raw.trim().length === 0) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'Missing observation id.',
+      'Pass a full obs_<ULID> identifier or a unique prefix.',
+    );
+  }
+  return service.resolveObservationId(raw);
+}
+
+function cmdInit(args: string[], io: CliIO): number {
+  const { values, positionals } = parseCliArgs(args, {
+    'review-days': { type: 'string' },
+    'auto-approve': { type: 'string' },
+  });
+  if (boolValue(values, 'help')) return showHelp(io, 'init');
+  if (positionals.length > 0) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'Unexpected positional argument for init.',
+      'Run "memorium init --help".',
+    );
+  }
+  const json = boolValue(values, 'json');
+  const dataDir = dataDirFrom(values, io);
+  fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  try {
+    fs.chmodSync(dataDir, 0o700);
+  } catch {
+    // Windows and some filesystems ignore POSIX mode bits.
+  }
+  const dbPath = databasePathForDataDir(dataDir);
+  const db = new SqliteDatabase(dbPath);
+  try {
+    const repo = new SqliteRepository(db);
+    const service = new MemoryService({ repository: repo, cwd: io.cwd, env: io.env });
+    const overrides: Record<string, unknown> = {};
+    const reviewDays = stringValue(values, 'review-days');
+    if (reviewDays !== undefined) {
+      overrides.review_windows_days = parseReviewDaysOverrides(reviewDays);
+    }
+    const autoApprove = stringValue(values, 'auto-approve');
+    if (autoApprove !== undefined) {
+      if (autoApprove !== 'true' && autoApprove !== 'false') {
+        throw new MemoriumError(
+          'invalid_argument',
+          'Option --auto-approve must be true or false.',
+          'Use --auto-approve true or --auto-approve false.',
+        );
+      }
+      overrides.auto_approve_local = autoApprove === 'true';
+    }
+    if (Object.keys(overrides).length > 0) {
+      service.updateSettings(overrides);
+    }
+    const result = service.init();
+    try {
+      fs.chmodSync(dbPath, 0o600);
+    } catch {
+      // Ignore on platforms without POSIX permissions.
+    }
+    if (json) {
+      io.stdout(okOutput(result, { workspace_id: result.workspace_id }));
+    } else {
+      io.stdout(
+        [
+          `Memorium inicializado en ${dataDir}`,
+          `  workspace: ${result.workspace_slug} (${result.workspace_id})`,
+          `  actor: ${result.actor_id}`,
+          `  esquema: v${result.schema_version}`,
+          `  auto_approve_local: ${result.settings.auto_approve_local}`,
+          `  ventanas de revisión (días): ${JSON.stringify(result.settings.review_windows_days)}`,
+          '',
+        ].join('\n'),
+      );
+    }
+    return 0;
+  } finally {
+    db.close();
+  }
+}
+
+function cmdDoctor(args: string[], io: CliIO): number {
+  const { values, positionals } = parseCliArgs(args);
+  if (boolValue(values, 'help')) return showHelp(io, 'doctor');
+  if (positionals.length > 0) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'Unexpected positional argument for doctor.',
+      'Run "memorium doctor --help".',
+    );
+  }
+  const json = boolValue(values, 'json');
+  const dataDir = dataDirFrom(values, io);
+  const report = runDoctor(dataDir, { cwd: io.cwd });
+  if (json) {
+    const envelope: Record<string, unknown> = {
+      ok: report.healthy,
+      data: report,
+      meta: { healthy: report.healthy },
+    };
+    if (!report.healthy) {
+      envelope.error = {
+        code: 'unavailable',
+        message: 'One or more doctor checks failed.',
+        remediation: 'Review the checks array and fix the reported issues.',
+        details: {},
+      };
+    }
+    io.stdout(`${JSON.stringify(envelope, null, 2)}\n`);
+  } else {
+    io.stdout(formatDoctor(report));
+  }
+  return report.healthy ? 0 : 1;
+}
+
+async function cmdSave(args: string[], io: CliIO): Promise<number> {
+  const { values, positionals } = parseCliArgs(args, {
+    title: { type: 'string' },
+    content: { type: 'string' },
+    type: { type: 'string' },
+    scope: { type: 'string' },
+    origin: { type: 'string' },
+    project: { type: 'string' },
+    'topic-key': { type: 'string' },
+    tags: { type: 'string' },
+    language: { type: 'string' },
+  });
+  if (boolValue(values, 'help')) return showHelp(io, 'save');
+  if (positionals.length > 0) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'Unexpected positional argument for save.',
+      'Use --title and --content; run "memorium save --help".',
+    );
+  }
+  const json = boolValue(values, 'json');
+  const title = stringValue(values, 'title');
+  if (title === undefined) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'Missing --title.',
+      'Run "memorium save --title <título> --content <texto|->".',
+    );
+  }
+  const contentRaw = stringValue(values, 'content');
+  if (contentRaw === undefined) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'Missing --content.',
+      'Pass --content "<texto>" or --content - to read from stdin.',
+    );
+  }
+  const content = contentRaw === '-' ? io.readStdin() : contentRaw;
+  const scopeRaw = stringValue(values, 'scope');
+  const scope = scopeFromOption(scopeRaw);
+  const typeOption = typeFromOption(stringValue(values, 'type'));
+  const origin = originFromOption(stringValue(values, 'origin'));
+  const dataDir = dataDirFrom(values, io);
+  const dbPath = databasePathForDataDir(dataDir);
+  if (!fs.existsSync(dbPath)) throw notInitializedError();
+  const db = new SqliteDatabase(dbPath);
+  try {
+    const repo = new SqliteRepository(db);
+    const service = new MemoryService({ repository: repo, cwd: io.cwd, env: io.env });
+    const input: SaveObservationInput = { title, content };
+    if (typeOption !== undefined) input.type = typeOption;
+    if (scope !== undefined) input.scope = scope;
+    if (origin !== undefined) input.origin = origin;
+    const topicKey = stringValue(values, 'topic-key');
+    if (topicKey !== undefined) input.topicKey = topicKey;
+    const tags = listValue(stringValue(values, 'tags'));
+    if (tags !== undefined) input.tags = tags;
+    const project = stringValue(values, 'project');
+    if (project !== undefined) input.project = project;
+    const language = stringValue(values, 'language');
+    if (language !== undefined) input.language = language;
+    const result = await service.saveAsync(input);
+    if (json) {
+      io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+    } else {
+      const lines: string[] = [];
+      lines.push(
+        `Observación ${result.observation.id} ${OUTCOME_LABEL[result.outcome] ?? result.outcome} en proyecto "${result.observation.project}".`,
+      );
+      lines.push(
+        `  tipo: ${result.observation.type} · ámbito: ${SCOPE_LABEL[result.observation.scope]} · estado: ${STATUS_LABEL[result.observation.status]}`,
+      );
+      lines.push(
+        `  revisiones de contenido: ${result.observation.revision_count} · duplicados: ${result.observation.duplicate_count}`,
+      );
+      if (result.previous_revision !== null) {
+        lines.push(`  versión previa guardada: revisión ${result.previous_revision}`);
+      }
+      if (result.duplicate_of !== null) {
+        lines.push(`  duplicada de: ${result.duplicate_of}`);
+      }
+      const redactions = result.capture.redaction;
+      if (redactions.private_tags_removed > 0 || redactions.secrets_redacted > 0) {
+        lines.push(
+          `  redacción: ${redactions.private_tags_removed} etiqueta(s) privada(s), ${redactions.secrets_redacted} secreto(s)`,
+        );
+      }
+      const truncation = result.capture.truncation;
+      if (truncation.title.truncated || truncation.content.truncated) {
+        lines.push('  truncado seguro UTF-8 aplicado (metadatos guardados)');
+      }
+      lines.push('');
+      io.stdout(lines.join('\n'));
+    }
+    return 0;
+  } finally {
+    db.close();
+  }
+}
+
+async function cmdSearch(args: string[], io: CliIO): Promise<number> {
+  const { values, positionals } = parseCliArgs(args, {
+    project: { type: 'string' },
+    'all-projects': { type: 'boolean' },
+    scope: { type: 'string' },
+    type: { type: 'string' },
+    status: { type: 'string' },
+    mode: { type: 'string' },
+    limit: { type: 'string' },
+  });
+  if (boolValue(values, 'help')) return showHelp(io, 'search');
+  const json = boolValue(values, 'json');
+  const query = positionals.join(' ').trim();
+  if (!query) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'Missing search query.',
+      'Run "memorium search \\"términos\\" --project <nombre>".',
+    );
+  }
+  const dataDir = dataDirFrom(values, io);
+  const dbPath = databasePathForDataDir(dataDir);
+  if (!fs.existsSync(dbPath)) throw notInitializedError();
+  const db = new SqliteDatabase(dbPath);
+  try {
+    const repo = new SqliteRepository(db);
+    const service = new MemoryService({ repository: repo, cwd: io.cwd, env: io.env });
+    const input: SearchInput = {
+      query,
+      allProjects: boolValue(values, 'all-projects'),
+    };
+    const project = stringValue(values, 'project');
+    if (project !== undefined) input.project = project;
+    const scopes = scopesFromOption(stringValue(values, 'scope'));
+    if (scopes !== undefined) input.scopes = scopes;
+    const type = typeFromOption(stringValue(values, 'type'));
+    if (type !== undefined) input.type = type;
+    const statuses = statusesFromOption(stringValue(values, 'status'));
+    if (statuses !== undefined) input.statuses = statuses;
+    const mode = modeFromOption(stringValue(values, 'mode'));
+    if (mode !== undefined) input.mode = mode;
+    const limit = intValue(values, 'limit');
+    if (limit !== undefined) input.limit = limit;
+    const result = await service.searchAsync(input);
+    if (json) {
+      io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+    } else {
+      const lines: string[] = [];
+      lines.push(
+        `Resultados: ${result.count} (modo: ${result.mode}, proyecto: ${result.project ?? 'todos'})`,
+      );
+      if (result.no_match) {
+        lines.push('Sin resultados (no_match).');
+      } else {
+        for (const item of result.results) {
+          lines.push(
+            `- [${item.id}] [${item.match === 'complete' ? 'completa' : 'parcial'}] (${item.type}/${SCOPE_LABEL[item.scope]}/${STATUS_LABEL[item.status]}, ${FRESHNESS_LABEL[item.freshness_state] ?? item.freshness_state}${item.pinned ? ', fijada' : ''}) ${item.title} — ${item.snippet}`,
+          );
+        }
+      }
+      for (const warning of result.warnings) {
+        if (warning.code === 'partial_matches') {
+          lines.push('Aviso: algunas coincidencias son parciales; usa --mode all para exigir todos los términos.');
+        } else if (warning.code === 'no_searchable_terms') {
+          lines.push('Aviso: la consulta no contiene letras ni números.');
+        }
+      }
+      lines.push('');
+      io.stdout(lines.join('\n'));
+    }
+    return 0;
+  } finally {
+    db.close();
+  }
+}
+
+function cmdGet(args: string[], io: CliIO): number {
+  const { values, positionals } = parseCliArgs(args, {
+    history: { type: 'boolean' },
+    limit: { type: 'string' },
+    cursor: { type: 'string' },
+    'include-deleted': { type: 'boolean' },
+  });
+  if (boolValue(values, 'help')) return showHelp(io, 'get');
+  if (positionals.length !== 1) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'get requires exactly one observation id or prefix.',
+      'Run "memorium get <obs_id|prefijo> [--history]".',
+    );
+  }
+  const json = boolValue(values, 'json');
+  const dataDir = dataDirFrom(values, io);
+  const dbPath = databasePathForDataDir(dataDir);
+  if (!fs.existsSync(dbPath)) throw notInitializedError();
+  const db = new SqliteDatabase(dbPath);
+  try {
+    const repo = new SqliteRepository(db);
+    const service = new MemoryService({ repository: repo, cwd: io.cwd, env: io.env });
+    const id = resolveIdArg(service, positionals[0]);
+    const options: GetObservationOptions = {
+      history: boolValue(values, 'history'),
+      includeDeleted: boolValue(values, 'include-deleted'),
+    };
+    const limit = intValue(values, 'limit');
+    if (limit !== undefined) options.historyLimit = limit;
+    const cursor = stringValue(values, 'cursor');
+    if (cursor !== undefined) options.historyCursor = cursor;
+    const result = service.getObservation(id, options);
+    if (json) {
+      io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+    } else {
+      const obs = result.observation;
+      const lines: string[] = [];
+      lines.push(`Observación ${obs.id}`);
+      lines.push(`Proyecto: ${obs.project} · Tipo: ${obs.type} · Ámbito: ${SCOPE_LABEL[obs.scope]} · Estado: ${STATUS_LABEL[obs.status]}`);
+      lines.push(`Título: ${obs.title}`);
+      if (obs.topic_key) lines.push(`topic_key: ${obs.topic_key}`);
+      if (obs.tags.length > 0) lines.push(`Etiquetas: ${obs.tags.join(', ')}`);
+      lines.push(
+        `Frescura: ${FRESHNESS_LABEL[obs.freshness_state] ?? obs.freshness_state} · Revisar después: ${obs.review_after ?? 'sin ventana'} · Confirmada: ${obs.last_confirmed_at}`,
+      );
+      lines.push(
+        `Creada: ${obs.created_at} · Actualizada: ${obs.updated_at} · Revisiones de contenido: ${obs.revision_count} · Duplicados: ${obs.duplicate_count} · Fijada: ${obs.pinned ? 'sí' : 'no'}`,
+      );
+      if (obs.deleted_at) lines.push(`Eliminada (soft): ${obs.deleted_at}`);
+      lines.push('---');
+      lines.push(obs.content);
+      if (result.history) {
+        lines.push('');
+        lines.push(
+          `Historial: ${result.history.count} de ${result.history.total} versiones (límite ${result.history.limit}${result.history.next_cursor ? `, siguiente cursor: ${result.history.next_cursor}` : ''})`,
+        );
+        for (const version of result.history.versions) {
+          lines.push(
+            `- revisión ${version.revision} · ${version.created_at} · motivo: ${version.change_reason ?? '—'}`,
+          );
+          lines.push(`  título: ${version.title}`);
+          lines.push(`  contenido: ${version.content}`);
+        }
+      }
+      lines.push('');
+      io.stdout(lines.join('\n'));
+    }
+    return 0;
+  } finally {
+    db.close();
+  }
+}
+
+function cmdTimeline(args: string[], io: CliIO): number {
+  const { values, positionals } = parseCliArgs(args, {
+    project: { type: 'string' },
+    'all-projects': { type: 'boolean' },
+    scope: { type: 'string' },
+    type: { type: 'string' },
+    status: { type: 'string' },
+    since: { type: 'string' },
+    until: { type: 'string' },
+    limit: { type: 'string' },
+    offset: { type: 'string' },
+  });
+  if (boolValue(values, 'help')) return showHelp(io, 'timeline');
+  if (positionals.length > 0) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'timeline does not accept positional arguments.',
+      'Run "memorium timeline --help".',
+    );
+  }
+  const json = boolValue(values, 'json');
+  const dataDir = dataDirFrom(values, io);
+  const dbPath = databasePathForDataDir(dataDir);
+  if (!fs.existsSync(dbPath)) throw notInitializedError();
+  const db = new SqliteDatabase(dbPath);
+  try {
+    const repo = new SqliteRepository(db);
+    const service = new MemoryService({ repository: repo, cwd: io.cwd, env: io.env });
+    const input: TimelineInput = {
+      allProjects: boolValue(values, 'all-projects'),
+    };
+    const project = stringValue(values, 'project');
+    if (project !== undefined) input.project = project;
+    const scopes = scopesFromOption(stringValue(values, 'scope'));
+    if (scopes !== undefined) input.scopes = scopes;
+    const type = typeFromOption(stringValue(values, 'type'));
+    if (type !== undefined) input.type = type;
+    const statuses = statusesFromOption(stringValue(values, 'status'));
+    if (statuses !== undefined) input.statuses = statuses;
+    const since = stringValue(values, 'since');
+    if (since !== undefined) input.since = since;
+    const until = stringValue(values, 'until');
+    if (until !== undefined) input.until = until;
+    const limit = intValue(values, 'limit');
+    if (limit !== undefined) input.limit = limit;
+    const offset = intValue(values, 'offset');
+    if (offset !== undefined) input.offset = offset;
+    const result = service.timeline(input);
+    if (json) {
+      io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+    } else {
+      const lines: string[] = [];
+      lines.push(`Línea de tiempo (proyecto: ${result.project ?? 'todos'}, ${result.count} resultados)`);
+      if (result.observations.length === 0) lines.push('Sin observaciones.');
+      for (const item of result.observations) {
+        lines.push(
+          `- ${item.updated_at} [${item.id}] (${item.type}/${SCOPE_LABEL[item.scope]}/${STATUS_LABEL[item.status]}${item.pinned ? ', fijada' : ''}) ${item.title} — ${item.snippet}`,
+        );
+      }
+      lines.push('');
+      io.stdout(lines.join('\n'));
+    }
+    return 0;
+  } finally {
+    db.close();
+  }
+}
+
+function cmdContext(args: string[], io: CliIO): number {
+  const { values, positionals } = parseCliArgs(args, {
+    project: { type: 'string' },
+    'all-projects': { type: 'boolean' },
+    scope: { type: 'string' },
+    type: { type: 'string' },
+    'budget-bytes': { type: 'string' },
+    compact: { type: 'boolean' },
+    'older-history': { type: 'boolean' },
+    limit: { type: 'string' },
+  });
+  if (boolValue(values, 'help')) return showHelp(io, 'context');
+  if (positionals.length > 0) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'context does not accept positional arguments.',
+      'Run "memorium context --help".',
+    );
+  }
+  const json = boolValue(values, 'json');
+  const dataDir = dataDirFrom(values, io);
+  const dbPath = databasePathForDataDir(dataDir);
+  if (!fs.existsSync(dbPath)) throw notInitializedError();
+  const db = new SqliteDatabase(dbPath);
+  try {
+    const repo = new SqliteRepository(db);
+    const service = new MemoryService({ repository: repo, cwd: io.cwd, env: io.env });
+    const input: ContextInput = {
+      allProjects: boolValue(values, 'all-projects'),
+      compact: boolValue(values, 'compact'),
+      olderHistory: boolValue(values, 'older-history'),
+    };
+    const project = stringValue(values, 'project');
+    if (project !== undefined) input.project = project;
+    const scopes = scopesFromOption(stringValue(values, 'scope'));
+    if (scopes !== undefined) input.scopes = scopes;
+    const type = typeFromOption(stringValue(values, 'type'));
+    if (type !== undefined) input.type = type;
+    const budget = intValue(values, 'budget-bytes');
+    if (budget !== undefined) input.budgetBytes = budget;
+    const limit = intValue(values, 'limit');
+    if (limit !== undefined) input.limit = limit;
+    const result = service.context(input);
+    if (json) {
+      io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+    } else {
+      io.stdout(result.text);
+    }
+    return 0;
+  } finally {
+    db.close();
+  }
+}
+
+function cmdUpdate(args: string[], io: CliIO): number {
+  const { values, positionals } = parseCliArgs(args, {
+    title: { type: 'string' },
+    content: { type: 'string' },
+    type: { type: 'string' },
+    scope: { type: 'string' },
+    'topic-key': { type: 'string' },
+    'clear-topic-key': { type: 'boolean' },
+    tags: { type: 'string' },
+    reason: { type: 'string' },
+    'expected-revision': { type: 'string' },
+  });
+  if (boolValue(values, 'help')) return showHelp(io, 'update');
+  if (positionals.length !== 1) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'update requires exactly one observation id or prefix.',
+      'Run "memorium update <obs_id|prefijo> [options]".',
+    );
+  }
+  const json = boolValue(values, 'json');
+  const dataDir = dataDirFrom(values, io);
+  const dbPath = databasePathForDataDir(dataDir);
+  if (!fs.existsSync(dbPath)) throw notInitializedError();
+  const db = new SqliteDatabase(dbPath);
+  try {
+    const repo = new SqliteRepository(db);
+    const service = new MemoryService({ repository: repo, cwd: io.cwd, env: io.env });
+    const id = resolveIdArg(service, positionals[0]);
+    const input: UpdateObservationInput = {};
+    const title = stringValue(values, 'title');
+    if (title !== undefined) input.title = title;
+    const contentRaw = stringValue(values, 'content');
+    if (contentRaw !== undefined) input.content = contentRaw === '-' ? io.readStdin() : contentRaw;
+    const type = typeFromOption(stringValue(values, 'type'));
+    if (type !== undefined) input.type = type;
+    const scopeRaw = stringValue(values, 'scope');
+    const scope = scopeFromOption(scopeRaw);
+    if (scope !== undefined) input.scope = scope;
+    const topicKey = stringValue(values, 'topic-key');
+    if (topicKey !== undefined) input.topicKey = topicKey;
+    if (boolValue(values, 'clear-topic-key')) {
+      if (topicKey !== undefined) {
+        throw new MemoriumError(
+          'invalid_argument',
+          'Use either --topic-key or --clear-topic-key, not both.',
+          'Choose one option.',
+        );
+      }
+      input.topicKey = null;
+    }
+    const tagsRaw = stringValue(values, 'tags');
+    if (tagsRaw !== undefined) input.tags = listValue(tagsRaw) ?? [];
+    const reason = stringValue(values, 'reason');
+    if (reason !== undefined) input.reason = reason;
+    const expectedRevision = intValue(values, 'expected-revision');
+    if (expectedRevision !== undefined) input.expectedRevision = expectedRevision;
+    const result = service.updateObservation(id, input);
+    if (json) {
+      io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+    } else {
+      const lines: string[] = [];
+      lines.push(`Observación ${result.observation.id} actualizada.`);
+      lines.push(
+        `  revisiones de contenido: ${result.observation.revision_count} · estado: ${STATUS_LABEL[result.observation.status]} · ámbito: ${SCOPE_LABEL[result.observation.scope]}`,
+      );
+      if (result.previous_revision !== null) {
+        lines.push(`  versión previa guardada: revisión ${result.previous_revision}`);
+      }
+      lines.push('');
+      io.stdout(lines.join('\n'));
+    }
+    return 0;
+  } finally {
+    db.close();
+  }
+}
+
+function cmdDelete(args: string[], io: CliIO): number {
+  const { values, positionals } = parseCliArgs(args, {
+    hard: { type: 'boolean' },
+  });
+  if (boolValue(values, 'help')) return showHelp(io, 'delete');
+  if (positionals.length !== 1) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'delete requires exactly one observation id or prefix.',
+      'Run "memorium delete <obs_id|prefijo> [--hard]".',
+    );
+  }
+  const json = boolValue(values, 'json');
+  const dataDir = dataDirFrom(values, io);
+  const dbPath = databasePathForDataDir(dataDir);
+  if (!fs.existsSync(dbPath)) throw notInitializedError();
+  const db = new SqliteDatabase(dbPath);
+  try {
+    const repo = new SqliteRepository(db);
+    const service = new MemoryService({ repository: repo, cwd: io.cwd, env: io.env });
+    const id = resolveIdArg(service, positionals[0]);
+    const result = service.deleteObservation(id, { hard: boolValue(values, 'hard') });
+    if (json) {
+      io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+    } else {
+      io.stdout(
+        `Observación ${result.id} eliminada (${result.hard ? 'definitiva' : 'soft'}).\n`,
+      );
+    }
+    return 0;
+  } finally {
+    db.close();
+  }
+}
+
+function cmdPin(args: string[], io: CliIO, pinned: boolean): number {
+  const command = pinned ? 'pin' : 'unpin';
+  const { values, positionals } = parseCliArgs(args);
+  if (boolValue(values, 'help')) return showHelp(io, command);
+  if (positionals.length !== 1) {
+    throw new MemoriumError(
+      'invalid_argument',
+      `${command} requires exactly one observation id or prefix.`,
+      `Run "memorium ${command} <obs_id|prefijo>".`,
+    );
+  }
+  const json = boolValue(values, 'json');
+  const dataDir = dataDirFrom(values, io);
+  const dbPath = databasePathForDataDir(dataDir);
+  if (!fs.existsSync(dbPath)) throw notInitializedError();
+  const db = new SqliteDatabase(dbPath);
+  try {
+    const repo = new SqliteRepository(db);
+    const service = new MemoryService({ repository: repo, cwd: io.cwd, env: io.env });
+    const id = resolveIdArg(service, positionals[0]);
+    const result = service.pinObservation(id, { pinned });
+    if (json) {
+      io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+    } else {
+      io.stdout(
+        pinned
+          ? `Observación ${result.observation.id} fijada localmente.\n`
+          : `Observación ${result.observation.id} desfijada localmente.\n`,
+      );
+    }
+    return 0;
+  } finally {
+    db.close();
+  }
+}
+
+function cmdReview(args: string[], io: CliIO): number {
+  const { values, positionals } = parseCliArgs(args, {
+    project: { type: 'string' },
+    'all-projects': { type: 'boolean' },
+    scope: { type: 'string' },
+    limit: { type: 'string' },
+    confirm: { type: 'string' },
+    approve: { type: 'string' },
+    archive: { type: 'string' },
+  });
+  if (boolValue(values, 'help')) return showHelp(io, 'review');
+  if (positionals.length > 0) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'review does not accept positional arguments.',
+      'Use --confirm/--approve/--archive <id> or run "memorium review --help".',
+    );
+  }
+  const json = boolValue(values, 'json');
+  const dataDir = dataDirFrom(values, io);
+  const dbPath = databasePathForDataDir(dataDir);
+  if (!fs.existsSync(dbPath)) throw notInitializedError();
+  const db = new SqliteDatabase(dbPath);
+  try {
+    const repo = new SqliteRepository(db);
+    const service = new MemoryService({ repository: repo, cwd: io.cwd, env: io.env });
+    const input: ReviewInput = {
+      allProjects: boolValue(values, 'all-projects'),
+    };
+    const project = stringValue(values, 'project');
+    if (project !== undefined) input.project = project;
+    const scopes = scopesFromOption(stringValue(values, 'scope'));
+    if (scopes !== undefined) input.scopes = scopes;
+    const limit = intValue(values, 'limit');
+    if (limit !== undefined) input.limit = limit;
+    const confirm = stringValue(values, 'confirm');
+    if (confirm !== undefined) input.confirm = resolveIdArg(service, confirm);
+    const approve = stringValue(values, 'approve');
+    if (approve !== undefined) input.approve = resolveIdArg(service, approve);
+    const archive = stringValue(values, 'archive');
+    if (archive !== undefined) input.archive = resolveIdArg(service, archive);
+    const result = service.review(input);
+    if (json) {
+      io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+    } else if (result.action === 'list') {
+      const lines: string[] = [];
+      lines.push(`Revisión (proyecto: ${result.project ?? 'todos'})`);
+      lines.push(`Pendientes por frescura: ${result.counts.due}`);
+      if (result.due.length === 0) lines.push('  Ninguna.');
+      for (const item of result.due) {
+        lines.push(
+          `  - [${item.id}] (${item.type}/${SCOPE_LABEL[item.scope]}) ${item.title} · revisar después: ${item.review_after ?? 'sin ventana'}`,
+        );
+      }
+      lines.push(`Borradores pendientes de aprobación: ${result.counts.drafts}`);
+      if (result.drafts.length === 0) lines.push('  Ninguno.');
+      for (const item of result.drafts) {
+        lines.push(
+          `  - [${item.id}] (${item.type}/${SCOPE_LABEL[item.scope]}) ${item.title}`,
+        );
+      }
+      lines.push('');
+      io.stdout(lines.join('\n'));
+    } else {
+      const actionLabel =
+        result.action === 'confirm'
+          ? 'revisión confirmada'
+          : result.action === 'approve'
+            ? 'aprobada'
+            : 'archivada';
+      io.stdout(
+        `Observación ${result.observation.id}: ${actionLabel} (estado: ${STATUS_LABEL[result.observation.status]}).\n`,
+      );
+    }
+    return 0;
+  } finally {
+    db.close();
+  }
+}
+
+function passphraseForExport(values: Values, io: CliIO): string {
+  const explicitFile = stringValue(values, 'passphrase-file');
+  if (explicitFile !== undefined) {
+    const resolved = path.resolve(io.cwd, explicitFile);
+    if (!fs.existsSync(resolved)) {
+      throw new MemoriumError(
+        'invalid_argument',
+        'Passphrase file not found.',
+        'Check the --passphrase-file path; passphrases are never accepted in argv.',
+      );
+    }
+    const text = fs.readFileSync(resolved, 'utf8').trim();
+    if (text.length > 0) return text;
+  }
+  const envPass = io.env.MEMORIUM_EXPORT_PASSPHRASE ?? io.env.MEMORIUM_BACKUP_PASSPHRASE;
+  if (envPass && envPass.length > 0) return envPass;
+  const envFile = io.env.MEMORIUM_EXPORT_PASSPHRASE_FILE ?? io.env.MEMORIUM_BACKUP_PASSPHRASE_FILE;
+  if (envFile && envFile.length > 0 && fs.existsSync(envFile)) {
+    const text = fs.readFileSync(envFile, 'utf8').trim();
+    if (text.length > 0) return text;
+  }
+  if (boolValue(values, 'passphrase-stdin')) {
+    const text = io.readStdin().trim();
+    if (text.length > 0) return text;
+  }
+  throw new MemoriumError(
+    'invalid_argument',
+    'Export passphrase is missing.',
+    'Use MEMORIUM_EXPORT_PASSPHRASE, --passphrase-file <fichero> or --passphrase-stdin. Never pass it in argv.',
+  );
+}
+
+function cmdExport(args: string[], io: CliIO): number {
+  const { values, positionals } = parseCliArgs(args, {
+    out: { type: 'string' },
+    project: { type: 'string' },
+    scope: { type: 'string' },
+    'include-prompts': { type: 'boolean' },
+    'include-drafts': { type: 'boolean' },
+    'include-archived': { type: 'boolean' },
+    encrypt: { type: 'boolean' },
+    'passphrase-file': { type: 'string' },
+    'passphrase-stdin': { type: 'boolean' },
+  });
+  if (boolValue(values, 'help')) return showHelp(io, 'export');
+  if (positionals.length > 0) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'export does not accept positional arguments.',
+      'Run "memorium export --help".',
+    );
+  }
+  const json = boolValue(values, 'json');
+  const dataDir = dataDirFrom(values, io);
+  const dbPath = databasePathForDataDir(dataDir);
+  if (!fs.existsSync(dbPath)) throw notInitializedError();
+  const db = new SqliteDatabase(dbPath);
+  try {
+    const repo = new SqliteRepository(db);
+    const service = new MemoryService({ repository: repo, cwd: io.cwd, env: io.env });
+    const input: ExportInput = {
+      includePrompts: boolValue(values, 'include-prompts'),
+      includeDrafts: boolValue(values, 'include-drafts'),
+      includeArchived: boolValue(values, 'include-archived'),
+    };
+    const project = stringValue(values, 'project');
+    if (project !== undefined) input.project = project;
+    const scope = exportScopeFromOption(stringValue(values, 'scope'));
+    if (scope !== undefined) input.scope = scope;
+    const payload = service.exportData(input);
+    const encrypted = boolValue(values, 'encrypt');
+    const outputPayload = encrypted
+      ? encryptExportPayload(payload, passphraseForExport(values, io))
+      : payload;
+    const outRaw = stringValue(values, 'out');
+    if (outRaw === undefined || outRaw === '-') {
+      io.stdout(`${JSON.stringify(outputPayload, null, 2)}\n`);
+      return 0;
+    }
+    const outPath = path.resolve(io.cwd, outRaw);
+    try {
+      fs.writeFileSync(outPath, `${JSON.stringify(outputPayload, null, 2)}\n`, {
+        encoding: 'utf8',
+        mode: 0o600,
+      });
+      try {
+        fs.chmodSync(outPath, 0o600);
+      } catch {
+        // Ignore on platforms without POSIX permissions.
+      }
+    } catch {
+      throw new MemoriumError(
+        'export_failed',
+        'Could not write export file.',
+        'Check that the output path exists and is writable.',
+      );
+    }
+    const summary = {
+      out: outRaw,
+      counts: payload.counts,
+      checksum: payload.checksum,
+      schema_version: payload.schema_version,
+      encrypted,
+    };
+    if (json) {
+      io.stdout(okOutput(summary, { workspace_id: service.workspaceId }));
+    } else {
+      io.stdout(
+        [
+          `Exportación escrita en ${outRaw} (schema_version ${payload.schema_version}, checksum ${payload.checksum.slice(0, 15)}…${encrypted ? ', cifrado AES-256-GCM+scrypt' : ''}).`,
+          `  observaciones=${payload.counts.observations} versiones=${payload.counts.observation_versions} proyectos=${payload.counts.projects} etiquetas=${payload.counts.tags} prompts=${payload.counts.prompts} relaciones=${payload.counts.relations} skills=${payload.counts.skills} contextos=${payload.counts.project_contexts} reglas=${payload.counts.decision_rules}`,
+          '',
+        ].join('\n'),
+      );
+    }
+    return 0;
+  } finally {
+    db.close();
+  }
+}
+
+function cmdImport(args: string[], io: CliIO): number {
+  const { values, positionals } = parseCliArgs(args, {
+    'passphrase-file': { type: 'string' },
+    'passphrase-stdin': { type: 'boolean' },
+  });
+  if (boolValue(values, 'help')) return showHelp(io, 'import');
+  if (positionals.length !== 1) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'import requires exactly one export file path.',
+      'Run "memorium import <archivo.json>".',
+    );
+  }
+  const json = boolValue(values, 'json');
+  const dataDir = dataDirFrom(values, io);
+  const dbPath = databasePathForDataDir(dataDir);
+  if (!fs.existsSync(dbPath)) throw notInitializedError();
+  const filePath = path.resolve(io.cwd, positionals[0] ?? '');
+  let parsed: unknown;
+  try {
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile()) {
+      throw new Error('not a file');
+    }
+    if (stat.size > 256 * 1024 * 1024) {
+      throw new MemoriumError(
+        'import_failed',
+        'Import file is too large.',
+        'Exports larger than 256 MiB are not supported.',
+      );
+    }
+    const raw = fs.readFileSync(filePath, 'utf8');
+    parsed = JSON.parse(raw) as unknown;
+    if (isEncryptedExportEnvelope(parsed)) {
+      parsed = decryptExportEnvelope(parsed, passphraseForExport(values, io));
+    }
+  } catch (error) {
+    if (error instanceof MemoriumError) throw error;
+    throw new MemoriumError(
+      'import_failed',
+      'Import file could not be read or is not valid JSON.',
+      'Provide an existing JSON file produced by "memorium export".',
+    );
+  }
+  const db = new SqliteDatabase(dbPath);
+  try {
+    const repo = new SqliteRepository(db);
+    const service = new MemoryService({ repository: repo, cwd: io.cwd, env: io.env });
+    const result = service.importData(parsed);
+    if (json) {
+      io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+    } else {
+      io.stdout(
+        [
+          `Importación completada en workspace "${result.workspace}" (schema_version origen ${result.source_schema_version}). Checksum verificado.`,
+          `  observaciones=${result.counts.observations} versiones=${result.counts.observation_versions} proyectos=${result.counts.projects} actores=${result.counts.actors} etiquetas=${result.counts.tags} relaciones=${result.counts.relations} prompts=${result.counts.prompts} skills=${result.counts.skills} contextos=${result.counts.project_contexts} reglas=${result.counts.decision_rules}`,
+          '',
+        ].join('\n'),
+      );
+    }
+    return 0;
+  } finally {
+    db.close();
+  }
+}
+
+function withCliService<T>(values: Values, io: CliIO, fn: (service: MemoryService) => T): T {
+  const dataDir = dataDirFrom(values, io);
+  const dbPath = databasePathForDataDir(dataDir);
+  if (!fs.existsSync(dbPath)) throw notInitializedError();
+  const db = new SqliteDatabase(dbPath);
+  try {
+    const repo = new SqliteRepository(db);
+    const service = new MemoryService({ repository: repo, cwd: io.cwd, env: io.env });
+    return fn(service);
+  } finally {
+    db.close();
+  }
+}
+
+async function withCliServiceAsync<T>(
+  values: Values,
+  io: CliIO,
+  fn: (service: MemoryService) => Promise<T>,
+): Promise<T> {
+  const dataDir = dataDirFrom(values, io);
+  const dbPath = databasePathForDataDir(dataDir);
+  if (!fs.existsSync(dbPath)) throw notInitializedError();
+  const db = new SqliteDatabase(dbPath);
+  try {
+    const repo = new SqliteRepository(db);
+    const service = new MemoryService({ repository: repo, cwd: io.cwd, env: io.env });
+    return await fn(service);
+  } finally {
+    db.close();
+  }
+}
+
+function arrayOption(raw: string | undefined, field: string): string[] | undefined {
+  if (raw === undefined) return undefined;
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      if (!Array.isArray(parsed) || !parsed.every((item) => typeof item === 'string')) {
+        throw new Error('not string array');
+      }
+      return parsed;
+    } catch {
+      throw new MemoriumError(
+        'invalid_argument',
+        `Option --${field} must be a JSON array of strings or a |-separated list.`,
+        `Example: --${field} '["paso 1","paso 2"]' or --${field} "paso 1|paso 2".`,
+      );
+    }
+  }
+  return trimmed
+    .split(/\r?\n|\|/)
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+}
+
+function skillStatusFromOption(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined;
+  if (!(SKILL_STATUSES as readonly string[]).includes(raw)) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'Invalid skill status option.',
+      `Use one of: ${SKILL_STATUSES.join(', ')}.`,
+    );
+  }
+  return raw;
+}
+
+function cmdSkill(args: string[], io: CliIO): number {
+  const options: OptionMap = {
+    name: { type: 'string' },
+    slug: { type: 'string' },
+    summary: { type: 'string' },
+    trigger: { type: 'string' },
+    steps: { type: 'string' },
+    checks: { type: 'string' },
+    why: { type: 'string' },
+    'anti-patterns': { type: 'string' },
+    references: { type: 'string' },
+    tags: { type: 'string' },
+    scope: { type: 'string' },
+    project: { type: 'string' },
+    'all-projects': { type: 'boolean' },
+    language: { type: 'string' },
+    history: { type: 'boolean' },
+    'history-limit': { type: 'string' },
+    query: { type: 'string' },
+    queries: { type: 'string' },
+    source: { type: 'string' },
+    evidence: { type: 'string' },
+    session: { type: 'string' },
+    host: { type: 'string' },
+    'skill-version': { type: 'string' },
+    'actor-key': { type: 'string' },
+    approve: { type: 'boolean' },
+    reason: { type: 'string' },
+    archive: { type: 'boolean' },
+    'dedupe-key': { type: 'string' },
+    decision: { type: 'string' },
+    status: { type: 'string' },
+    limit: { type: 'string' },
+    'expected-version': { type: 'string' },
+    'client-request-id': { type: 'string' },
+    mode: { type: 'string' },
+    'force-no-match': { type: 'boolean' },
+    'include-drafts': { type: 'boolean' },
+    outcome: { type: 'string' },
+  };
+  const { values, positionals } = parseCliArgs(args, options);
+  const subcommand = positionals[0];
+  if (boolValue(values, 'help') || !subcommand) return showHelp(io, 'skill');
+  const json = boolValue(values, 'json');
+  const rest = positionals.slice(1);
+  const clientRequestId = stringValue(values, 'client-request-id');
+  const run = <T>(fn: (service: MemoryService) => T, render: (result: T) => string): number =>
+    withCliService(values, io, (service) => {
+      const result = fn(service);
+      if (json) io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+      else io.stdout(render(result));
+      return 0;
+    });
+
+  switch (subcommand) {
+    case 'import': {
+      const file = rest[0];
+      if (!file) {
+        throw new MemoriumError('invalid_argument', 'skill import requires a pack JSON file.', 'Run "memorium skill import examples/skills/pack.json --project <nombre>".');
+      }
+      const project = stringValue(values, 'project');
+      const scope = scopeFromOption(stringValue(values, 'scope'));
+      const raw = readJsonFileArg(file, io);
+      return run(
+        (service) =>
+          service.skillImportPack(raw, {
+            ...(project !== undefined ? { project } : {}),
+            ...(scope !== undefined ? { scope } : {}),
+            cwd: io.cwd,
+          }),
+        (result) =>
+          [
+            `Skills importadas como borrador: ${result.count}`,
+            ...result.skills.map((skill) => `- [${skill.id}] ${skill.slug} (${skill.status}, ${skill.scope}) — ${skill.name}`),
+            ...result.next_actions.map((action) => `- ${action}`),
+            '',
+          ].join('\n'),
+      );
+    }
+    case 'create': {
+      const name = stringValue(values, 'name');
+      const trigger = stringValue(values, 'trigger');
+      const why = stringValue(values, 'why');
+      const steps = arrayOption(stringValue(values, 'steps'), 'steps');
+      const checks = arrayOption(stringValue(values, 'checks'), 'checks');
+      if (!name || !trigger || !why || !steps || !checks) {
+        throw new MemoriumError(
+          'invalid_argument',
+          'skill create requires --name, --trigger, --steps, --checks and --why.',
+          'Run "memorium skill create --help".',
+        );
+      }
+      const scope = scopeFromOption(stringValue(values, 'scope'));
+      const language = stringValue(values, 'language');
+      const project = stringValue(values, 'project');
+      const slug = stringValue(values, 'slug');
+      const summary = stringValue(values, 'summary');
+      const tags = listValue(stringValue(values, 'tags'));
+      const antiPatterns = arrayOption(stringValue(values, 'anti-patterns'), 'anti-patterns');
+      const references = arrayOption(stringValue(values, 'references'), 'references');
+      return run(
+        (service) =>
+          service.skillCreate({
+            name,
+            trigger,
+            steps,
+            checks,
+            why,
+            ...(slug !== undefined ? { slug } : {}),
+            ...(summary !== undefined ? { summary } : {}),
+            ...(antiPatterns !== undefined ? { antiPatterns } : {}),
+            ...(references !== undefined ? { references } : {}),
+            ...(tags !== undefined ? { tags } : {}),
+            ...(scope !== undefined ? { scope } : {}),
+            ...(project !== undefined ? { project } : {}),
+            ...(language !== undefined ? { language } : {}),
+            ...(clientRequestId !== undefined ? { clientRequestId } : {}),
+          }),
+        (result) =>
+          [
+            `Skill ${result.skill.id} creada en borrador (draft), slug "${result.skill.slug}", ámbito ${SCOPE_LABEL[result.skill.scope]}.`,
+            ...result.next_actions.map((action) => `- ${action}`),
+            '',
+          ].join('\n'),
+      );
+    }
+    case 'update': {
+      const id = rest[0];
+      if (!id) {
+        throw new MemoriumError('invalid_argument', 'skill update requires a skill id.', 'Run "memorium skill update <id> ...".');
+      }
+      const steps = arrayOption(stringValue(values, 'steps'), 'steps');
+      const checks = arrayOption(stringValue(values, 'checks'), 'checks');
+      const antiPatterns = arrayOption(stringValue(values, 'anti-patterns'), 'anti-patterns');
+      const references = arrayOption(stringValue(values, 'references'), 'references');
+      const tags = listValue(stringValue(values, 'tags'));
+      const name = stringValue(values, 'name');
+      const summary = stringValue(values, 'summary');
+      const trigger = stringValue(values, 'trigger');
+      const why = stringValue(values, 'why');
+      const reason = stringValue(values, 'reason');
+      const expectedVersion = intValue(values, 'expected-version');
+      return run(
+        (service) =>
+          service.skillUpdate(id, {
+            ...(name !== undefined ? { name } : {}),
+            ...(summary !== undefined ? { summary } : {}),
+            ...(trigger !== undefined ? { trigger } : {}),
+            ...(steps !== undefined ? { steps } : {}),
+            ...(checks !== undefined ? { checks } : {}),
+            ...(why !== undefined ? { why } : {}),
+            ...(antiPatterns !== undefined ? { antiPatterns } : {}),
+            ...(references !== undefined ? { references } : {}),
+            ...(tags !== undefined ? { tags } : {}),
+            ...(reason !== undefined ? { reason } : {}),
+            ...(expectedVersion !== undefined ? { expectedVersion } : {}),
+            ...(clientRequestId !== undefined ? { clientRequestId } : {}),
+          }),
+        (result) =>
+          [
+            `Skill ${result.skill.id} actualizada a v${result.version_created}${result.status_reset_to_draft ? ' (vuelve a borrador: requiere aprobación explícita)' : ''}.`,
+            `  estado: ${result.skill.status} · versión anterior: ${result.previous_version ?? 'sin cambios'}`,
+            `  frescura: min=${result.skill.freshness.min_fresh.toFixed(2)} · bloque más viejo: ${result.skill.freshness.oldest_block}${result.skill.needs_refresh ? ' · necesita refresco' : ''}`,
+            '',
+          ].join('\n'),
+      );
+    }
+    case 'get': {
+      const id = rest[0];
+      if (!id) {
+        throw new MemoriumError('invalid_argument', 'skill get requires a skill id or slug.', 'Run "memorium skill get <id|slug>".');
+      }
+      const historyLimit = intValue(values, 'history-limit');
+      return run(
+        (service) =>
+          service.skillGet(id, {
+            history: boolValue(values, 'history'),
+            ...(historyLimit !== undefined ? { historyLimit } : {}),
+          }),
+        (result) =>
+          [
+            `Skill ${result.skill.id} — ${result.skill.name} (slug ${result.skill.slug})`,
+            `  estado: ${result.skill.status} · versión: ${result.skill.version} · ámbito: ${SCOPE_LABEL[result.skill.scope]} · proyecto: ${result.skill.project ?? 'global'}`,
+            `  trigger: ${result.skill.trigger}`,
+            `  pasos: ${result.skill.steps.map((step, index) => `${index + 1}) ${step}`).join(' | ')}`,
+            `  checks: ${result.skill.checks.join(' | ')}`,
+            `  por qué: ${result.skill.why}`,
+            `  fuerza: ${result.skill.strength.toFixed(3)} · éxito=${result.skill.outcome_summary.posterior.toFixed(2)} · actores=${result.skill.outcome_summary.positive_actors} · diversidad=${result.skill.outcome_summary.diversity.toFixed(2)} · recencia=${result.skill.outcome_summary.recency.toFixed(2)}`,
+            `  frescura: ${result.skill.freshness.state} · min=${result.skill.freshness.min_fresh.toFixed(2)} · bloque más viejo=${result.skill.freshness.oldest_block}${result.skill.needs_refresh ? ' · necesita refresco' : ''}`,
+            ...(result.skill.needs_refresh ? ['  aviso: no se oculta ni se borra; actualiza los bloques tocados con skill update.'] : []),
+            ...(result.history
+              ? [`  historial: ${result.history.count}/${result.history.total} versiones (${result.history.versions.map((version) => `v${version.version}`).join(', ')})`]
+              : []),
+            '',
+          ].join('\n'),
+      );
+    }
+    case 'search': {
+      const query = [stringValue(values, 'query'), ...rest].filter(Boolean).join(' ').trim();
+      const mode = modeFromOption(stringValue(values, 'mode'));
+      const limit = intValue(values, 'limit');
+      const project = stringValue(values, 'project');
+      const scopes = scopesFromOption(stringValue(values, 'scope'));
+      const statusRaw = stringValue(values, 'status');
+      const statuses = statusRaw
+        ? statusRaw.split(',').map((value) => skillStatusFromOption(value.trim()) as (typeof SKILL_STATUSES)[number])
+        : undefined;
+      return run(
+        (service) =>
+          service.skillSearch({
+            ...(query.length > 0 ? { query } : {}),
+            allProjects: boolValue(values, 'all-projects'),
+            includeDrafts: boolValue(values, 'include-drafts'),
+            forceNoMatch: boolValue(values, 'force-no-match'),
+            ...(project !== undefined ? { project } : {}),
+            ...(scopes !== undefined ? { scopes } : {}),
+            ...(statuses !== undefined ? { statuses } : {}),
+            ...(mode !== undefined ? { mode } : {}),
+            ...(limit !== undefined ? { limit } : {}),
+          }),
+        (result) =>
+          [
+            `Skills: ${result.count} (modo: ${result.mode}, proyecto: ${result.project ?? 'todos'})`,
+            ...(result.no_match
+              ? [`Sin coincidencias útiles (no_match): ${result.reason ?? 'unknown'}.`, ...result.suggested_queries.map((suggestion) => `  sugerencia: ${suggestion}`)]
+              : result.results.map(
+                  (item) =>
+                    `- [${item.id}] ${item.name} (v${item.version}, ${item.scope}, ${item.status}) score=${item.score.toFixed(5)} strength=${item.strength.toFixed(2)} freshness=${item.freshness.min_fresh.toFixed(2)}${item.needs_refresh ? ' [necesita refresco]' : ''} — ${item.reason}`,
+                )),
+            '',
+          ].join('\n'),
+      );
+    }
+    case 'test': {
+      const id = rest[0];
+      if (!id) {
+        throw new MemoriumError('invalid_argument', 'skill test requires a skill id.', 'Run "memorium skill test <id>".');
+      }
+      const query = stringValue(values, 'query');
+      const queries = arrayOption(stringValue(values, 'queries'), 'queries');
+      return run(
+        (service) =>
+          service.skillTest(id, {
+            ...(query !== undefined ? { query } : {}),
+            ...(queries !== undefined ? { queries } : {}),
+          }),
+        (result) =>
+          [
+            `Skill test ${result.passed ? 'superado' : 'fallido'} para ${result.skill.id} (${result.bytes}/${result.max_bytes} bytes).`,
+            ...result.checks.map((check) => `  [${check.ok ? 'ok' : 'fallo'}] ${check.id}: ${check.detail}`),
+            `  privacidad: ${result.privacy.clean ? 'limpia' : 'con incidencias'}`,
+            '',
+          ].join('\n'),
+      );
+    }
+    case 'outcome': {
+      const id = rest[0];
+      const outcomeRaw = rest[1] ?? stringValue(values, 'outcome');
+      const sourceRaw = stringValue(values, 'source');
+      if (!id || !outcomeRaw || !sourceRaw) {
+        throw new MemoriumError(
+          'invalid_argument',
+          'skill outcome requires <id> <outcome> --source <source>.',
+          `Outcomes: ${SKILL_OUTCOMES.join(', ')}. Sources: ${SKILL_OUTCOME_SOURCES.join(', ')}.`,
+        );
+      }
+      if (!(SKILL_OUTCOMES as readonly string[]).includes(outcomeRaw)) {
+        throw new MemoriumError('invalid_argument', 'Invalid outcome.', `Use one of: ${SKILL_OUTCOMES.join(', ')}.`);
+      }
+      if (!(SKILL_OUTCOME_SOURCES as readonly string[]).includes(sourceRaw)) {
+        throw new MemoriumError('invalid_argument', 'Invalid source.', `Use one of: ${SKILL_OUTCOME_SOURCES.join(', ')}.`);
+      }
+      const evidence = stringValue(values, 'evidence');
+      const session = stringValue(values, 'session');
+      const host = stringValue(values, 'host');
+      const skillVersion = intValue(values, 'skill-version');
+      const actorKey = stringValue(values, 'actor-key');
+      return run(
+        (service) =>
+          service.skillReportOutcome(id, {
+            outcome: outcomeRaw as (typeof SKILL_OUTCOMES)[number],
+            source: sourceRaw as (typeof SKILL_OUTCOME_SOURCES)[number],
+            ...(evidence !== undefined ? { evidence } : {}),
+            ...(session !== undefined ? { sessionId: session } : {}),
+            ...(host !== undefined ? { host } : {}),
+            ...(skillVersion !== undefined ? { skillVersion } : {}),
+            ...(actorKey !== undefined ? { actorKey } : {}),
+            ...(clientRequestId !== undefined ? { clientRequestId } : {}),
+          }),
+        (result) =>
+          [
+            `Outcome ${result.outcome.outcome}/${result.outcome.source} registrado para ${result.skill.id} (peso ${result.outcome.weight.toFixed(2)}).`,
+            `  fuerza: ${result.skill.strength.toFixed(3)} · actores positivos: ${result.skill.outcome_summary.positive_actors} · frescura: ${result.skill.freshness.state}`,
+            ...(result.refresh_triggered ? ['  steps/checks refrescados por helped/passed con evidencia.'] : []),
+            ...(result.stale_opened ? ['  stale reportado: la skill pide refresco (no se oculta ni se borra).'] : []),
+            '',
+          ].join('\n'),
+      );
+    }
+    case 'candidates': {
+      const decision = stringValue(values, 'decision');
+      if (decision !== undefined && decision !== 'drafted' && decision !== 'dismissed') {
+        throw new MemoriumError('invalid_argument', 'Invalid --decision.', 'Use drafted or dismissed.');
+      }
+      const dedupeKey = stringValue(values, 'dedupe-key');
+      const evidence = stringValue(values, 'evidence');
+      const project = stringValue(values, 'project');
+      const status = stringValue(values, 'status');
+      const limit = intValue(values, 'limit');
+      return run(
+        (service) =>
+          service.skillCandidates({
+            ...(dedupeKey !== undefined ? { dedupeKey } : {}),
+            ...(evidence !== undefined ? { evidence } : {}),
+            ...(decision !== undefined ? { decision } : {}),
+            ...(project !== undefined ? { project } : {}),
+            ...(status !== undefined ? { status: status as 'offered' | 'drafted' | 'dismissed' } : {}),
+            ...(limit !== undefined ? { limit } : {}),
+            ...(clientRequestId !== undefined ? { clientRequestId } : {}),
+          }),
+        (result) =>
+          [
+            ...(result.candidate
+              ? [`Candidato ${result.candidate.id} (${result.candidate.dedupe_key}) estado ${result.candidate.status}${result.already_offered ? ' — ya ofertado antes' : ''}.`]
+              : []),
+            `Candidatos: ${result.count}`,
+            ...result.candidates.map((candidate) => `- [${candidate.id}] ${candidate.dedupe_key} (${candidate.status})`),
+            '',
+          ].join('\n'),
+      );
+    }
+    case 'promote': {
+      const id = rest[0];
+      if (!id) {
+        throw new MemoriumError('invalid_argument', 'skill promote requires a skill id.', 'Run "memorium skill promote <id> --approve [--scope project|team|global|private]".');
+      }
+      const targetScope = scopeFromOption(stringValue(values, 'scope'));
+      const reason = stringValue(values, 'reason');
+      return run(
+        (service) =>
+          service.skillPromote(id, {
+            approve: boolValue(values, 'approve'),
+            ...(targetScope !== undefined ? { targetScope } : {}),
+            ...(reason !== undefined ? { reason } : {}),
+            ...(clientRequestId !== undefined ? { clientRequestId } : {}),
+          }),
+        (result) =>
+          [
+            `Skill ${result.skill.id} ${result.outcome === 'approved' ? `aprobada en ámbito ${result.skill.scope}` : 'sin cambios'}.`,
+            `  evidence: requerida=${result.eligibility.evidence.required} ok=${result.eligibility.evidence.ok} actores=${result.eligibility.evidence.distinct_positive_actors}/${result.eligibility.evidence.min_positive_actors} éxito=${result.eligibility.evidence.weighted_success.toFixed(2)}`,
+            `  gates: test=${result.eligibility.skill_test.ok ? 'ok' : 'fallo'} privacidad=${result.eligibility.privacy.ok ? 'limpia' : 'fallo'} conflictos=${result.eligibility.conflicts.open}`,
+            '',
+          ].join('\n'),
+      );
+    }
+    case 'deprecate': {
+      const id = rest[0];
+      if (!id) {
+        throw new MemoriumError('invalid_argument', 'skill deprecate requires a skill id.', 'Run "memorium skill deprecate <id> [--archive]".');
+      }
+      const reason = stringValue(values, 'reason');
+      return run(
+        (service) =>
+          service.skillDeprecate(id, {
+            archive: boolValue(values, 'archive'),
+            ...(reason !== undefined ? { reason } : {}),
+            ...(clientRequestId !== undefined ? { clientRequestId } : {}),
+          }),
+        (result) =>
+          [
+            `Skill ${result.skill.id}: ${result.outcome === 'unchanged' ? 'sin cambios' : result.outcome} (estado ${result.skill.status}).`,
+            ...(result.reason ? [`  motivo: ${result.reason}`] : []),
+            '',
+          ].join('\n'),
+      );
+    }
+    default:
+      throw new MemoriumError(
+        'invalid_argument',
+        'Unknown skill subcommand.',
+        'Use create, update, get, search, test, outcome, candidates, promote or deprecate.',
+      );
+  }
+}
+
+function cmdLedger(args: string[], io: CliIO): number {
+  const { values } = parseCliArgs(args, {
+    'event-type': { type: 'string' },
+    'entity-type': { type: 'string' },
+    'entity-id': { type: 'string' },
+    skill: { type: 'string' },
+    'query-hash': { type: 'string' },
+    limit: { type: 'string' },
+  });
+  if (boolValue(values, 'help')) return showHelp(io, 'ledger');
+  const json = boolValue(values, 'json');
+  const eventType = stringValue(values, 'event-type');
+  const entityType = stringValue(values, 'entity-type');
+  const entityId = stringValue(values, 'entity-id');
+  const skillId = stringValue(values, 'skill');
+  const queryHash = stringValue(values, 'query-hash');
+  const limit = intValue(values, 'limit');
+  return withCliService(values, io, (service) => {
+    const result = service.ledger({
+      ...(eventType !== undefined ? { eventType } : {}),
+      ...(entityType !== undefined ? { entityType } : {}),
+      ...(entityId !== undefined ? { entityId } : {}),
+      ...(skillId !== undefined ? { skillId } : {}),
+      ...(queryHash !== undefined ? { queryHash } : {}),
+      ...(limit !== undefined ? { limit } : {}),
+    });
+    if (json) {
+      io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+    } else {
+      const lines = [`Ledger: ${result.count} evento(s)`];
+      for (const event of result.events) {
+        const meta = JSON.stringify(event.metadata);
+        lines.push(
+          `- ${event.ts} ${event.event_type}${event.entity_id ? ` ${event.entity_type ?? 'entity'}=${event.entity_id}` : ''}${event.trigger ? ` trigger=${event.trigger}` : ''} ${meta}`,
+        );
+      }
+      lines.push('');
+      io.stdout(lines.join('\n'));
+    }
+    return 0;
+  });
+}
+
+function cmdSettings(args: string[], io: CliIO): number {
+  const { values } = parseCliArgs(args, {
+    set: { type: 'string' },
+  });
+  if (boolValue(values, 'help')) return showHelp(io, 'settings');
+  const json = boolValue(values, 'json');
+  const raw = stringValue(values, 'set');
+  return withCliService(values, io, (service) => {
+    if (raw !== undefined) {
+      let override: unknown;
+      try {
+        override = JSON.parse(raw) as unknown;
+      } catch {
+        throw new MemoriumError(
+          'invalid_argument',
+          '--set must be valid JSON.',
+          'Example: memorium settings --set \'{"skill_freshness_half_lives_days":{"details":14}}\'',
+        );
+      }
+      const settings = service.updateSettings(override);
+      if (json) io.stdout(okOutput({ settings }, { workspace_id: service.workspaceId }));
+      else io.stdout(`${JSON.stringify(settings, null, 2)}\n`);
+      return 0;
+    }
+    const settings = service.settings;
+    if (json) io.stdout(okOutput({ settings }, { workspace_id: service.workspaceId }));
+    else io.stdout(`${JSON.stringify(settings, null, 2)}\n`);
+    return 0;
+  });
+}
+
+function cmdProject(args: string[], io: CliIO): number {
+  const { values, positionals } = parseCliArgs(args, {
+    project: { type: 'string' },
+  });
+  if (boolValue(values, 'help')) return showHelp(io, 'project');
+  const json = boolValue(values, 'json');
+  const subcommand = positionals[0] ?? 'list';
+  if (subcommand !== 'list' && subcommand !== 'alias') {
+    throw new MemoriumError(
+      'invalid_argument',
+      'Unknown project subcommand.',
+      'Use "memorium project list" or "memorium project alias <alias> --project <nombre>".',
+    );
+  }
+  if (subcommand === 'list' && positionals.length > 1) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'project list does not accept extra positional arguments.',
+      'Run "memorium project list".',
+    );
+  }
+  if (subcommand === 'alias' && positionals.length !== 2) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'project alias requires an alias argument.',
+      'Run "memorium project alias <alias> --project <nombre>".',
+    );
+  }
+  const dataDir = dataDirFrom(values, io);
+  const dbPath = databasePathForDataDir(dataDir);
+  if (!fs.existsSync(dbPath)) throw notInitializedError();
+  const db = new SqliteDatabase(dbPath);
+  try {
+    const repo = new SqliteRepository(db);
+    const service = new MemoryService({ repository: repo, cwd: io.cwd, env: io.env });
+    if (subcommand === 'list') {
+      const result = service.listProjects();
+      if (json) {
+        io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+      } else {
+        const lines = result.projects.map(
+          (project) =>
+            `- ${project.canonical_name} (${project.id}) · ${project.observation_count} observación(es)`,
+        );
+        if (lines.length === 0) lines.push('Sin proyectos.');
+        lines.push('');
+        io.stdout(lines.join('\n'));
+      }
+      return 0;
+    }
+    const projectName = stringValue(values, 'project');
+    if (projectName === undefined) {
+      throw new MemoriumError(
+        'invalid_argument',
+        'Missing --project for project alias.',
+        'Run "memorium project alias <alias> --project <nombre>".',
+      );
+    }
+    const result = service.addProjectAlias({
+      alias: positionals[1] ?? '',
+      project: projectName,
+    });
+    if (json) {
+      io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+    } else {
+      io.stdout(
+        `Alias "${result.alias}" ${result.added ? 'añadido' : 'ya existía'} para el proyecto "${result.project.canonical_name}".\n`,
+      );
+    }
+    return 0;
+  } finally {
+    db.close();
+  }
+}
+
+function passphraseForBackup(values: Values, io: CliIO): string {
+  const explicitFile = stringValue(values, 'passphrase-file');
+  if (explicitFile !== undefined) {
+    if (!fs.existsSync(explicitFile)) {
+      throw new MemoriumError(
+        'invalid_argument',
+        'Passphrase file not found.',
+        'Check the --passphrase-file path; passphrases are never accepted in argv.',
+      );
+    }
+    const text = fs.readFileSync(explicitFile, 'utf8').trim();
+    if (text.length > 0) return text;
+  }
+  const envPass = io.env.MEMORIUM_BACKUP_PASSPHRASE;
+  if (envPass && envPass.length > 0) return envPass;
+  const envFile = io.env.MEMORIUM_BACKUP_PASSPHRASE_FILE;
+  if (envFile && envFile.length > 0 && fs.existsSync(envFile)) {
+    const text = fs.readFileSync(envFile, 'utf8').trim();
+    if (text.length > 0) return text;
+  }
+  if (boolValue(values, 'passphrase-stdin')) {
+    const text = io.readStdin().trim();
+    if (text.length > 0) return text;
+  }
+  throw new MemoriumError(
+    'invalid_argument',
+    'Backup passphrase is missing.',
+    'Use MEMORIUM_BACKUP_PASSPHRASE, MEMORIUM_BACKUP_PASSPHRASE_FILE, --passphrase-file <fichero> or --passphrase-stdin. Never pass it in argv.',
+  );
+}
+
+function openLocalGovernance(
+  values: Values,
+  io: CliIO,
+  options: { useWorkspace?: boolean; allowEmpty?: boolean } = {},
+): { dataDir: string; db: SqliteDatabase; repo: SqliteRepository; governance: GovernanceService } {
+  const dataDir = dataDirFrom(values, io);
+  ensurePrivateDir(dataDir);
+  const dbPath = databasePathForDataDir(dataDir);
+  const db = new SqliteDatabase(dbPath);
+  ensurePrivateFile(dbPath);
+  const repo = new SqliteRepository(db);
+  const workspaceSlug = options.useWorkspace === false ? undefined : stringValue(values, 'workspace');
+  const governance = new GovernanceService({
+    repository: repo,
+    ...(workspaceSlug !== undefined ? { workspaceSlug } : {}),
+    localAdmin: true,
+    dataDir,
+    env: io.env,
+    ...(options.allowEmpty ? { noDefaultWorkspace: true } : {}),
+  });
+  return { dataDir, db, repo, governance };
+}
+
+async function cmdServe(args: string[], io: CliIO): Promise<number> {
+  const { values, positionals } = parseCliArgs(args, {
+    host: { type: 'string' },
+    port: { type: 'string' },
+  });
+  if (boolValue(values, 'help')) return showHelp(io, 'serve');
+  if (positionals.length > 0) {
+    throw new MemoriumError('invalid_argument', 'Unexpected positional argument for serve.', 'Run "memorium serve --help".');
+  }
+  const dataDir = dataDirFrom(values, io);
+  const host = stringValue(values, 'host');
+  const port = intValue(values, 'port');
+  if (port !== undefined && (port < 0 || port > 65535)) {
+    throw new MemoriumError('invalid_argument', 'Port must be between 0 and 65535.', 'Use --port 8787 or omit it.');
+  }
+  const server = await startMemoriumServer({
+    dataDir,
+    env: io.env,
+    logRequests: true,
+    ...(host !== undefined ? { host } : {}),
+    ...(port !== undefined ? { port } : {}),
+  });
+  io.stdout(
+    `${JSON.stringify({
+      ok: true,
+      data: {
+        url: server.url,
+        host: server.host,
+        port: server.port,
+        bootstrap_token_file: server.bootstrapTokenFile ? path.basename(server.bootstrapTokenFile) : null,
+        tls: server.config.cookieSecure ? 'secure_cookies' : 'behind_reverse_proxy_required',
+      },
+      meta: { version: MEMORIUM_VERSION },
+    })}\n`,
+  );
+  await new Promise<void>((resolve) => {
+    let done = false;
+    const finish = (): void => {
+      if (done) return;
+      done = true;
+      resolve();
+    };
+    process.once('SIGINT', finish);
+    process.once('SIGTERM', finish);
+  });
+  await server.close();
+  return 0;
+}
+
+async function cmdBackup(args: string[], io: CliIO): Promise<number> {
+  const { values, positionals } = parseCliArgs(args, {
+    out: { type: 'string' },
+    'passphrase-file': { type: 'string' },
+    'passphrase-stdin': { type: 'boolean' },
+  });
+  if (boolValue(values, 'help')) return showHelp(io, 'backup');
+  if (positionals.length > 0) {
+    throw new MemoriumError('invalid_argument', 'Unexpected positional argument for backup.', 'Run "memorium backup --help".');
+  }
+  const dataDir = dataDirFrom(values, io);
+  const passphrase = passphraseForBackup(values, io);
+  const out = stringValue(values, 'out');
+  const nowFn = (): Date => new Date();
+  const result = await createBackup({
+    dataDir,
+    passphrase,
+    now: nowFn,
+    ...(out !== undefined ? { outPath: out } : {}),
+  });
+  if (boolValue(values, 'json')) {
+    io.stdout(okOutput(result, { file: result.file, checksum: result.manifest.encrypted_sha256 }));
+  } else {
+    io.stdout(
+      [
+        `backup creado: ${result.file}`,
+        `manifest: ${result.manifest_file}`,
+        `sha256 (cifrado): ${result.manifest.encrypted_sha256}`,
+        `sha256 (snapshot): ${result.manifest.database_sha256}`,
+        `esquema SQLite: v${result.manifest.sqlite_schema_version}`,
+        '',
+      ].join('\n'),
+    );
+  }
+  return 0;
+}
+
+function cmdRestore(args: string[], io: CliIO): number {
+  const { values, positionals } = parseCliArgs(args, {
+    'passphrase-file': { type: 'string' },
+    'passphrase-stdin': { type: 'boolean' },
+  });
+  if (boolValue(values, 'help')) return showHelp(io, 'restore');
+  const backupPath = positionals[0];
+  if (!backupPath) {
+    throw new MemoriumError('invalid_argument', 'Missing backup path.', 'Run "memorium restore <archivo.mrmbk>".');
+  }
+  if (positionals.length > 1) {
+    throw new MemoriumError('invalid_argument', 'Unexpected positional arguments for restore.', 'Pass a single backup path.');
+  }
+  const dataDir = dataDirFrom(values, io);
+  const passphrase = passphraseForBackup(values, io);
+  const result = restoreBackup({ dataDir, backupPath, passphrase });
+  if (boolValue(values, 'json')) {
+    io.stdout(okOutput(result, { restored: true }));
+  } else {
+    io.stdout(
+      [
+        'backup restaurado y validado',
+        `esquema SQLite: v${result.schema_version}`,
+        `sha256 snapshot: ${result.database_sha256}`,
+        `base previa conservada: ${result.previous_database_saved ? 'sí' : 'no'}`,
+        '',
+      ].join('\n'),
+    );
+  }
+  return 0;
+}
+
+function cmdWorkspace(args: string[], io: CliIO): number {
+  const options: OptionMap = {
+    workspace: { type: 'string' },
+    slug: { type: 'string' },
+    name: { type: 'string' },
+    kind: { type: 'string' },
+    'owner-key': { type: 'string' },
+    'owner-name': { type: 'string' },
+    'no-bootstrap': { type: 'boolean' },
+    'actor-key': { type: 'string' },
+    'expires-minutes': { type: 'string' },
+    set: { type: 'string' },
+  };
+  const { values, positionals } = parseCliArgs(args, options);
+  const sub = positionals[0];
+  if (boolValue(values, 'help') || !sub) return showHelp(io, 'workspace');
+  const json = boolValue(values, 'json');
+  if (sub === 'create') {
+    const { db, governance } = openLocalGovernance(values, io, { useWorkspace: false, allowEmpty: true });
+    try {
+      const result = governance.createWorkspace({
+        slug: stringValue(values, 'slug') ?? '',
+        name: stringValue(values, 'name') ?? '',
+        ...(stringValue(values, 'kind') !== undefined ? { kind: stringValue(values, 'kind') as never } : {}),
+        ...(stringValue(values, 'owner-key') !== undefined ? { ownerKey: stringValue(values, 'owner-key') } : {}),
+        ...(stringValue(values, 'owner-name') !== undefined ? { ownerName: stringValue(values, 'owner-name') } : {}),
+        bootstrap: !boolValue(values, 'no-bootstrap'),
+      });
+      if (json) io.stdout(okOutput(result, { workspace_id: (result.workspace as { id?: string }).id ?? null }));
+      else {
+        io.stdout(
+          [
+            `workspace creado: ${String((result.workspace as { slug?: string }).slug ?? '')} (${String((result.workspace as { id?: string }).id ?? '')})`,
+            `owner: ${result.owner.actor_key} (${result.owner.actor_id}) rol owner`,
+            result.bootstrap_token
+              ? `bootstrap token (se muestra una sola vez, un solo uso): ${result.bootstrap_token}`
+              : 'sin bootstrap token (--no-bootstrap)',
+            '',
+          ].join('\n'),
+        );
+      }
+      return 0;
+    } finally {
+      db.close();
+    }
+  }
+  if (sub === 'list') {
+    const { db, governance } = openLocalGovernance(values, io, { useWorkspace: false, allowEmpty: true });
+    try {
+      const result = governance.listWorkspaces();
+      if (json) io.stdout(okOutput(result));
+      else io.stdout(`${result.workspaces.map((ws) => `${String(ws.slug)} (${String(ws.kind)}, ${String(ws.actor_count)} actores) id=${String(ws.id)}`).join('\n')}\n`);
+      return 0;
+    } finally {
+      db.close();
+    }
+  }
+  if (sub === 'bootstrap') {
+    const { db, governance } = openLocalGovernance(values, io, { useWorkspace: false });
+    try {
+      const result = governance.createBootstrapToken({
+        ...(stringValue(values, 'workspace') !== undefined ? { workspaceRef: stringValue(values, 'workspace') } : {}),
+        ...(stringValue(values, 'actor-key') !== undefined ? { actorKey: stringValue(values, 'actor-key') } : {}),
+        ...(intValue(values, 'expires-minutes') !== undefined ? { expiresMinutes: intValue(values, 'expires-minutes') } : {}),
+      });
+      if (json) io.stdout(okOutput(result));
+      else io.stdout(`bootstrap token (se muestra una sola vez): ${result.bootstrap_token}\nexpira: ${result.expires_at}\nworkspace: ${result.workspace_slug}\n`);
+      return 0;
+    } finally {
+      db.close();
+    }
+  }
+  if (sub === 'settings') {
+    const raw = stringValue(values, 'set');
+    if (raw === undefined) {
+      throw new MemoriumError('invalid_argument', 'Missing --set JSON.', 'Pass --set \'{"global_sharing_enabled":true}\'.');
+    }
+    let overrides: unknown;
+    try {
+      overrides = JSON.parse(raw);
+    } catch {
+      throw new MemoriumError('invalid_argument', 'Invalid JSON in --set.', 'Pass a JSON object with workspace settings overrides.');
+    }
+    const { db, governance } = openLocalGovernance(values, io, { useWorkspace: false });
+    try {
+      const workspaceRef = stringValue(values, 'workspace');
+      const result = governance.updateWorkspaceSettings(
+        overrides,
+        workspaceRef,
+      );
+      if (json) io.stdout(okOutput(result));
+      else io.stdout(`settings actualizados en ${result.workspace_slug}: ${result.changed_keys.join(', ')}\n`);
+      return 0;
+    } finally {
+      db.close();
+    }
+  }
+  throw new MemoriumError('invalid_argument', 'Unknown workspace subcommand.', 'Use create, list, bootstrap or settings.');
+}
+
+function cmdMembership(args: string[], io: CliIO): number {
+  const { values, positionals } = parseCliArgs(args, {
+    workspace: { type: 'string' },
+    'actor-key': { type: 'string' },
+    'actor-name': { type: 'string' },
+    role: { type: 'string' },
+    'actor-kind': { type: 'string' },
+    'actor-id': { type: 'string' },
+  });
+  const sub = positionals[0];
+  if (boolValue(values, 'help') || !sub) return showHelp(io, 'membership');
+  const json = boolValue(values, 'json');
+  const { db, governance } = openLocalGovernance(values, io);
+  try {
+    let result: unknown;
+    if (sub === 'add') {
+      result = governance.addMembership({
+        actorKey: stringValue(values, 'actor-key') ?? '',
+        role: (stringValue(values, 'role') ?? '') as never,
+        ...(stringValue(values, 'actor-name') !== undefined ? { actorName: stringValue(values, 'actor-name') } : {}),
+        ...(stringValue(values, 'actor-kind') !== undefined ? { actorKind: stringValue(values, 'actor-kind') as never } : {}),
+      });
+    } else if (sub === 'list') {
+      result = governance.listMemberships();
+    } else if (sub === 'remove') {
+      result = governance.removeMembership({
+        ...(stringValue(values, 'actor-key') !== undefined ? { actorKey: stringValue(values, 'actor-key') } : {}),
+        ...(stringValue(values, 'actor-id') !== undefined ? { actorId: stringValue(values, 'actor-id') } : {}),
+      });
+    } else {
+      throw new MemoriumError('invalid_argument', 'Unknown membership subcommand.', 'Use add, list or remove.');
+    }
+    if (json) io.stdout(okOutput(result));
+    else io.stdout(`${JSON.stringify(result, null, 2)}\n`);
+    return 0;
+  } finally {
+    db.close();
+  }
+}
+
+function cmdToken(args: string[], io: CliIO): number {
+  const { values, positionals } = parseCliArgs(args, {
+    workspace: { type: 'string' },
+    'actor-key': { type: 'string' },
+    'actor-name': { type: 'string' },
+    role: { type: 'string' },
+    label: { type: 'string' },
+    'expires-days': { type: 'string' },
+    'expires-at': { type: 'string' },
+    scopes: { type: 'string' },
+    id: { type: 'string' },
+    prefix: { type: 'string' },
+  });
+  const sub = positionals[0];
+  if (boolValue(values, 'help') || !sub) return showHelp(io, 'token');
+  const json = boolValue(values, 'json');
+  const { db, governance } = openLocalGovernance(values, io);
+  try {
+    let result: unknown;
+    if (sub === 'create') {
+      const rawScopes = stringValue(values, 'scopes');
+      let scopes: unknown;
+      if (rawScopes !== undefined) {
+        try {
+          scopes = JSON.parse(rawScopes);
+        } catch {
+          throw new MemoriumError('invalid_argument', 'Invalid JSON in --scopes.', 'Pass a JSON object like {"profile":"agent","scopes":["project","team"]}.');
+        }
+      }
+      result = governance.createToken({
+        actorKey: stringValue(values, 'actor-key') ?? '',
+        role: (stringValue(values, 'role') ?? '') as never,
+        ...(stringValue(values, 'actor-name') !== undefined ? { actorName: stringValue(values, 'actor-name') } : {}),
+        ...(stringValue(values, 'label') !== undefined ? { label: stringValue(values, 'label') } : {}),
+        ...(Number(stringValue(values, 'expires-days')) > 0 ? { expiresInDays: Number(stringValue(values, 'expires-days')) } : {}),
+        ...(stringValue(values, 'expires-at') !== undefined ? { expiresAt: stringValue(values, 'expires-at') } : {}),
+        ...(scopes !== undefined ? { scopes } : {}),
+      });
+      if (json) io.stdout(okOutput(result));
+      else {
+        const created = result as { token: string; token_meta: { prefix: string; id: string; expires_at: string | null }; actor: { actor_key: string; role: string } };
+        io.stdout(
+          [
+            `token creado para ${created.actor.actor_key} (${created.actor.role}); prefijo ${created.token_meta.prefix}; id ${created.token_meta.id}`,
+            `token (se muestra UNA sola vez): ${created.token}`,
+            `expira: ${created.token_meta.expires_at ?? 'sin expiración'}`,
+            '',
+          ].join('\n'),
+        );
+      }
+    } else if (sub === 'list') {
+      result = governance.listTokens();
+      if (json) io.stdout(okOutput(result));
+      else {
+        const listed = result as { tokens: Array<{ id: string; prefix: string; actor_id: string; scopes: unknown; revoked_at: string | null; expires_at: string | null }> };
+        io.stdout(`${listed.tokens.map((t) => `${t.id} prefix=${t.prefix} actor=${t.actor_id} revoked=${t.revoked_at ?? 'no'} expires=${t.expires_at ?? 'never'} scopes=${JSON.stringify(t.scopes)}`).join('\n')}\n`);
+      }
+    } else if (sub === 'revoke') {
+      result = governance.revokeToken({
+        ...(stringValue(values, 'id') !== undefined ? { tokenId: stringValue(values, 'id') } : {}),
+        ...(stringValue(values, 'prefix') !== undefined ? { prefix: stringValue(values, 'prefix') } : {}),
+      });
+      if (json) io.stdout(okOutput(result));
+      else io.stdout(`token revocado: ${(result as { token: { id: string; revoked_at: string | null } }).token.id} (${(result as { token: { revoked_at: string | null } }).token.revoked_at ?? 'ya estaba revocado'})\n`);
+    } else {
+      throw new MemoriumError('invalid_argument', 'Unknown token subcommand.', 'Use create, list or revoke.');
+    }
+    return 0;
+  } finally {
+    db.close();
+  }
+}
+
+function cmdApproval(args: string[], io: CliIO): number {
+  const { values, positionals } = parseCliArgs(args, {
+    workspace: { type: 'string' },
+    status: { type: 'string' },
+    'entity-type': { type: 'string' },
+    'entity-id': { type: 'string' },
+    decision: { type: 'string' },
+    reason: { type: 'string' },
+    limit: { type: 'string' },
+  });
+  const sub = positionals[0];
+  if (boolValue(values, 'help') || !sub) return showHelp(io, 'approval');
+  const json = boolValue(values, 'json');
+  const { db, governance } = openLocalGovernance(values, io);
+  try {
+    let result: unknown;
+    if (sub === 'list') {
+      result = governance.listApprovals({
+        ...(stringValue(values, 'status') !== undefined ? { status: stringValue(values, 'status') as never } : {}),
+        ...(stringValue(values, 'entity-type') !== undefined ? { entityType: stringValue(values, 'entity-type') } : {}),
+        ...(stringValue(values, 'entity-id') !== undefined ? { entityId: stringValue(values, 'entity-id') } : {}),
+        ...(intValue(values, 'limit') !== undefined ? { limit: intValue(values, 'limit') } : {}),
+      });
+    } else if (sub === 'decide') {
+      const id = positionals[1];
+      if (!id) throw new MemoriumError('invalid_argument', 'Missing approval id.', 'Run "memorium approval decide <approval_id> --decision approve|reject".');
+      result = governance.decideApproval({
+        id,
+        decision: (stringValue(values, 'decision') ?? '') as never,
+        ...(stringValue(values, 'reason') !== undefined ? { reason: stringValue(values, 'reason') } : {}),
+      });
+    } else {
+      throw new MemoriumError('invalid_argument', 'Unknown approval subcommand.', 'Use list or decide.');
+    }
+    if (json) io.stdout(okOutput(result));
+    else io.stdout(`${JSON.stringify(result, null, 2)}\n`);
+    return 0;
+  } finally {
+    db.close();
+  }
+}
+
+function cmdPrivacy(args: string[], io: CliIO): number {
+  const { values, positionals } = parseCliArgs(args, {
+    workspace: { type: 'string' },
+    status: { type: 'string' },
+    decision: { type: 'string' },
+    reason: { type: 'string' },
+    limit: { type: 'string' },
+  });
+  const sub = positionals[0];
+  if (boolValue(values, 'help') || !sub) return showHelp(io, 'privacy');
+  const json = boolValue(values, 'json');
+  const { db, governance } = openLocalGovernance(values, io);
+  try {
+    let result: unknown;
+    if (sub === 'list') {
+      result = governance.listPrivacyReviews({
+        ...(stringValue(values, 'status') !== undefined ? { status: stringValue(values, 'status') as never } : {}),
+        ...(intValue(values, 'limit') !== undefined ? { limit: intValue(values, 'limit') } : {}),
+      });
+    } else if (sub === 'scan') {
+      const entityType = positionals[1];
+      const entityId = positionals[2];
+      if (!entityType || !entityId) {
+        throw new MemoriumError('invalid_argument', 'Missing entity type or id.', 'Use "memorium privacy scan <observation|skill> <entity_id>".');
+      }
+      result = governance.scanPrivacy({ entityType, entityId });
+    } else if (sub === 'decide') {
+      const reviewId = positionals[1];
+      const decision = stringValue(values, 'decision');
+      if (!reviewId || !decision) {
+        throw new MemoriumError('invalid_argument', 'Missing review id or decision.', 'Use "memorium privacy decide <review_id> --decision redact|keep|suppress".');
+      }
+      result = governance.decidePrivacy({
+        reviewId,
+        decision: decision as never,
+        ...(stringValue(values, 'reason') !== undefined ? { reason: stringValue(values, 'reason') } : {}),
+      });
+    } else {
+      throw new MemoriumError('invalid_argument', 'Unknown privacy subcommand.', 'Use list, scan or decide.');
+    }
+    if (json) io.stdout(okOutput(result));
+    else io.stdout(`${JSON.stringify(result, null, 2)}\n`);
+    return 0;
+  } finally {
+    db.close();
+  }
+}
+
+function cmdForgetSubject(args: string[], io: CliIO): number {
+  const { values, positionals } = parseCliArgs(args, {
+    workspace: { type: 'string' },
+    'dry-run': { type: 'boolean' },
+  });
+  if (boolValue(values, 'help')) return showHelp(io, 'forget-subject');
+  const subject = positionals[0];
+  if (!subject) {
+    throw new MemoriumError('invalid_argument', 'Missing subject.', 'Use "memorium forget-subject <subject>".');
+  }
+  const json = boolValue(values, 'json');
+  const { db, governance } = openLocalGovernance(values, io);
+  try {
+    const result = governance.forgetSubject({ subject, dryRun: boolValue(values, 'dry-run') });
+    if (json) io.stdout(okOutput(result));
+    else {
+      io.stdout(
+        [
+          `${result.dry_run ? 'simulación' : 'purga completada'} (subject_hash ${result.subject_hash.slice(0, 12)}…)`,
+          `observaciones=${result.counts.observations} skills=${result.counts.skills} prompts=${result.counts.prompts} evidencia_outcomes=${result.counts.outcome_evidence}`,
+          '',
+        ].join('\n'),
+      );
+    }
+    return 0;
+  } finally {
+    db.close();
+  }
+}
+
+function cmdAudit(args: string[], io: CliIO): number {
+  const { values } = parseCliArgs(args, {
+    workspace: { type: 'string' },
+    limit: { type: 'string' },
+    'after-seq': { type: 'string' },
+    'no-verify': { type: 'boolean' },
+    verify: { type: 'boolean' },
+  });
+  if (boolValue(values, 'help')) return showHelp(io, 'audit');
+  const json = boolValue(values, 'json');
+  const { db, governance } = openLocalGovernance(values, io);
+  try {
+    const result = governance.auditLog({
+      ...(intValue(values, 'limit') !== undefined ? { limit: intValue(values, 'limit') } : {}),
+      ...(intValue(values, 'after-seq') !== undefined ? { afterSeq: intValue(values, 'after-seq') } : {}),
+      verify: !boolValue(values, 'no-verify'),
+    });
+    const verified = result.verification.checked ? result.verification.ok : true;
+    if (json) {
+      const envelope: Record<string, unknown> = {
+        ok: verified,
+        data: result,
+        meta: { verified: result.verification.checked ? result.verification.ok : null },
+      };
+      if (!verified) {
+        envelope.error = {
+          code: 'integrity_failed',
+          message: 'Audit hash chain verification failed.',
+          remediation: 'Inspect audit_log; a modified or missing entry must be investigated.',
+          details: { broken_at_seq: result.verification.broken_at_seq, reason: result.verification.reason },
+        };
+      }
+      io.stdout(`${JSON.stringify(envelope, null, 2)}\n`);
+    } else {
+      io.stdout(
+        [
+          `audit: ${result.count} entradas; cadena: ${result.verification.checked ? (result.verification.ok ? 'válida' : `ROTA en seq ${result.verification.broken_at_seq} (${result.verification.reason})`) : 'no verificada'}`,
+          ...result.entries.map((entry) => `#${entry.seq} ${entry.ts} ${entry.action} ${entry.entity_type ?? '-'} ${entry.entity_id ?? '-'} hash=${entry.hash.slice(0, 12)}…`),
+          '',
+        ].join('\n'),
+      );
+    }
+    return verified ? 0 : 1;
+  } finally {
+    db.close();
+  }
+}
+
+function cmdHealth(args: string[], io: CliIO): number {
+  const { values } = parseCliArgs(args, { workspace: { type: 'string' } });
+  if (boolValue(values, 'help')) return showHelp(io, 'health');
+  const json = boolValue(values, 'json');
+  const { db, governance } = openLocalGovernance(values, io);
+  try {
+    const report = governance.health('local');
+    if (json) {
+      const envelope: Record<string, unknown> = {
+        ok: report.healthy,
+        data: report,
+        meta: { status: report.status },
+      };
+      if (!report.healthy) {
+        envelope.error = {
+          code: 'unavailable',
+          message: 'Memorium health check failed.',
+          remediation: 'Review report.checks; persistence, schema or integrity checks must pass.',
+          details: { status: report.status },
+        };
+      }
+      io.stdout(`${JSON.stringify(envelope, null, 2)}\n`);
+    } else {
+      const lines = [
+        `estado: ${report.status}`,
+        `versión: ${report.version} perfil=${report.profile ?? 'local'} esquema=v${report.schema_version}`,
+        ...report.checks.map((check) => `[${check.ok ? 'ok' : check.critical ? 'fallo' : 'aviso'}] ${check.id}: ${check.detail}`),
+        '',
+      ];
+      io.stdout(lines.join('\n'));
+    }
+    return report.healthy ? 0 : 1;
+  } finally {
+    db.close();
+  }
+}
+
+function cmdMetrics(args: string[], io: CliIO): number {
+  const { values } = parseCliArgs(args, { workspace: { type: 'string' }, days: { type: 'string' } });
+  if (boolValue(values, 'help')) return showHelp(io, 'metrics');
+  const json = boolValue(values, 'json');
+  const { db, governance } = openLocalGovernance(values, io);
+  try {
+    const result = governance.teamMetrics({
+      ...(intValue(values, 'days') !== undefined ? { days: intValue(values, 'days') } : {}),
+    });
+    if (json) io.stdout(okOutput(result));
+    else {
+      const lines = [
+        `ventana: ${result.window.from} → ${result.window.to} (${result.window.days} días)`,
+        `días suprimidos (<${result.suppression.min_active_actors} actores activos): ${result.suppressed_days}`,
+        `totales: ${result.totals_suppressed ? 'anulados' : JSON.stringify(result.totals)}`,
+        ...result.days.map((day) => `${day.date}: ${day.suppressed ? 'suprimido' : `actores=${day.active_actors} eventos=${day.events}`}`),
+        '',
+      ];
+      io.stdout(lines.join('\n'));
+    }
+    return 0;
+  } finally {
+    db.close();
+  }
+}
+
+async function cmdMcp(args: string[], io: CliIO): Promise<number> {
+  const { values, positionals } = parseCliArgs(args, {
+    profile: { type: 'string' },
+  });
+  if (boolValue(values, 'help')) return showHelp(io, 'mcp');
+  if (positionals.length > 0) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'Unexpected positional argument for mcp.',
+      'Run "memorium mcp --help".',
+    );
+  }
+  const profileRaw = stringValue(values, 'profile') ?? io.env.MEMORIUM_PROFILE ?? 'agent';
+  if (!isProfileName(profileRaw)) {
+    throw new MemoriumError(
+      'invalid_argument',
+      `Invalid MCP profile "${profileRaw}".`,
+      `Use one of: ${PROFILE_NAMES.join(', ')}.`,
+    );
+  }
+  const dataDir = dataDirFrom(values, io);
+  await runMcpStdio({ dataDir, profile: profileRaw, cwd: io.cwd, env: io.env });
+  return 0;
+}
+
+async function cmdHook(args: string[], io: CliIO): Promise<number> {
+  const { values, positionals } = parseCliArgs(args);
+  if (boolValue(values, 'help')) return showHelp(io, 'hook');
+  const host = positionals[0] ?? '';
+  const event = positionals[1] ?? '';
+  const dataDir = dataDirFrom(values, io);
+  let stdin = '';
+  try {
+    stdin = io.readStdin();
+  } catch {
+    stdin = '';
+  }
+  const output = await runHook({
+    host,
+    event,
+    input: stdin,
+    dataDir,
+    cwd: io.cwd,
+    env: io.env,
+  });
+  io.stdout(`${JSON.stringify(output)}\n`);
+  return 0;
+}
+
+const SETUP_ACTION_LABEL: Record<string, string> = {
+  create: 'crear',
+  update: 'actualizar',
+  unchanged: 'sin cambios',
+  conflict: 'conflicto',
+};
+
+async function cmdSetup(args: string[], io: CliIO): Promise<number> {
+  const { values, positionals } = parseCliArgs(args, {
+    profile: { type: 'string' },
+    'target-dir': { type: 'string' },
+    print: { type: 'boolean' },
+  });
+  if (boolValue(values, 'help')) return showHelp(io, 'setup');
+  if (positionals.length > 1) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'Too many positional arguments for setup.',
+      'Run "memorium setup [host] --help".',
+    );
+  }
+  const host = positionals[0] ?? 'generic';
+  if (!(SETUP_HOSTS as readonly string[]).includes(host)) {
+    throw new MemoriumError(
+      'invalid_argument',
+      `Unknown setup host "${host}".`,
+      `Use one of: ${SETUP_HOSTS.join(', ')}.`,
+    );
+  }
+  const json = boolValue(values, 'json');
+  const targetDir = path.resolve(stringValue(values, 'target-dir') ?? io.cwd);
+  const dataDirFlag = stringValue(values, 'data-dir');
+  const dataDir = dataDirFlag !== undefined ? path.resolve(dataDirFlag) : undefined;
+  const result = runSetup({
+    host,
+    targetDir,
+    cliEntry: CLI_ENTRY,
+    ...(dataDir !== undefined ? { dataDir } : {}),
+    ...(stringValue(values, 'profile') !== undefined
+      ? { profile: stringValue(values, 'profile') }
+      : {}),
+    printOnly: boolValue(values, 'print'),
+  });
+  if (json) {
+    if (result.conflicts.length > 0) {
+      throw new MemoriumError(
+        'invalid_argument',
+        'Existing configuration conflicts with Memorium setup; no files were modified.',
+        'Resolve the conflicting entries or choose another --target-dir. Existing configuration was not overwritten.',
+        { host: result.host, files: result.files, conflicts: result.conflicts },
+      );
+    }
+    io.stdout(okOutput(result, { host: result.host, mode: result.mode }));
+    return 0;
+  }
+  if (result.mode === 'print' && result.host !== 'claude-code' && result.conflicts.length === 0 && result.snippet !== undefined) {
+    io.stdout(result.snippet);
+    return 0;
+  }
+  const lines: string[] = [];
+  lines.push(
+    `Memorium setup — host: ${result.host} · perfil: ${result.profile} · modo: ${result.mode === 'apply' ? 'aplicar' : 'imprimir'} · formato: ${result.matrix.format}`,
+  );
+  if (result.snippet !== undefined && result.mode === 'print') {
+    lines.push('Plan de configuración MCP:');
+    lines.push(result.snippet.trimEnd());
+  }
+  for (const file of result.files) {
+    const state = file.applied ? 'aplicado' : file.action === 'conflict' ? 'conflicto' : 'sin escribir';
+    lines.push(
+      `[${SETUP_ACTION_LABEL[file.action] ?? file.action}${file.action === 'create' || file.action === 'update' ? `, ${state}` : ''}] ${file.file}: ${file.detail}`,
+    );
+  }
+  if (result.diff.length > 0) {
+    lines.push('diff:');
+    lines.push(...result.diff);
+  }
+  if (result.conflicts.length > 0) {
+    lines.push('Conflictos detectados; no se modificó ningún archivo.');
+    io.stdout(`${lines.join('\n')}\n`);
+    return 1;
+  }
+  for (const change of result.changes) lines.push(`cambio: ${change}`);
+  lines.push('');
+  io.stdout(`${lines.join('\n')}\n`);
+  return 0;
+}
+
+function parseConfidence(values: Values): number {
+  const raw = stringValue(values, 'confidence');
+  if (raw === undefined) {
+    throw new MemoriumError('invalid_argument', 'Missing --confidence.', 'Provide a number between 0 and 1.');
+  }
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1) {
+    throw new MemoriumError('invalid_argument', 'Invalid --confidence.', 'Provide a number between 0 and 1.');
+  }
+  return parsed;
+}
+
+function readContentArg(raw: string | undefined, io: CliIO): string | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === '-') return io.readStdin();
+  return raw;
+}
+
+function readJsonFileArg(file: string, io: CliIO, maxBytes = 2 * 1024 * 1024): unknown {
+  const resolved = path.resolve(io.cwd, file);
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(resolved);
+  } catch {
+    throw new MemoriumError('not_found', 'JSON file could not be read.', 'Check the path and permissions.');
+  }
+  if (!stat.isFile()) {
+    throw new MemoriumError('invalid_argument', 'Path is not a regular file.', 'Pass a JSON file path.');
+  }
+  if (stat.size > maxBytes) {
+    throw new MemoriumError('budget_exceeded', 'JSON file exceeds the allowed size.', `Use a file up to ${maxBytes} bytes.`, { limit_bytes: maxBytes });
+  }
+  try {
+    return JSON.parse(fs.readFileSync(resolved, 'utf8')) as unknown;
+  } catch {
+    throw new MemoriumError('invalid_argument', 'JSON file is not valid JSON.', 'Fix the JSON syntax and retry.');
+  }
+}
+
+function cmdProjectContext(args: string[], io: CliIO): number {
+  const options: OptionMap = {
+    project: { type: 'string' },
+    'all-projects': { type: 'boolean' },
+    name: { type: 'string' },
+    scope: { type: 'string' },
+    goals: { type: 'string' },
+    conventions: { type: 'string' },
+    constraints: { type: 'string' },
+    references: { type: 'string' },
+    reason: { type: 'string' },
+    'expected-version': { type: 'string' },
+    history: { type: 'boolean' },
+    'history-limit': { type: 'string' },
+    'client-request-id': { type: 'string' },
+  };
+  const { values, positionals } = parseCliArgs(args, options);
+  const sub = positionals[0];
+  if (boolValue(values, 'help') || !sub) return showHelp(io, 'project-context');
+  const json = boolValue(values, 'json');
+  const run = <T>(fn: (service: MemoryService) => T, render: (result: T) => string): number =>
+    withCliService(values, io, (service) => {
+      const result = fn(service);
+      if (json) io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+      else io.stdout(render(result));
+      return 0;
+    });
+  switch (sub) {
+    case 'import': {
+      const file = positionals[1];
+      const project = stringValue(values, 'project');
+      if (!file || !project) {
+        throw new MemoriumError('invalid_argument', 'project-context import requires <file> and --project.', 'Run "memorium project-context import examples/contexts/service-api.json --project <nombre>".');
+      }
+      const scope = scopeFromOption(stringValue(values, 'scope'));
+      const name = stringValue(values, 'name');
+      const reason = stringValue(values, 'reason');
+      const raw = readJsonFileArg(file, io);
+      return run(
+        (service) =>
+          service.projectContextImportTemplate(raw, {
+            project,
+            ...(name !== undefined ? { name } : {}),
+            ...(scope !== undefined ? { scope } : {}),
+            ...(reason !== undefined ? { reason } : {}),
+            cwd: io.cwd,
+          }),
+        (result) =>
+          [
+            `Contexto ${result.context.id} importado en v${result.context.version} (${result.context.status}).`,
+            ...(result.approval_required ? [`  borrador: aprobación pendiente (${result.approval_id})`] : []),
+            ...result.next_actions.map((action) => `- ${action}`),
+            '',
+          ].join('\n'),
+      );
+    }
+    case 'get': {
+      const project = stringValue(values, 'project');
+      const scope = scopeFromOption(stringValue(values, 'scope'));
+      const historyLimit = intValue(values, 'history-limit');
+      return run(
+        (service) =>
+          service.projectContextGet({
+            history: boolValue(values, 'history'),
+            ...(historyLimit !== undefined ? { historyLimit } : {}),
+            ...(project !== undefined ? { project } : {}),
+            ...(scope !== undefined ? { scope } : {}),
+          }),
+        (result) =>
+          result.context
+            ? [
+                `Contexto ${result.context.id} — ${result.context.name} v${result.context.version} (${result.context.status}, ${result.context.scope})`,
+                `  proyecto: ${result.context.project ?? '-'}`,
+                `  objetivos: ${result.context.goals.join(' | ') || '-'}`,
+                `  convenciones: ${result.context.conventions.join(' | ') || '-'}`,
+                `  restricciones: ${result.context.constraints.join(' | ') || '-'}`,
+                `  referencias: ${result.context.references.join(' | ') || '-'}`,
+                ...(result.history ? [`  historial: ${result.history.count} versiones`] : []),
+                '',
+              ].join('\n')
+            : 'Sin contexto de proyecto.\n',
+      );
+    }
+    case 'list': {
+      const project = stringValue(values, 'project');
+      return run(
+        (service) =>
+          service.projectContextList({
+            allProjects: boolValue(values, 'all-projects'),
+            ...(project !== undefined ? { project } : {}),
+          }),
+        (result) =>
+          [
+            `Contextos: ${result.count}`,
+            ...result.contexts.map(
+              (context) => `- [${context.id}] ${context.name} v${context.version} (${context.status}, ${context.scope}) — ${context.project ?? '-'}`,
+            ),
+            '',
+          ].join('\n'),
+      );
+    }
+    case 'save': {
+      const project = stringValue(values, 'project');
+      if (!project) {
+        throw new MemoriumError('invalid_argument', 'project-context save requires --project.', 'Pass --project <nombre>.');
+      }
+      const name = stringValue(values, 'name');
+      const scope = scopeFromOption(stringValue(values, 'scope'));
+      const goals = arrayOption(stringValue(values, 'goals'), 'goals');
+      const conventions = arrayOption(stringValue(values, 'conventions'), 'conventions');
+      const constraints = arrayOption(stringValue(values, 'constraints'), 'constraints');
+      const references = arrayOption(stringValue(values, 'references'), 'references');
+      const reason = stringValue(values, 'reason');
+      const expectedVersion = intValue(values, 'expected-version');
+      const clientRequestId = stringValue(values, 'client-request-id');
+      return run(
+        (service) =>
+          service.projectContextSave({
+            project,
+            ...(name !== undefined ? { name } : {}),
+            ...(scope !== undefined ? { scope } : {}),
+            ...(goals !== undefined ? { goals } : {}),
+            ...(conventions !== undefined ? { conventions } : {}),
+            ...(constraints !== undefined ? { constraints } : {}),
+            ...(references !== undefined ? { references } : {}),
+            ...(reason !== undefined ? { reason } : {}),
+            ...(expectedVersion !== undefined ? { expectedVersion } : {}),
+            ...(clientRequestId !== undefined ? { clientRequestId } : {}),
+          }),
+        (result) =>
+          [
+            `Contexto ${result.context.id} ${result.outcome === 'created' ? 'creado' : 'actualizado'} en v${result.context.version} (${result.context.status}).`,
+            ...(result.approval_required ? [`  borrador: aprobación pendiente (${result.approval_id})`] : []),
+            ...result.next_actions.map((action) => `- ${action}`),
+            '',
+          ].join('\n'),
+      );
+    }
+    case 'delete': {
+      const id = positionals[1];
+      if (!id) throw new MemoriumError('invalid_argument', 'project-context delete requires an id.', 'Pass ctx_<ULID>.');
+      const reason = stringValue(values, 'reason');
+      return run(
+        (service) => service.projectContextDelete(id, { ...(reason !== undefined ? { reason } : {}) }),
+        (result) => `Contexto ${result.id} borrado (soft) en ${result.deleted_at}.\n`,
+      );
+    }
+    default:
+      throw new MemoriumError('invalid_argument', 'Unknown project-context subcommand.', 'Use get, list, save or delete.');
+  }
+}
+
+function cmdDecision(args: string[], io: CliIO): number {
+  const options: OptionMap = {
+    project: { type: 'string' },
+    'all-projects': { type: 'boolean' },
+    if: { type: 'string' },
+    then: { type: 'string' },
+    'if-tags': { type: 'string' },
+    tags: { type: 'string' },
+    action: { type: 'string' },
+    priority: { type: 'string' },
+    skill: { type: 'string' },
+    reason: { type: 'string' },
+    status: { type: 'string' },
+    limit: { type: 'string' },
+    rule: { type: 'string' },
+    'include-workspace-wide': { type: 'boolean' },
+    'expected-updated-at': { type: 'string' },
+    'client-request-id': { type: 'string' },
+    situation: { type: 'string' },
+  };
+  const { values, positionals } = parseCliArgs(args, options);
+  const sub = positionals[0];
+  if (boolValue(values, 'help') || !sub) return showHelp(io, 'decision');
+  const json = boolValue(values, 'json');
+  const run = <T>(fn: (service: MemoryService) => T, render: (result: T) => string): number =>
+    withCliService(values, io, (service) => {
+      const result = fn(service);
+      if (json) io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+      else io.stdout(render(result));
+      return 0;
+    });
+  const renderRule = (rule: { id: string; status: string; action: string; priority: number; if_text: string; then_text: string; project: string | null }) =>
+    `- [${rule.id}] ${rule.status}/${rule.action} p=${rule.priority} (${rule.project ?? 'workspace'}) IF ${rule.if_text} THEN ${rule.then_text}`;
+  switch (sub) {
+    case 'create': {
+      const ifText = stringValue(values, 'if');
+      const thenText = stringValue(values, 'then');
+      const action = stringValue(values, 'action') ?? 'apply';
+      if (!ifText || !thenText) {
+        throw new MemoriumError('invalid_argument', 'decision create requires --if and --then.', 'Example: memorium decision create --if "deploy falla" --then "revisa variables" --action ask.');
+      }
+      const ifTags = listValue(stringValue(values, 'if-tags'));
+      const project = stringValue(values, 'project');
+      const priority = intValue(values, 'priority') ?? 0;
+      const skill = stringValue(values, 'skill');
+      const reason = stringValue(values, 'reason');
+      const clientRequestId = stringValue(values, 'client-request-id');
+      return run(
+        (service) =>
+          service.decisionRuleCreate({
+            ifText,
+            thenText,
+            action: action as never,
+            priority,
+            ...(ifTags !== undefined ? { ifTags } : {}),
+            ...(project !== undefined ? { project } : {}),
+            ...(skill !== undefined ? { skillId: skill } : {}),
+            ...(reason !== undefined ? { reason } : {}),
+            ...(clientRequestId !== undefined ? { clientRequestId } : {}),
+          }),
+        (result) => `${renderRule(result.rule)}${result.approval_required ? `\n  borrador: aprobación pendiente (${result.approval_id})` : '\n'}`,
+      );
+    }
+    case 'update': {
+      const id = positionals[1];
+      if (!id) throw new MemoriumError('invalid_argument', 'decision update requires a rule id.', 'Pass rul_<ULID>.');
+      const ifText = stringValue(values, 'if');
+      const thenText = stringValue(values, 'then');
+      const ifTags = listValue(stringValue(values, 'if-tags'));
+      const action = stringValue(values, 'action');
+      const priority = intValue(values, 'priority');
+      const skill = stringValue(values, 'skill');
+      const reason = stringValue(values, 'reason');
+      const expectedUpdatedAt = stringValue(values, 'expected-updated-at');
+      return run(
+        (service) =>
+          service.decisionRuleUpdate(id, {
+            ...(ifText !== undefined ? { ifText } : {}),
+            ...(thenText !== undefined ? { thenText } : {}),
+            ...(ifTags !== undefined ? { ifTags } : {}),
+            ...(action !== undefined ? { action: action as never } : {}),
+            ...(priority !== undefined ? { priority } : {}),
+            ...(skill !== undefined ? { skillId: skill } : {}),
+            ...(reason !== undefined ? { reason } : {}),
+            ...(expectedUpdatedAt !== undefined ? { expectedUpdatedAt } : {}),
+          }),
+        (result) => `${renderRule(result.rule)}\n`,
+      );
+    }
+    case 'rules':
+    case 'list': {
+      const project = stringValue(values, 'project');
+      const status = stringValue(values, 'status');
+      const limit = intValue(values, 'limit');
+      return run(
+        (service) =>
+          service.decisionRuleList({
+            allProjects: boolValue(values, 'all-projects'),
+            includeWorkspaceWide: !boolValue(values, 'all-projects') && values['include-workspace-wide'] !== false,
+            ...(project !== undefined ? { project } : {}),
+            ...(status !== undefined ? { status: status as never } : {}),
+            ...(limit !== undefined ? { limit } : {}),
+          }),
+        (result) => [
+          `Reglas: ${result.count} (proyecto: ${result.project ?? 'todos/workspace'})`,
+          ...result.rules.map(renderRule),
+          '',
+        ].join('\n'),
+      );
+    }
+    case 'decide':
+    case 'approve':
+    case 'deprecate': {
+      const id = sub === 'decide' ? positionals[1] : positionals[1];
+      const decisionRaw =
+        sub === 'decide' ? positionals[2] ?? stringValue(values, 'action') : sub === 'approve' ? 'approve' : 'deprecate';
+      if (!id || !decisionRaw) {
+        throw new MemoriumError('invalid_argument', 'decision decide requires <id> approve|deprecate.', 'Run "memorium decision --help".');
+      }
+      const reason = stringValue(values, 'reason');
+      return run(
+        (service) =>
+          service.decisionRuleDecide(id, {
+            decision: decisionRaw as never,
+            ...(reason !== undefined ? { reason } : {}),
+          }),
+        (result) => `${renderRule(result)}\n`,
+      );
+    }
+    case 'evaluate': {
+      const situation = [stringValue(values, 'situation'), ...positionals.slice(1)].filter(Boolean).join(' ').trim();
+      if (!situation) throw new MemoriumError('invalid_argument', 'decision evaluate requires a situation.', 'Pass the situation text.');
+      const tags = listValue(stringValue(values, 'tags')) ?? [];
+      const project = stringValue(values, 'project');
+      return run(
+        (service) =>
+          service.decisionEvaluate({
+            situation,
+            tags,
+            ...(project !== undefined ? { project } : {}),
+          }),
+        (result) => [
+          `Decisión: ${result.action} (${result.outcome}) — ${result.reason}`,
+          ...(result.question ? [`  pregunta: ${result.question}`] : []),
+          ...(result.suggestions.length > 0 ? [`  sugerencias: ${result.suggestions.join(' | ')}`] : []),
+          ...(result.warnings.length > 0 ? result.warnings.map((warning) => `  aviso: ${warning}`) : []),
+          `  journal: ${result.journal_id} · situación hash: ${result.situation_hash}`,
+          '',
+        ].join('\n'),
+      );
+    }
+    case 'journal': {
+      const ruleId = stringValue(values, 'rule');
+      const limit = intValue(values, 'limit');
+      return run(
+        (service) =>
+          service.decisionJournal({
+            ...(ruleId !== undefined ? { ruleId } : {}),
+            ...(limit !== undefined ? { limit } : {}),
+          }),
+        (result) =>
+          [
+            `Decisiones registradas: ${result.count}`,
+            ...result.events.map(
+              (event) => `- ${event.ts} [${event.branch}/${event.outcome}] regla=${event.rule_id ?? '-'} hash=${event.situation_hash.slice(0, 12)}…`,
+            ),
+            '',
+          ].join('\n'),
+      );
+    }
+    default:
+      throw new MemoriumError('invalid_argument', 'Unknown decision subcommand.', 'Use create, update, rules, decide, evaluate or journal.');
+  }
+}
+
+function cmdJudge(args: string[], io: CliIO): number {
+  if (args[0] === 'compare') return cmdCompare(args.slice(1), io);
+  const options: OptionMap = {
+    relation: { type: 'string' },
+    confidence: { type: 'string' },
+    'judgment-id': { type: 'string' },
+    'relation-id': { type: 'string' },
+    source: { type: 'string' },
+    target: { type: 'string' },
+    reason: { type: 'string' },
+    evidence: { type: 'string' },
+    'client-request-id': { type: 'string' },
+  };
+  const { values, positionals } = parseCliArgs(args, options);
+  if (boolValue(values, 'help')) return showHelp(io, 'judge');
+  const json = boolValue(values, 'json');
+  const judgmentId = positionals[0] ?? stringValue(values, 'judgment-id');
+  const relationId = stringValue(values, 'relation-id');
+  const sourceId = stringValue(values, 'source');
+  const targetId = stringValue(values, 'target');
+  const relation = stringValue(values, 'relation');
+  if (!relation) throw new MemoriumError('invalid_argument', 'judge requires --relation.', 'Use related|compatible|scoped|conflicts_with|supersedes|not_conflict.');
+  const confidence = parseConfidence(values);
+  const reason = stringValue(values, 'reason');
+  const evidence = stringValue(values, 'evidence');
+  const clientRequestId = stringValue(values, 'client-request-id');
+  return withCliService(values, io, (service) => {
+    const result = service.judge({
+      relation: relation as never,
+      confidence,
+      ...(judgmentId !== undefined ? { judgmentId } : {}),
+      ...(relationId !== undefined ? { relationId } : {}),
+      ...(sourceId !== undefined ? { sourceId } : {}),
+      ...(targetId !== undefined ? { targetId } : {}),
+      ...(reason !== undefined ? { reason } : {}),
+      ...(evidence !== undefined ? { evidence } : {}),
+      ...(clientRequestId !== undefined ? { clientRequestId } : {}),
+    });
+    if (json) io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+    else {
+      io.stdout(
+        [
+          `Relación ${result.relation.id} juzgada como ${result.relation.relation} (confianza ${result.relation.confidence ?? '-'}).`,
+          ...(result.must_confirm && result.guidance ? [`  aviso: ${result.guidance}`] : []),
+          ...(result.suppressed_future_candidates ? ['  not_conflict: suprime futuros candidatos y no aparece en listados de conflicto.'] : []),
+          '',
+        ].join('\n'),
+      );
+    }
+    return 0;
+  });
+}
+
+function cmdCompare(args: string[], io: CliIO): number {
+  const options: OptionMap = {
+    relation: { type: 'string' },
+    confidence: { type: 'string' },
+    reason: { type: 'string' },
+    evidence: { type: 'string' },
+    'client-request-id': { type: 'string' },
+  };
+  const { values, positionals } = parseCliArgs(args, options);
+  if (boolValue(values, 'help')) return showHelp(io, 'compare');
+  const json = boolValue(values, 'json');
+  const sourceId = positionals[0];
+  const targetId = positionals[1];
+  const relation = stringValue(values, 'relation');
+  if (!sourceId || !targetId || !relation) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'compare requires <source_id> <target_id> --relation <tipo> --confidence 0..1.',
+      'Run "memorium compare --help".',
+    );
+  }
+  const confidence = parseConfidence(values);
+  const reason = stringValue(values, 'reason');
+  const evidence = stringValue(values, 'evidence');
+  const clientRequestId = stringValue(values, 'client-request-id');
+  return withCliService(values, io, (service) => {
+    const result = service.compare({
+      sourceId,
+      targetId,
+      relation: relation as never,
+      confidence,
+      ...(reason !== undefined ? { reason } : {}),
+      ...(evidence !== undefined ? { evidence } : {}),
+      ...(clientRequestId !== undefined ? { clientRequestId } : {}),
+    });
+    if (json) io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+    else {
+      io.stdout(
+        `Relación ${result.relation.id}: ${result.relation.source_observation_id} ${result.relation.relation} ${result.relation.target_observation_id} (confianza ${result.relation.confidence ?? '-'})${result.must_confirm ? '\n  aviso: confianza < 0.7; pregunta al usuario.' : ''}\n`,
+      );
+    }
+    return 0;
+  });
+}
+
+function cmdConflicts(args: string[], io: CliIO): number {
+  const { values } = parseCliArgs(args, {
+    project: { type: 'string' },
+    'all-projects': { type: 'boolean' },
+    'include-not-conflict': { type: 'boolean' },
+    limit: { type: 'string' },
+  });
+  if (boolValue(values, 'help')) return showHelp(io, 'conflicts');
+  const json = boolValue(values, 'json');
+  const project = stringValue(values, 'project');
+  const limit = intValue(values, 'limit');
+  return withCliService(values, io, (service) => {
+    const result = service.listConflicts({
+      allProjects: boolValue(values, 'all-projects'),
+      includeNotConflict: boolValue(values, 'include-not-conflict'),
+      ...(project !== undefined ? { project } : {}),
+      ...(limit !== undefined ? { limit } : {}),
+    });
+    if (json) io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+    else {
+      io.stdout(
+        [
+          `Relaciones: ${result.count} · pendientes: ${result.pending} · conflictos juzgados: ${result.judged_conflicts}`,
+          ...result.relations.map(
+            (relation) =>
+              `- [${relation.id}] ${relation.status}/${relation.relation} (${relation.source_title ?? relation.source_observation_id} ↔ ${relation.target_title ?? relation.target_observation_id}) judgment=${relation.judgment_id ?? '-'}`,
+          ),
+          '',
+        ].join('\n'),
+      );
+    }
+    return 0;
+  });
+}
+
+function cmdConsolidate(args: string[], io: CliIO): number {
+  const options: OptionMap = {
+    title: { type: 'string' },
+    content: { type: 'string' },
+    tags: { type: 'string' },
+    reason: { type: 'string' },
+    confirm: { type: 'boolean' },
+    fingerprint: { type: 'string' },
+    'client-request-id': { type: 'string' },
+  };
+  const { values, positionals } = parseCliArgs(args, options);
+  if (boolValue(values, 'help')) return showHelp(io, 'consolidate');
+  const json = boolValue(values, 'json');
+  const sourceId = positionals[0];
+  const targetId = positionals[1];
+  if (!sourceId || !targetId) {
+    throw new MemoriumError('invalid_argument', 'consolidate requires <source_id> <target_id>.', 'Run "memorium consolidate --help".');
+  }
+  const title = stringValue(values, 'title');
+  const content = readContentArg(stringValue(values, 'content'), io);
+  const tags = listValue(stringValue(values, 'tags'));
+  const reason = stringValue(values, 'reason');
+  const fingerprint = stringValue(values, 'fingerprint');
+  const clientRequestId = stringValue(values, 'client-request-id');
+  return withCliService(values, io, (service) => {
+    const result = service.consolidate({
+      sourceId,
+      targetId,
+      confirm: boolValue(values, 'confirm'),
+      ...(title !== undefined ? { title } : {}),
+      ...(content !== undefined ? { content } : {}),
+      ...(tags !== undefined ? { tags } : {}),
+      ...(reason !== undefined ? { reason } : {}),
+      ...(fingerprint !== undefined ? { fingerprint } : {}),
+      ...(clientRequestId !== undefined ? { clientRequestId } : {}),
+    });
+    if (json) io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+    else {
+      io.stdout(
+        [
+          `Consolidación: ${result.wrote ? 'ESCRITA' : 'no escrita'} (confirmada=${result.confirmed}, stale=${result.stale}, already_completed=${result.already_completed})`,
+          `  motivo: ${result.reason}`,
+          `  fingerprint: ${result.fingerprint}`,
+          `  plan: ${result.preview.source_id} -> ${result.preview.target_id} (archiva origen, supersedes, ${result.preview.target_after.content_bytes} bytes destino)`,
+          ...(result.wrote ? [`  destino v${result.target?.revision_count} · origen estado ${result.source?.status}`] : ['  confirma repitiendo los mismos argumentos con --confirm --fingerprint <fp>.']),
+          '',
+        ].join('\n'),
+      );
+    }
+    return 0;
+  });
+}
+
+async function cmdEmbeddings(args: string[], io: CliIO): Promise<number> {
+  const { values, positionals } = parseCliArgs(args, {
+    project: { type: 'string' },
+    'all-projects': { type: 'boolean' },
+    force: { type: 'boolean' },
+  });
+  const sub = positionals[0] ?? 'status';
+  if (boolValue(values, 'help')) return showHelp(io, 'embeddings');
+  const json = boolValue(values, 'json');
+  const project = stringValue(values, 'project');
+  return withCliServiceAsync(values, io, async (service) => {
+    if (sub === 'status') {
+      const result = service.embeddingsStatus({
+        ...(boolValue(values, 'all-projects') ? { allProjects: true } : {}),
+        ...(project !== undefined ? { project } : {}),
+      });
+      if (json) io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+      else {
+        io.stdout(
+          [
+            `Embeddings: ${result.enabled ? 'activos' : 'desactivados'} (${result.reason ?? 'ok'}) · proveedor=${result.provider} modelo=${result.model || '-'}`,
+            `  vectores almacenados: ${result.stored_vectors}/${result.eligible_observations} elegibles · faltan: ${result.missing_vectors} · obsoletos: ${result.stale_vectors}`,
+            `  almacenamiento: ${result.storage} · umbral coseno híbrido: ${result.min_cosine}`,
+            '',
+          ].join('\n'),
+        );
+      }
+      return 0;
+    }
+    if (sub === 'reindex') {
+      const result = await service.embeddingsReindex({
+        allProjects: boolValue(values, 'all-projects'),
+        force: boolValue(values, 'force'),
+        ...(project !== undefined ? { project } : {}),
+      });
+      if (json) io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+      else {
+        io.stdout(
+          [
+            `Reindexado: indexados=${result.indexed} sin_cambios=${result.unchanged} privados_excluidos=${result.skipped_private}`,
+            ...(result.failed ? [`  fallo del proveedor (${result.error_code ?? 'unavailable'}): se mantiene el fallback léxico.`] : []),
+            '',
+          ].join('\n'),
+        );
+      }
+      return result.failed ? 1 : 0;
+    }
+    throw new MemoriumError('invalid_argument', 'Unknown embeddings subcommand.', 'Use status or reindex.');
+  });
+}
+
+function cmdObsidian(args: string[], io: CliIO): number {
+  const options: OptionMap = {
+    vault: { type: 'string' },
+    project: { type: 'string' },
+    'graph-config': { type: 'string' },
+    'on-human-edit': { type: 'string' },
+    'include-archived': { type: 'boolean' },
+    'include-globs': { type: 'string' },
+    'exclude-globs': { type: 'string' },
+    'max-file-bytes': { type: 'string' },
+    'max-files': { type: 'string' },
+    'include-private': { type: 'boolean' },
+    limit: { type: 'string' },
+    note: { type: 'string' },
+    reason: { type: 'string' },
+  };
+  const { values, positionals } = parseCliArgs(args, options);
+  const sub = positionals[0];
+  if (boolValue(values, 'help') || !sub) return showHelp(io, 'obsidian');
+  const json = boolValue(values, 'json');
+  const vaultPath = stringValue(values, 'vault');
+  const requireVault = (): string => {
+    if (!vaultPath) {
+      throw new MemoriumError('invalid_argument', 'This obsidian command requires --vault <ruta>.', 'Pass the vault directory.');
+    }
+    return vaultPath;
+  };
+  return withCliService(values, io, (service) => {
+    if (sub === 'status') {
+      const result = service.obsidianStatus({ ...(vaultPath !== undefined ? { vaultPath } : {}) });
+      if (json) io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+      else {
+        io.stdout(
+          [
+            `Obsidian: bóveda ${result.vault_path_configured ? 'configurada' : 'no indicada'} · namespace presente=${result.namespace_present} · entradas estado=${result.sync_state_entries ?? '-'} · grafo=${result.graph_config_present}`,
+            `  índice: ${result.index ? `${result.index.entry_count} notas (excluidas ${result.index.excluded_count}, omitidas ${result.index.skipped_count})` : 'sin indexar'}`,
+            `  writebacks pendientes: ${result.pending_writebacks}`,
+            '',
+          ].join('\n'),
+        );
+      }
+      return 0;
+    }
+    if (sub === 'export') {
+      const vault = requireVault();
+      const project = stringValue(values, 'project');
+      const graphConfig = stringValue(values, 'graph-config') ?? 'preserve';
+      const onHumanEdit = stringValue(values, 'on-human-edit') ?? 'preserve';
+      const result = service.obsidianExport({
+        vaultPath: vault,
+        graphConfig: graphConfig as never,
+        onHumanEdit: onHumanEdit as never,
+        includeArchived: boolValue(values, 'include-archived'),
+        ...(project !== undefined ? { project } : {}),
+      });
+      if (json) io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+      else {
+        io.stdout(
+          [
+            `Exportación Obsidian: ${result.notes} notas (${result.observations} observaciones, ${result.skills} skills) en namespace memorium/`,
+            `  escritas=${result.files_written} actualizadas=${result.files_updated} sin_cambios=${result.files_unchanged} borradas=${result.files_deleted}`,
+            `  ediciones humanas preservadas: ${result.skipped_human_edited.length} · archivos ajenos omitidos: ${result.skipped_foreign.length}`,
+            `  grafo: ${result.graph_config} · estado: ${result.state_entries} entradas`,
+            '',
+          ].join('\n'),
+        );
+      }
+      return 0;
+    }
+    if (sub === 'index') {
+      const vault = requireVault();
+      const includeGlobs = listValue(stringValue(values, 'include-globs'));
+      const excludeGlobs = listValue(stringValue(values, 'exclude-globs'));
+      const maxFileBytes = intValue(values, 'max-file-bytes');
+      const maxFiles = intValue(values, 'max-files');
+      const result = service.obsidianIndex({
+        vaultPath: vault,
+        includePrivate: boolValue(values, 'include-private'),
+        ...(includeGlobs !== undefined ? { includeGlobs } : {}),
+        ...(excludeGlobs !== undefined ? { excludeGlobs } : {}),
+        ...(maxFileBytes !== undefined ? { maxFileBytes } : {}),
+        ...(maxFiles !== undefined ? { maxFiles } : {}),
+      });
+      if (json) io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+      else {
+        io.stdout(
+          [
+            `Índice de bóveda (solo lectura): entradas=${result.entries} indexadas=${result.indexed} sin_cambios=${result.unchanged} eliminadas=${result.removed}`,
+            `  excluidas=${result.excluded} omitidas=${result.skipped}`,
+            ...result.citations.slice(0, 10).map((citation) => `  cita: ${citation}`),
+            '',
+          ].join('\n'),
+        );
+      }
+      return 0;
+    }
+    if (sub === 'search') {
+      const query = [stringValue(values, 'query'), ...positionals.slice(1)].filter(Boolean).join(' ').trim();
+      if (!query) throw new MemoriumError('invalid_argument', 'obsidian search requires a query.', 'Pass the query.');
+      const limit = intValue(values, 'limit');
+      const result = service.obsidianSearch({ query, ...(limit !== undefined ? { limit } : {}) });
+      if (json) io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+      else {
+        io.stdout(
+          [
+            `Citas en bóveda: ${result.count}`,
+            ...result.results.map((item) => `- ${item.citation} — ${item.title} (score ${item.score})`),
+            '',
+          ].join('\n'),
+        );
+      }
+      return 0;
+    }
+    if (sub === 'writeback') {
+      const vault = requireVault();
+      const notePath = stringValue(values, 'note');
+      if (!notePath) throw new MemoriumError('invalid_argument', 'obsidian writeback requires --note <ruta_nota>.', 'Pass a note path inside {vault}/memorium/.');
+      const reason = stringValue(values, 'reason');
+      const result = service.obsidianWriteback({
+        vaultPath: vault,
+        notePath,
+        ...(reason !== undefined ? { reason } : {}),
+      });
+      if (json) io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+      else {
+        io.stdout(
+          [
+            `Writeback: ${result.status} (nota no modificada)`,
+            `  nota: ${result.note_path} · gestionada=${result.managed} · hash_coincide=${result.hash_matches}`,
+            ...(result.queue_id ? [`  cola de revisión: ${result.queue_id}`] : []),
+            ...(result.approval_id ? [`  aprobación pendiente: ${result.approval_id}`] : []),
+            `  motivo: ${result.reason}`,
+            '',
+          ].join('\n'),
+        );
+      }
+      return 0;
+    }
+    throw new MemoriumError('invalid_argument', 'Unknown obsidian subcommand.', 'Use export, index, search, writeback or status.');
+  });
+}
+
+function cmdStuck(args: string[], io: CliIO): number {
+  const { values, positionals } = parseCliArgs(args, {});
+  if (boolValue(values, 'help')) return showHelp(io, 'stuck');
+  const sub = positionals[0] ?? 'status';
+  const dataDir = dataDirFrom(values, io);
+  const json = boolValue(values, 'json');
+  if (sub === 'reset') {
+    resetStuckState(dataDir);
+    if (json) io.stdout(okOutput({ reset: true }));
+    else io.stdout('Estado local de atascado reiniciado.\n');
+    return 0;
+  }
+  if (sub !== 'status') {
+    throw new MemoriumError('invalid_argument', 'Unknown stuck subcommand.', 'Use status or reset.');
+  }
+  const summary = stuckStateSummary(dataDir);
+  if (json) io.stdout(okOutput(summary));
+  else {
+    io.stdout(
+      [
+        `Señales locales de atascado: sesiones=${summary.sessions} episodios_ofertados=${summary.offered_episodes}`,
+        `  estado: ${summary.path} (sin telemetría remota)`,
+        '',
+      ].join('\n'),
+    );
+  }
+  return 0;
+}
+
+function openSyncRepo(
+  values: Values,
+  io: CliIO,
+  options: { allowEmpty?: boolean } = {},
+): { dataDir: string; db: SqliteDatabase; repo: SqliteRepository; workspace: { id: string; slug: string; settings_json: string } } {
+  const dataDir = dataDirFrom(values, io);
+  const dbPath = databasePathForDataDir(dataDir);
+  if (!fs.existsSync(dbPath)) {
+    if (options.allowEmpty) {
+      fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    } else {
+      throw notInitializedError();
+    }
+  }
+  const db = new SqliteDatabase(dbPath);
+  const repo = new SqliteRepository(db);
+  const workspace = repo.getOrCreateDefaultWorkspace(new Date().toISOString());
+  return { dataDir, db, repo, workspace };
+}
+
+function serverAuthToken(values: Values, io: CliIO): string {
+  const tokenFile = stringValue(values, 'token-file');
+  if (tokenFile !== undefined) {
+    const resolved = path.resolve(io.cwd, tokenFile);
+    if (!fs.existsSync(resolved)) {
+      throw new MemoriumError('invalid_argument', 'Token file not found.', 'Check --token-file; tokens are never accepted in argv.');
+    }
+    const text = fs.readFileSync(resolved, 'utf8').trim();
+    if (text.length > 0) return text;
+  }
+  const envToken = io.env.MEMORIUM_HTTP_TOKEN?.trim();
+  if (envToken) return envToken;
+  throw new MemoriumError(
+    'invalid_argument',
+    'Server token is missing.',
+    'Use MEMORIUM_HTTP_TOKEN or --token-file <fichero>; tokens are never accepted in argv.',
+  );
+}
+
+function normalizeServerUrl(raw: string | undefined): string {
+  if (!raw) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'Missing --url for server sync.',
+      'Pass --url http://127.0.0.1:8787 (or https via Caddy/Tailscale/Cloudflare Tunnel).',
+    );
+  }
+  const trimmed = raw.replace(/\/+$/, '');
+  if (!/^https?:\/\//i.test(trimmed)) {
+    throw new MemoriumError('invalid_argument', 'Server URL must start with http:// or https://.', 'Pass --url http://127.0.0.1:8787.');
+  }
+  return trimmed;
+}
+
+async function cmdSync(args: string[], io: CliIO): Promise<number> {
+  const { values, positionals } = parseCliArgs(args, {
+    dir: { type: 'string' },
+    'include-prompts': { type: 'boolean' },
+    'include-private': { type: 'boolean' },
+    status: { type: 'string' },
+    limit: { type: 'string' },
+    'keep-local': { type: 'boolean' },
+    'take-remote': { type: 'boolean' },
+    dismiss: { type: 'boolean' },
+    url: { type: 'string' },
+    'token-file': { type: 'string' },
+    since: { type: 'string' },
+    target: { type: 'string' },
+    batch: { type: 'string' },
+    verify: { type: 'boolean' },
+  });
+  if (boolValue(values, 'help')) return showHelp(io, 'sync');
+  const sub = positionals[0];
+  const json = boolValue(values, 'json');
+  const dir = path.resolve(io.cwd, stringValue(values, 'dir') ?? '.memorium-sync');
+
+  if (sub === 'init') {
+    const opened = openSyncRepo(values, io, { allowEmpty: true });
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      const manifest = path.resolve(dir, 'manifest.json');
+      if (!fs.existsSync(manifest)) {
+        fs.writeFileSync(
+          manifest,
+          `${JSON.stringify({ format: 'memorium.sync.manifest', schema_version: 1, entries: [] }, null, 2)}\n`,
+          'utf8',
+        );
+      }
+      const nodeId = ensureNodeIdentity(opened.repo, new Date().toISOString());
+      const status = syncStatus({ repo: opened.repo, workspaceId: opened.workspace.id, dir });
+      const data = { initialized: true, dir, node_id: nodeId, status };
+      if (json) io.stdout(okOutput(data, { workspace_id: opened.workspace.id }));
+      else io.stdout(`Sync Git inicializado en ${dir} (node_id ${nodeId}).\n`);
+      return 0;
+    } finally {
+      opened.db.close();
+    }
+  }
+
+  if (sub === 'export' || sub === 'push') {
+    if (sub === 'push' && stringValue(values, 'url') !== undefined) {
+      return await cmdSyncServerPush(values, io);
+    }
+    const opened = openSyncRepo(values, io);
+    try {
+      const result = gitExportSync({
+        repo: opened.repo,
+        workspaceId: opened.workspace.id,
+        dir,
+        includePrompts: boolValue(values, 'include-prompts'),
+        includePrivate: boolValue(values, 'include-private'),
+      });
+      if (json) io.stdout(okOutput(result, { workspace_id: opened.workspace.id }));
+      else {
+        io.stdout(
+          `Sync Git exportado en ${result.dir}: ${result.mutations} mutaciones, chunks nuevos=${result.chunks_created}, sin cambios=${result.chunks_unchanged}, manifest=${result.manifest_entries}.\n  private excluido=${result.policy.private_excluded} prompts excluidos=${result.policy.prompts_excluded} borradores excluidos=${result.policy.drafts_excluded}\n`,
+        );
+      }
+      return 0;
+    } finally {
+      opened.db.close();
+    }
+  }
+
+  if (sub === 'import' || sub === 'pull') {
+    const opened = openSyncRepo(values, io);
+    try {
+      const result = gitImportSync({ repo: opened.repo, workspaceId: opened.workspace.id, dir });
+      if (json) io.stdout(okOutput(result, { workspace_id: opened.workspace.id }));
+      else {
+        io.stdout(
+          `Sync Git importado desde ${result.dir}: chunks aplicados=${result.chunks_applied}, omitidos=${result.chunks_skipped}, propios=${result.chunks_owned}, mutaciones=${result.mutations_applied}, duplicadas=${result.mutations_duplicate}, conflictos=${result.conflicts}, pendientes=${result.pending_chunks}.\n`,
+        );
+      }
+      return 0;
+    } finally {
+      opened.db.close();
+    }
+  }
+
+  if (sub === 'status' || sub === undefined) {
+    const opened = openSyncRepo(values, io);
+    try {
+      const status = syncStatus({ repo: opened.repo, workspaceId: opened.workspace.id, dir });
+      const verified = boolValue(values, 'verify') ? verifyGitSyncDirectory(dir) : null;
+      const data = { ...status, ...(verified ? { verified } : {}) };
+      if (json) io.stdout(okOutput(data, { workspace_id: opened.workspace.id }));
+      else {
+        io.stdout(
+          [
+            `Sync estado — workspace=${opened.workspace.slug} nodo=${status.node_id}`,
+            `  manifest=${status.manifest_entries} pendientes=${status.pending_chunks} aplicados=${status.applied_chunks} rechazados=${status.rejected_chunks} corruptos=${status.corrupt_chunks.length}`,
+            `  conflictos abiertos=${status.conflicts_open} mutaciones=${status.mutations} tombstones=${status.tombstones}`,
+            `  cola offline: pending=${status.queue.pending ?? 0} retry=${status.queue.retry ?? 0} failed=${status.queue.failed ?? 0} synced=${status.queue.synced ?? 0} conflict=${status.queue.conflict ?? 0}`,
+            `  import_batches: completed=${status.import_batches.completed} rolled_back=${status.import_batches.rolled_back} failed=${status.import_batches.failed} pending=${status.import_batches.pending}`,
+            '',
+          ].join('\n'),
+        );
+      }
+      return status.corrupt_chunks.length > 0 || status.conflicts_open > 0 ? 1 : 0;
+    } finally {
+      opened.db.close();
+    }
+  }
+
+  if (sub === 'conflicts') {
+    const opened = openSyncRepo(values, io);
+    try {
+      const status = stringValue(values, 'status');
+      const conflicts = listSyncConflicts(opened.repo, opened.workspace.id, {
+        ...(status ? { status } : {}),
+        ...(stringValue(values, 'limit') ? { limit: Number(stringValue(values, 'limit')) } : {}),
+      });
+      if (json) io.stdout(okOutput({ conflicts, count: conflicts.length }, { workspace_id: opened.workspace.id }));
+      else if (conflicts.length === 0) io.stdout('Sin conflictos de sync.\n');
+      else {
+        io.stdout(
+          conflicts
+            .map(
+              (c) =>
+                `${String(c.id)} · ${String(c.status)} · ${String(c.kind)} · ${String(c.entity)}:${String(c.entity_id)}`,
+            )
+            .join('\n') + '\n',
+        );
+      }
+      return 0;
+    } finally {
+      opened.db.close();
+    }
+  }
+
+  if (sub === 'resolve') {
+    const conflictId = positionals[1];
+    if (!conflictId) {
+      throw new MemoriumError('invalid_argument', 'Missing conflict id.', 'Run "memorium sync resolve <id> --keep-local|--take-remote|--dismiss".');
+    }
+    const flags = [boolValue(values, 'keep-local'), boolValue(values, 'take-remote'), boolValue(values, 'dismiss')].filter(Boolean);
+    if (flags.length !== 1) {
+      throw new MemoriumError('invalid_argument', 'Choose exactly one of --keep-local, --take-remote or --dismiss.', 'Run "memorium sync resolve <id> --keep-local|--take-remote|--dismiss".');
+    }
+    const resolution = boolValue(values, 'take-remote') ? 'take_remote' : boolValue(values, 'dismiss') ? 'dismissed' : 'keep_local';
+    const opened = openSyncRepo(values, io);
+    try {
+      const actor = opened.repo.getOrCreateDefaultActor(opened.workspace.id, new Date().toISOString());
+      const result = resolveSyncConflict({
+        repo: opened.repo,
+        workspaceId: opened.workspace.id,
+        conflictId,
+        resolution,
+        actorId: actor.id,
+      });
+      if (json) io.stdout(okOutput(result, { workspace_id: opened.workspace.id }));
+      else io.stdout(`Conflicto ${String(result.id)} resuelto: ${String(result.status)}.\n`);
+      return 0;
+    } finally {
+      opened.db.close();
+    }
+  }
+
+  if (sub === 'queue') {
+    const action = positionals[1] ?? 'list';
+    const opened = openSyncRepo(values, io);
+    try {
+      if (action === 'list') {
+        const rows = listOfflineQueue({
+          repo: opened.repo,
+          workspaceId: opened.workspace.id,
+          ...(stringValue(values, 'target') ? { targetKey: stringValue(values, 'target') } : {}),
+          ...(stringValue(values, 'status') ? { status: stringValue(values, 'status') } : {}),
+        });
+        if (json) io.stdout(okOutput({ queue: rows, count: rows.length }, { workspace_id: opened.workspace.id }));
+        else io.stdout(`Cola offline: ${rows.length} entradas.\n`);
+        return 0;
+      }
+      if (action === 'enqueue') {
+        const targetKey = stringValue(values, 'target') ?? 'server';
+        const result = enqueueLocalMutationsForServer({
+          repo: opened.repo,
+          workspaceId: opened.workspace.id,
+          targetKey,
+          includePrompts: boolValue(values, 'include-prompts'),
+        });
+        if (json) io.stdout(okOutput({ target_key: targetKey, ...result }, { workspace_id: opened.workspace.id }));
+        else io.stdout(`Cola offline (${targetKey}): encoladas=${result.queued}, ya existentes=${result.skipped}.\n`);
+        return 0;
+      }
+      throw new MemoriumError('invalid_argument', `Unknown sync queue action "${action}".`, 'Use "memorium sync queue list|enqueue".');
+    } finally {
+      opened.db.close();
+    }
+  }
+
+  if (sub === 'server-pull') {
+    return await cmdSyncServerPull(values, io);
+  }
+
+  throw new MemoriumError(
+    'invalid_argument',
+    `Unknown sync subcommand "${sub ?? ''}".`,
+    'Use: init | export | import | pull | status | conflicts | resolve | queue | push --url | server-pull --url.',
+  );
+}
+
+async function cmdSyncServerPush(
+  values: Values,
+  io: CliIO,
+): Promise<number> {
+  const url = normalizeServerUrl(stringValue(values, 'url'));
+  const token = serverAuthToken(values, io);
+  const opened = openSyncRepo(values, io);
+  try {
+    const targetKey = `server:${url}`;
+    const enqueued = enqueueLocalMutationsForServer({
+      repo: opened.repo,
+      workspaceId: opened.workspace.id,
+      targetKey,
+      includePrompts: boolValue(values, 'include-prompts'),
+    });
+    const result = await processOfflineQueue({
+      repo: opened.repo,
+      workspaceId: opened.workspace.id,
+      targetKey,
+      sender: async (mutations) => {
+        const response = await fetch(`${url}/api/v1/sync/push`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ mutations }),
+        });
+        const parsed = (await response.json()) as {
+          ok?: boolean;
+          data?: { accepted?: Array<{ id: string; status?: string; conflict_id?: string | null; server_seq?: number | null }> };
+          error?: { code?: string; message?: string };
+        };
+        if (!response.ok || parsed.ok !== true) {
+          throw new Error(`${response.status} ${parsed.error?.code ?? 'sync_push_failed'}`);
+        }
+        return parsed.data?.accepted ?? [];
+      },
+    });
+    const data = { url, target_key: targetKey, enqueued, ...result };
+    if (boolValue(values, 'json')) io.stdout(okOutput(data, { workspace_id: opened.workspace.id }));
+    else {
+      io.stdout(
+        [
+          `Sync servidor (${url}): encoladas=${enqueued.queued}, enviadas=${result.sent}, conflictos=${result.conflicts}, fallidas=${result.failed}, pendientes=${result.remaining}.`,
+          ...(result.errors.length > 0 ? [`  errores: ${result.errors.join('; ')} (la cola conserva reintentos con backoff).`] : []),
+          '',
+        ].join('\n'),
+      );
+    }
+    return 0;
+  } finally {
+    opened.db.close();
+  }
+}
+
+async function cmdSyncServerPull(values: Values, io: CliIO): Promise<number> {
+  const url = normalizeServerUrl(stringValue(values, 'url'));
+  const token = serverAuthToken(values, io);
+  const opened = openSyncRepo(values, io);
+  try {
+    const sinceRaw = stringValue(values, 'since');
+    const since = sinceRaw && /^\d+$/.test(sinceRaw) ? Number(sinceRaw) : 0;
+    const limit = stringValue(values, 'limit') ?? '100';
+    const response = await fetch(`${url}/api/v1/sync/pull?since=${since}&limit=${limit}`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    const parsed = (await response.json()) as {
+      ok?: boolean;
+      data?: {
+        workspace_id: string;
+        next_cursor: number;
+        has_more: boolean;
+        items: Array<{
+          id: string;
+          entity: string;
+          entity_id: string;
+          op: string;
+          payload: Record<string, unknown>;
+          base_revision: number | null;
+          client_ts: string;
+        }>;
+      };
+      error?: { code?: string; message?: string };
+    };
+    if (!response.ok || parsed.ok !== true || !parsed.data) {
+      throw new MemoriumError('unavailable', `Server pull failed: ${parsed.error?.code ?? response.status}.`, 'Check URL/token and retry; the client queue is unaffected.');
+    }
+    const settings = resolveSettings(opened.workspace.settings_json);
+    const now = new Date().toISOString();
+    let applied = 0;
+    let duplicates = 0;
+    let conflicts = 0;
+    for (const item of parsed.data.items) {
+      if (item.entity === 'prompt' && !settings.shared_transport_allow_prompts) continue;
+      const mutation: SyncMutation = {
+        id: item.id,
+        entity: item.entity as SyncMutation['entity'],
+        entity_id: item.entity_id,
+        op: item.op as SyncMutation['op'],
+        payload: item.payload,
+        base_revision: item.base_revision,
+        client_ts: item.client_ts,
+      };
+      const result = applySyncMutation(
+        { repo: opened.repo, workspaceId: opened.workspace.id, actorId: null, settings, now },
+        mutation,
+        { sharedTransport: true, originNode: 'server' },
+      );
+      if (result.status === 'applied') applied += 1;
+      else if (result.status === 'duplicate') duplicates += 1;
+      else if (result.status === 'conflict') conflicts += 1;
+    }
+    const targetKey = `server:${url}`;
+    opened.repo.database().run(
+      `INSERT INTO sync_targets (workspace_id, target_key, kind, location, cursor_seq, last_pull_at, last_push_at, status_json, created_at, updated_at)
+       VALUES (?, ?, 'server', ?, ?, ?, NULL, ?, ?, ?)
+       ON CONFLICT(workspace_id, target_key) DO UPDATE SET
+         cursor_seq = MAX(sync_targets.cursor_seq, excluded.cursor_seq),
+         last_pull_at = excluded.last_pull_at,
+         status_json = excluded.status_json,
+         updated_at = excluded.updated_at`,
+      opened.workspace.id,
+      targetKey,
+      url,
+      parsed.data.next_cursor,
+      now,
+      JSON.stringify({ applied, duplicates, conflicts, has_more: parsed.data.has_more }),
+      now,
+      now,
+    );
+    const data = {
+      url,
+      next_cursor: parsed.data.next_cursor,
+      has_more: parsed.data.has_more,
+      items: parsed.data.items.length,
+      applied,
+      duplicates,
+      conflicts,
+    };
+    if (boolValue(values, 'json')) io.stdout(okOutput(data, { workspace_id: opened.workspace.id }));
+    else {
+      io.stdout(
+        `Sync pull servidor: recibidas=${data.items}, aplicadas=${applied}, duplicadas=${duplicates}, conflictos=${conflicts}, next_cursor=${data.next_cursor}, has_more=${data.has_more}.\n`,
+      );
+    }
+    return conflicts > 0 ? 1 : 0;
+  } finally {
+    opened.db.close();
+  }
+}
+
+function cmdMigrate(args: string[], io: CliIO): number {
+  const { values, positionals } = parseCliArgs(args, {
+    apply: { type: 'boolean' },
+    confirm: { type: 'boolean' },
+    shadow: { type: 'boolean' },
+    'shadow-dir': { type: 'string' },
+    'include-prompts': { type: 'boolean' },
+    'include-private': { type: 'boolean' },
+    workspace: { type: 'string' },
+    limit: { type: 'string' },
+  });
+  if (boolValue(values, 'help')) return showHelp(io, 'migrate');
+  const sub = positionals[0] ?? 'engram';
+  const json = boolValue(values, 'json');
+  if (sub === 'engram') {
+    const file = positionals[1];
+    if (!file) {
+      throw new MemoriumError(
+        'invalid_argument',
+        'Missing Engram export JSON file.',
+        'Run "memorium migrate engram <engram-export.json> [--shadow] [--apply --confirm]".',
+      );
+    }
+    const filePath = path.resolve(io.cwd, file);
+    let input: unknown;
+    try {
+      const stat = fs.statSync(filePath);
+      if (!stat.isFile()) throw new Error('not a file');
+      if (stat.size > 512 * 1024 * 1024) {
+        throw new MemoriumError('import_failed', 'Engram export file is too large.', 'Exports larger than 512 MiB are not supported.');
+      }
+      input = JSON.parse(fs.readFileSync(filePath, 'utf8')) as unknown;
+    } catch (error) {
+      if (error instanceof MemoriumError) throw error;
+      throw new MemoriumError(
+        'import_failed',
+        'Engram export file could not be read or is not valid JSON.',
+        'Provide the JSON file produced by "engram export" (never the internal SQLite database).',
+        { source_modified: false },
+      );
+    }
+    const apply = boolValue(values, 'apply');
+    if (boolValue(values, 'shadow') && apply) {
+      throw new MemoriumError('invalid_argument', 'Use either --shadow or --apply --confirm, not both.', 'Run shadow first, review, then apply.');
+    }
+    const dataDir = apply ? dataDirFrom(values, io) : undefined;
+    const report = migrateEngram({
+      input,
+      mode: apply ? 'apply' : 'shadow',
+      ...(dataDir ? { dataDir } : {}),
+      confirm: boolValue(values, 'confirm'),
+      ...(stringValue(values, 'shadow-dir') ? { shadowDir: stringValue(values, 'shadow-dir') } : {}),
+      includePrompts: boolValue(values, 'include-prompts'),
+      includePrivate: boolValue(values, 'include-private'),
+      ...(stringValue(values, 'workspace') ? { workspaceSlug: stringValue(values, 'workspace') } : {}),
+    });
+    if (json) io.stdout(okOutput(report));
+    else {
+      io.stdout(
+        [
+          `Migración Engram (${report.mode}) — batch ${report.batch_id} · origen versión ${report.source_version} · origen intacto=${!report.source_modified}`,
+          `  fuente: sesiones=${report.source_counts.sessions} observaciones=${report.source_counts.observations} prompts=${report.source_counts.prompts} relaciones=${report.source_counts.relations}`,
+          `  importado: proyectos=${report.counts.projects} sesiones=${report.counts.sessions} resúmenes=${report.counts.session_summaries} observaciones=${report.counts.observations} relaciones=${report.counts.relations} prompts=${report.counts.prompts} versiones_sintetizadas=${report.counts.observation_versions_synthesized}`,
+          `  omitidos: private=${report.counts.skipped_private} prompts=${report.counts.skipped_prompts} borrados=${report.counts.skipped_deleted} relaciones_colgantes=${report.counts.skipped_dangling_relations} existentes=${report.counts.skipped_existing}`,
+          `  discrepancias=${report.discrepancies.length} avisos=${report.warnings.length} rollback=${report.rollback.available ? `memorium migrate rollback ${report.rollback.batch_id}` : 'no disponible en sombra'}`,
+          '',
+        ].join('\n'),
+      );
+      if (report.mode === 'shadow') {
+        io.stdout('Modo sombra: no se modificó la base destino; revisa el informe y repite con --apply --confirm para cutover.\n');
+      }
+    }
+    return 0;
+  }
+  if (sub === 'rollback') {
+    const batchId = positionals[1];
+    if (!batchId) {
+      throw new MemoriumError('invalid_argument', 'Missing import batch id.', 'Run "memorium migrate rollback <batch-id>".');
+    }
+    const dataDir = dataDirFrom(values, io);
+    const dbPath = databasePathForDataDir(dataDir);
+    if (!fs.existsSync(dbPath)) throw notInitializedError();
+    const db = new SqliteDatabase(dbPath);
+    try {
+      const repo = new SqliteRepository(db);
+      const result = rollbackImportBatch({ repo, batchId });
+      if (json) io.stdout(okOutput(result));
+      else {
+        io.stdout(
+          `Batch ${result.batch_id} revertido (${result.status}); entidades eliminadas=${result.total_deleted} (${Object.entries(result.deleted)
+            .map(([key, value]) => `${key}=${value}`)
+            .join(', ')}). Origen Engram intacto.\n`,
+        );
+      }
+      return 0;
+    } finally {
+      db.close();
+    }
+  }
+  if (sub === 'batches' || sub === 'status') {
+    const dataDir = dataDirFrom(values, io);
+    const dbPath = databasePathForDataDir(dataDir);
+    if (!fs.existsSync(dbPath)) throw notInitializedError();
+    const db = new SqliteDatabase(dbPath);
+    try {
+      const repo = new SqliteRepository(db);
+      const workspace = stringValue(values, 'workspace')
+        ? repo.getWorkspaceBySlug(stringValue(values, 'workspace') ?? '')
+        : null;
+      if (stringValue(values, 'workspace') && !workspace) {
+        throw new MemoriumError('not_found', 'Workspace not found.', 'Check the workspace slug.');
+      }
+      const batches = listImportBatches(
+        repo,
+        workspace?.id,
+        stringValue(values, 'limit') ? Number(stringValue(values, 'limit')) : 100,
+      );
+      if (json) io.stdout(okOutput({ batches, count: batches.length }));
+      else if (batches.length === 0) io.stdout('Sin batches de importación.\n');
+      else {
+        io.stdout(
+          batches
+            .map(
+              (batch) =>
+                `${batch.id} · ${batch.kind} · ${batch.status} · sombra=${batch.shadow} · ${batch.created_at}`,
+            )
+            .join('\n') + '\n',
+        );
+      }
+      return 0;
+    } finally {
+      db.close();
+    }
+  }
+  throw new MemoriumError(
+    'invalid_argument',
+    `Unknown migrate subcommand "${sub}".`,
+    'Use: migrate engram <file> [--shadow] [--apply --confirm] | migrate rollback <batch-id> | migrate batches.',
+  );
+}
+
+function cmdRepair(args: string[], io: CliIO): number {
+  const { values, positionals } = parseCliArgs(args, {
+    confirm: { type: 'boolean' },
+    'dry-run': { type: 'boolean' },
+  });
+  if (boolValue(values, 'help')) return showHelp(io, 'repair');
+  if (positionals.length > 0) {
+    throw new MemoriumError('invalid_argument', 'repair does not accept positional arguments.', 'Run "memorium repair [--dry-run|--confirm]".');
+  }
+  const dataDir = dataDirFrom(values, io);
+  const dbPath = databasePathForDataDir(dataDir);
+  if (!fs.existsSync(dbPath)) throw notInitializedError();
+  const db = new SqliteDatabase(dbPath);
+  try {
+    const repo = new SqliteRepository(db);
+    const workspace = repo.getOrCreateDefaultWorkspace(new Date().toISOString());
+    const confirm = boolValue(values, 'confirm') && !boolValue(values, 'dry-run');
+    const data = confirm
+      ? applyRepair(repo, { workspaceId: workspace.id, actorId: repo.getOrCreateDefaultActor(workspace.id, new Date().toISOString()).id })
+      : previewRepair(repo, { workspaceId: workspace.id });
+    if (boolValue(values, 'json')) io.stdout(okOutput(data, { workspace_id: workspace.id, mode: confirm ? 'apply' : 'preview' }));
+    else {
+      const preview = 'preview' in data ? data.preview : data;
+      io.stdout(
+        [
+          `Repair ${confirm ? 'aplicado' : '(previsualización; usa --confirm para aplicar)'} — acciones seguras=${preview.actions.length}, entidades=${preview.total_actions}`,
+          ...preview.actions.map((action) => `  ${action.id}: ${action.count} — ${action.description}`),
+          `  incidencias no automáticas: conflictos abiertos=${preview.issues.open_conflicts}, batches incompletos=${preview.issues.incomplete_batches}`,
+          'Repair no borra contenido ni resuelve conflictos; usa "memorium sync conflicts/resolve" y "memorium migrate rollback".',
+          '',
+        ].join('\n'),
+      );
+    }
+    return 0;
+  } finally {
+    db.close();
+  }
+}
+
+export async function main(argv: string[], io: CliIO = createProcessIO()): Promise<number> {
+  const jsonRequested = argv.includes('--json');
+  try {
+    if (argv.length === 0) {
+      io.stdout(MAIN_HELP);
+      return 0;
+    }
+    const first = argv[0];
+    if (first === '--help' || first === '-h' || first === 'help') {
+      return showHelp(io, argv[1]);
+    }
+    if (first === '--version' || first === '-V') {
+      io.stdout(`memorium ${MEMORIUM_VERSION}\n`);
+      return 0;
+    }
+    const rest = argv.slice(1);
+    switch (first) {
+      case 'init':
+        return cmdInit(rest, io);
+      case 'doctor':
+        return cmdDoctor(rest, io);
+      case 'save':
+        return await cmdSave(rest, io);
+      case 'search':
+        return await cmdSearch(rest, io);
+      case 'get':
+        return cmdGet(rest, io);
+      case 'timeline':
+        return cmdTimeline(rest, io);
+      case 'context':
+        return cmdContext(rest, io);
+      case 'update':
+        return cmdUpdate(rest, io);
+      case 'delete':
+        return cmdDelete(rest, io);
+      case 'pin':
+        return cmdPin(rest, io, true);
+      case 'unpin':
+        return cmdPin(rest, io, false);
+      case 'review':
+        return cmdReview(rest, io);
+      case 'export':
+        return cmdExport(rest, io);
+      case 'import':
+        return cmdImport(rest, io);
+      case 'project':
+        return cmdProject(rest, io);
+      case 'skill':
+        return cmdSkill(rest, io);
+      case 'ledger':
+        return cmdLedger(rest, io);
+      case 'settings':
+        return cmdSettings(rest, io);
+      case 'serve':
+        return await cmdServe(rest, io);
+      case 'backup':
+        return await cmdBackup(rest, io);
+      case 'restore':
+        return cmdRestore(rest, io);
+      case 'workspace':
+        return cmdWorkspace(rest, io);
+      case 'membership':
+        return cmdMembership(rest, io);
+      case 'token':
+        return cmdToken(rest, io);
+      case 'approval':
+        return cmdApproval(rest, io);
+      case 'privacy':
+        return cmdPrivacy(rest, io);
+      case 'forget-subject':
+        return cmdForgetSubject(rest, io);
+      case 'audit':
+        return cmdAudit(rest, io);
+      case 'health':
+        return cmdHealth(rest, io);
+      case 'metrics':
+        return cmdMetrics(rest, io);
+      case 'project-context':
+        return cmdProjectContext(rest, io);
+      case 'decision':
+        return cmdDecision(rest, io);
+      case 'judge':
+        return cmdJudge(rest, io);
+      case 'compare':
+        return cmdCompare(rest, io);
+      case 'conflicts':
+        return cmdConflicts(rest, io);
+      case 'consolidate':
+        return cmdConsolidate(rest, io);
+      case 'embeddings':
+        return await cmdEmbeddings(rest, io);
+      case 'obsidian':
+        return cmdObsidian(rest, io);
+      case 'stuck':
+        return cmdStuck(rest, io);
+      case 'sync':
+        return await cmdSync(rest, io);
+      case 'migrate':
+        return cmdMigrate(rest, io);
+      case 'repair':
+        return cmdRepair(rest, io);
+      case 'mcp':
+        return await cmdMcp(rest, io);
+      case 'hook':
+        return await cmdHook(rest, io);
+      case 'setup':
+        return await cmdSetup(rest, io);
+      default:
+        throw new MemoriumError(
+          'invalid_argument',
+          'Unknown command.',
+          'Run "memorium --help" to list available commands.',
+        );
+    }
+  } catch (error) {
+    const err = toMemoriumError(error);
+    if (jsonRequested) {
+      io.stderr(`${JSON.stringify(err.toJSON(), null, 2)}\n`);
+    } else {
+      io.stderr(`error [${err.code}]: ${err.message}\nremediation: ${err.remediation}\n`);
+    }
+    return 1;
+  }
+}
