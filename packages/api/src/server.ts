@@ -1998,6 +1998,20 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
     };
   });
 
+  app.get('/api/v1/work/items/:queue/:id/context', async (request) => {
+    const auth = resolveAuth(request, false);
+    assertHttpRole(['owner', 'approver', 'member', 'reader'], auth, 'inspect work item');
+    const params = request.params as { queue?: string; id?: string };
+    return {
+      ok: true,
+      data: makeWorkForAuth(auth).inspect({
+        queue: (params.queue ?? '') as AutomationCategory,
+        id: params.id ?? '',
+        view: workViewForAuth(auth),
+      }),
+    };
+  });
+
   app.post('/api/v1/work/items/:queue/:id/claim', async (request) => {
     const auth = resolveAuth(request, true);
     assertHttpRole(['owner', 'approver', 'member'], auth, 'claim work item');
