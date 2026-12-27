@@ -663,6 +663,8 @@ const ORDER_SQL: Record<ObservationOrder, string> = {
   pinned_updated_desc: 'o.pinned_local DESC, o.updated_at DESC, o.id DESC',
   review_due_asc: 'o.review_after ASC, o.id ASC',
   created_asc: 'o.created_at ASC, o.id ASC',
+  created_desc: 'o.created_at DESC, o.id DESC',
+  title_asc: 'o.title COLLATE NOCASE ASC, o.id ASC',
 };
 
 function buildFilter(
@@ -675,6 +677,13 @@ function buildFilter(
   if (filter.projectId !== undefined) {
     clauses.push('o.project_id = ?');
     params.push(filter.projectId);
+  }
+  if (filter.projectIds !== undefined) {
+    if (filter.projectIds.length === 0) clauses.push('1 = 0');
+    else {
+      clauses.push(`o.project_id IN (${filter.projectIds.map(() => '?').join(', ')})`);
+      params.push(...filter.projectIds);
+    }
   }
   if (filter.scopes) {
     if (filter.scopes.length === 0) clauses.push('1 = 0');
@@ -697,6 +706,20 @@ function buildFilter(
   if (filter.dueBefore !== undefined) {
     clauses.push('o.review_after IS NOT NULL AND o.review_after <= ?');
     params.push(filter.dueBefore);
+  }
+  if (filter.freshAfter !== undefined) {
+    clauses.push('(o.review_after IS NULL OR o.review_after > ?)');
+    params.push(filter.freshAfter);
+  }
+  if (filter.tag !== undefined) {
+    clauses.push(
+      'EXISTS (SELECT 1 FROM observation_tags ot WHERE ot.observation_id = o.id AND ot.tag = ?)',
+    );
+    params.push(filter.tag);
+  }
+  if (filter.sessionId !== undefined) {
+    clauses.push('o.session_id = ?');
+    params.push(filter.sessionId);
   }
   clauses.push('o.deleted_at IS NULL');
   if (options?.since !== undefined) {
@@ -1992,6 +2015,18 @@ export class SqliteRepository implements MemoryRepository {
     return this.db
       .all('SELECT * FROM relations WHERE workspace_id = ? ORDER BY created_at ASC, id ASC', workspaceId)
       .map(mapRelation);
+  }
+
+  listSessionObservations(workspaceId: string, sessionId: string): ObservationRow[] {
+    return this.db
+      .all(
+        `SELECT * FROM observations
+         WHERE workspace_id = ? AND session_id = ? AND deleted_at IS NULL
+         ORDER BY created_at ASC, id ASC`,
+        workspaceId,
+        sessionId,
+      )
+      .map(mapObservation);
   }
 
   listRelationsForObservation(workspaceId: string, observationId: string): RelationRow[] {

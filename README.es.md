@@ -19,6 +19,7 @@ MemoriuM almacena conocimiento verificable y durable (observaciones) y procedimi
 - **Espejo Obsidian:** export unidireccional a `{vault}/memorium/`, índice de bóveda de solo lectura con citas `vault://` y writeback acotado que encola ediciones humanas para revisión.
 - **Búsqueda híbrida local opcional:** desactivada por defecto; embeddings locales vía Ollama o endpoint OpenAI-compatible, coseno en proceso y fallback léxico.
 - **Contratos congelados:** snapshots versionados de MCP y OpenAPI con tests de contrato.
+- **Dashboard integrado:** `memorium dashboard` / `memorium --dashboard` sirve un dashboard autocontenido y accesible desde el mismo servidor Fastify y los servicios de `@memorium/core` (sesión local en loopback o login por token; CSP, CSRF, RBAC, privacidad, aprobaciones, auditoría y backups). Guía: [docs/dashboard.md](docs/dashboard.md).
 
 ## Requisitos
 
@@ -98,6 +99,7 @@ cat ~/.memorium/bootstrap-token   # token bootstrap de un solo uso, nunca en log
 ```
 
 - Abre `http://127.0.0.1:8787/` para canjear el bootstrap o entrar con un token `mrm_...`. La UI estática cubre búsqueda e historial, skills, cola de revisión, aprobaciones, privacidad, conflictos y consolidación, contextos, reglas, ledger, stats, health, Obsidian/híbrido y Sync/Migración.
+- Dashboard integrado en `http://127.0.0.1:8787/dashboard` con `memorium serve` (login por token/bootstrap) y con `pnpm memorium dashboard` en loopback (sesión local automática, puerto por defecto `8788`, `--open`/`--no-open`, `--project`, `--workspace`, `--no-auth`, `--json`). Ver [docs/dashboard.md](docs/dashboard.md).
 - Docker Compose, TLS con Caddy, Cloudflare Tunnel y Tailscale: [docs/selfhost.md](docs/selfhost.md) y [deploy/README.md](deploy/README.md).
 - Sync entre máquinas con chunks Git (`.memorium-sync/`) o push/pull de servidor con conflictos, tombstones y cola offline: [docs/sync.md](docs/sync.md).
 - RBAC, tokens, aprobaciones, política de privacidad, métricas y mantenimiento: [docs/administration.md](docs/administration.md).
@@ -166,6 +168,7 @@ Más en [examples/skills/README.md](examples/skills/README.md).
 |---|---|
 | [Quickstart](docs/quickstart.md) | Puesta en marcha local, CLI, hosts MCP, ejemplos, backup |
 | [Selfhost](docs/selfhost.md) | Servidor de un nodo, bootstrap, RBAC, TLS, túneles, Docker |
+| [Dashboard](docs/dashboard.md) | Dashboard integrado local/servidor: modos de auth, vistas, seguridad, API, troubleshooting |
 | [Administración](docs/administration.md) | Workspaces, roles, tokens, privacidad, audit, métricas |
 | [Backup y restore](docs/backup-restore.md) | Backups `.mrmbk` cifrados, drills de restore, export/import |
 | [Seguridad y hardening](docs/security-hardening.md) | Checklist del servidor, controles aplicados, cadena de suministro, incidentes |

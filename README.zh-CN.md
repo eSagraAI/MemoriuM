@@ -19,6 +19,7 @@ MemoriuM 保存可验证的长期知识（observations）和已审批的流程�
 - **Obsidian 镜像：** 单向导出到 `{vault}/memorium/`，只读 vault 索引并提供 `vault://` 引用，受限写回会把人工编辑加入待审队列。
 - **可选本地混合搜索：** 默认关闭；支持本地 Ollama 或 OpenAI 兼容端点的 embeddings、进程内余弦相似度和词法回退。
 - **冻结契约：** 带版本号的 MCP 与 OpenAPI 快照及契约测试。
+- **集成仪表盘：** `memorium dashboard` / `memorium --dashboard` 由同一个 Fastify 服务器与 `@memorium/core` 服务提供自包含、可访问的仪表盘（loopback 本地会话或令牌登录；CSP、CSRF、RBAC、隐私、审批、审计与备份）。指南：[docs/dashboard.md](docs/dashboard.md)。
 
 ## 环境要求
 
@@ -98,6 +99,7 @@ cat ~/.memorium/bootstrap-token   # 一次性 bootstrap 令牌，绝不写入日
 ```
 
 - 打开 `http://127.0.0.1:8787/` 兑换 bootstrap 令牌，或使用 `mrm_...` API 令牌登录。静态 UI 覆盖搜索与历史、技能、审核队列、审批、隐私、冲突与整合、上下文、规则、ledger、统计、健康、Obsidian/混合搜索以及 Sync/迁移。
+- 在 `memorium serve` 下访问 `http://127.0.0.1:8787/dashboard`（令牌/bootstrap 登录）；或在 loopback 运行 `pnpm memorium dashboard`（自动本地会话，默认端口 `8788`，支持 `--open`/`--no-open`、`--project`、`--workspace`、`--no-auth`、`--json`）。详见 [docs/dashboard.md](docs/dashboard.md)。
 - Docker Compose、Caddy TLS、Cloudflare Tunnel 与 Tailscale：[docs/selfhost.md](docs/selfhost.md) 和 [deploy/README.md](deploy/README.md)。
 - 使用 Git chunks（`.memorium-sync/`）或服务器 push/pull（支持冲突、墓碑和离线重试队列）在多台机器间同步：[docs/sync.md](docs/sync.md)。
 - RBAC、令牌、审批、隐私策略、指标与维护：[docs/administration.md](docs/administration.md)。
@@ -166,6 +168,7 @@ pnpm memorium project-context import examples/contexts/service-api.json --projec
 |---|---|
 | [快速开始](docs/quickstart.md) | 本地安装、CLI、MCP 主机、示例、备份 |
 | [自托管](docs/selfhost.md) | 单节点服务、bootstrap、RBAC、TLS、隧道、Docker |
+| [Dashboard](docs/dashboard.md) | 集成仪表盘（本地/服务器）：认证、视图、安全、API、故障排查 |
 | [管理](docs/administration.md) | 工作区、角色、令牌、隐私、审计、指标 |
 | [备份与恢复](docs/backup-restore.md) | 加密 `.mrmbk` 备份、恢复演练、导出/导入 |
 | [安全与加固](docs/security-hardening.md) | 服务器检查清单、已应用控制、供应链、事件响应 |

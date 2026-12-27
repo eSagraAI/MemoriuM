@@ -155,6 +155,7 @@ export interface MemoryRepository {
   insertObservation(row: ObservationRow): void;
   updateObservation(row: ObservationRow): void;
   getObservation(workspaceId: string, id: string): ObservationRow | null;
+  listSessionObservations(workspaceId: string, sessionId: string): ObservationRow[];
   findLivingByTopicKey(
     workspaceId: string,
     projectId: string,

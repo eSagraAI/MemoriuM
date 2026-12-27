@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -65,7 +66,7 @@ import {
   type TimelineInput,
   type UpdateObservationInput,
 } from '@memorium/core';
-import { startMemoriumServer } from '@memorium/api';
+import { isLoopbackHost, startMemoriumServer } from '@memorium/api';
 import {
   HOOK_EVENTS,
   isProfileName,
@@ -120,6 +121,7 @@ Comandos:
   ledger     Consulta el ledger append-only (activaciones, no_match, outcomes, aprobaciones)
   settings   Muestra o actualiza ajustes versionados (fórmulas, umbrales, presupuestos)
   serve      Servidor selfhost Fastify: REST /api/v1, MCP Streamable HTTP /mcp, UI y /health
+  dashboard  Dashboard local integrado en loopback (o invocable como --dashboard); abre /dashboard
   backup     Snapshot consistente SQLite + archivo cifrado AES-256-GCM + manifest/checksum
   restore    Valida y restaura un backup cifrado; aplica migraciones pendientes
   workspace  Workspaces: create|list|bootstrap|settings
@@ -152,6 +154,8 @@ Opciones globales:
 
 Ejemplos:
   memorium init
+  memorium dashboard --open
+  memorium dashboard --port 8788 --no-open --json
   memorium save --title "Política de reintentos" --content "..." --type decision --topic-key auth/retries --tags auth,retries
   memorium search "reintentos" --project mi-proyecto
   memorium get obs_... --history
@@ -249,6 +253,21 @@ En el primer arranque sin workspaces crea "default" (team) y escribe un token de
 bootstrap de un solo uso en <data-dir>/bootstrap-token (0600, nunca en logs).
 TLS: usa un reverse proxy (Caddy/Cloudflare Tunnel/Tailscale) delante; el bind
 por defecto es loopback 127.0.0.1.`,
+  dashboard: `Uso: memorium dashboard [--port 8788] [--host 127.0.0.1] [--open|--no-open]
+       [--project <nombre>] [--workspace <slug>] [--no-auth] [--data-dir ruta] [--json]
+       (también: memorium --dashboard [opciones])
+
+Abre el dashboard integrado servido por el propio Fastify de Memorium con los
+servicios reales de @memorium/core (RBAC, privacidad, aprobaciones, auditoría).
+En loopback (127.0.0.1, localhost, ::1) emite automáticamente una sesión de UI
+local con rol owner del workspace personal; --no-auth lo desactiva y exige
+token de API o bootstrap. En un host no-loopback la autenticación local queda
+desactivada siempre (se crea "default" con bootstrap-token si hace falta).
+--open abre el navegador (por defecto en TTY interactivo); --no-open lo evita.
+--json imprime {ok,data:{url,dashboard_url,host,port,local_auth,...}} y no abre
+navegador. Ctrl+C detiene el servidor limpiamente. Puerto en uso devuelve error
+estructurado con remediación (usa --port 0 para puerto efímero).
+`,
   backup: `Uso: memorium backup [--out <archivo>] [--passphrase-file <fichero>] [--passphrase-stdin] [--data-dir ruta] [--json]
 
 Snapshot consistente con la API de backup de SQLite (WAL) y lo cifra con AES-256-GCM
@@ -513,6 +532,7 @@ function dataDirFrom(values: Values, io: CliIO): string {
 }
 
 function showHelp(io: CliIO, command?: string): number {
+  if (command === '--dashboard') command = 'dashboard';
   if (command) {
     const text = COMMAND_HELP[command];
     if (!text) {
@@ -2240,6 +2260,144 @@ async function cmdServe(args: string[], io: CliIO): Promise<number> {
     };
     process.once('SIGINT', finish);
     process.once('SIGTERM', finish);
+  });
+  await server.close();
+  return 0;
+}
+
+function openDashboardUrl(url: string, io: CliIO): void {
+  try {
+    let command: string;
+    let args: string[];
+    if (process.platform === 'win32') {
+      command = 'cmd';
+      args = ['/c', 'start', '', url];
+    } else if (process.platform === 'darwin') {
+      command = 'open';
+      args = [url];
+    } else {
+      command = 'xdg-open';
+      args = [url];
+    }
+    const child = spawn(command, args, { stdio: 'ignore', detached: true, env: io.env });
+    child.on('error', () => {
+      io.stderr('No se pudo abrir el navegador automáticamente. Abre la URL del dashboard manualmente.\n');
+    });
+    child.unref();
+  } catch {
+    io.stderr('No se pudo abrir el navegador automáticamente. Abre la URL del dashboard manualmente.\n');
+  }
+}
+
+async function cmdDashboard(args: string[], io: CliIO): Promise<number> {
+  const { values, positionals } = parseCliArgs(args, {
+    host: { type: 'string' },
+    port: { type: 'string' },
+    open: { type: 'boolean' },
+    'no-open': { type: 'boolean' },
+    workspace: { type: 'string' },
+    project: { type: 'string' },
+    'no-auth': { type: 'boolean' },
+  });
+  if (boolValue(values, 'help')) return showHelp(io, 'dashboard');
+  if (positionals.length > 0) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'Unexpected positional argument for dashboard.',
+      'Run "memorium dashboard --help".',
+    );
+  }
+  if (boolValue(values, 'open') && boolValue(values, 'no-open')) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'Use either --open or --no-open, not both.',
+      'Pick one of the two flags.',
+    );
+  }
+  const dataDir = dataDirFrom(values, io);
+  const hostRaw = stringValue(values, 'host') ?? io.env.MEMORIUM_DASHBOARD_HOST?.trim() ?? '127.0.0.1';
+  const host = hostRaw.replace(/^\[|\]$/g, '').trim();
+  if (!host || !/^[A-Za-z0-9.:-]+$/.test(host)) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'Invalid --host value.',
+      'Use a hostname or IP literal such as 127.0.0.1, localhost, ::1 or 0.0.0.0.',
+    );
+  }
+  const port = intValue(values, 'port') ?? (Number(io.env.MEMORIUM_DASHBOARD_PORT) > 0 ? Number(io.env.MEMORIUM_DASHBOARD_PORT) : 8788);
+  if (port < 0 || port > 65535) {
+    throw new MemoriumError('invalid_argument', 'Port must be between 0 and 65535.', 'Use --port 8788 or --port 0 for an ephemeral port.');
+  }
+  const workspaceSlug = stringValue(values, 'workspace')?.trim() || undefined;
+  const projectName = stringValue(values, 'project')?.trim() || undefined;
+  const json = boolValue(values, 'json');
+  const loopback = isLoopbackHost(host);
+  const noAuth = boolValue(values, 'no-auth');
+  const dashboardLocalAuth = loopback && !noAuth;
+  const explicitOpen = boolValue(values, 'open');
+  const noOpen = boolValue(values, 'no-open');
+  const wantsOpen = explicitOpen ? true : noOpen ? false : (!json && Boolean(process.stdout.isTTY));
+  const envRate = Number(io.env.MEMORIUM_RATE_LIMIT_PER_MINUTE);
+  const server = await startMemoriumServer({
+    dataDir,
+    env: io.env,
+    host,
+    port,
+    logRequests: false,
+    autoBootstrap: !dashboardLocalAuth,
+    dashboardLocalAuth,
+    ...(workspaceSlug !== undefined ? { dashboardWorkspace: workspaceSlug } : {}),
+    ...(projectName !== undefined ? { dashboardProject: projectName } : {}),
+    ...(!(Number.isFinite(envRate) && envRate > 0) ? { rateLimitPerMinute: 1200 } : {}),
+  });
+  const dashboardUrl = `${server.url}/dashboard`;
+  if (json) {
+    io.stdout(
+      okOutput(
+        {
+          url: server.url,
+          dashboard_url: dashboardUrl,
+          api_url: `${server.url}/api/v1`,
+          host: server.host,
+          port: server.port,
+          data_dir: dataDir,
+          local_auth: dashboardLocalAuth,
+          workspace: dashboardLocalAuth ? (workspaceSlug ?? 'personal') : null,
+          project: projectName ?? null,
+          bootstrap_token_file: server.bootstrapTokenFile ? path.basename(server.bootstrapTokenFile) : null,
+          open_browser: Boolean(wantsOpen && !json),
+        },
+        { version: MEMORIUM_VERSION },
+      ),
+    );
+  } else {
+    io.stdout(
+      [
+        `Dashboard Memorium: ${dashboardUrl}`,
+        `API local: ${server.url}/api/v1`,
+        dashboardLocalAuth
+          ? 'Autenticación local automática en loopback (sesión de UI con rol owner del workspace local).'
+          : 'Autenticación local desactivada: inicia sesión en el dashboard con token de API o bootstrap.',
+        server.bootstrapTokenFile ? `Bootstrap token de un solo uso: ${server.bootstrapTokenFile}` : null,
+        projectName ? `Proyecto inicial: ${projectName}` : null,
+        'Pulsa Ctrl+C para detener el servidor.',
+        '',
+      ]
+        .filter((line): line is string => line !== null)
+        .join('\n'),
+    );
+  }
+  if (wantsOpen && !json) openDashboardUrl(dashboardUrl, io);
+  await new Promise<void>((resolve) => {
+    let done = false;
+    const finish = (): void => {
+      if (done) return;
+      done = true;
+      resolve();
+    };
+    process.once('SIGINT', finish);
+    process.once('SIGTERM', finish);
+    process.once('SIGBREAK', finish);
   });
   await server.close();
   return 0;
@@ -4271,7 +4429,7 @@ export async function main(argv: string[], io: CliIO = createProcessIO()): Promi
       io.stdout(MAIN_HELP);
       return 0;
     }
-    const first = argv[0];
+    let first = argv[0];
     if (first === '--help' || first === '-h' || first === 'help') {
       return showHelp(io, argv[1]);
     }
@@ -4279,6 +4437,7 @@ export async function main(argv: string[], io: CliIO = createProcessIO()): Promi
       io.stdout(`memorium ${MEMORIUM_VERSION}\n`);
       return 0;
     }
+    if (first === '--dashboard') first = 'dashboard';
     const rest = argv.slice(1);
     switch (first) {
       case 'init':
@@ -4319,6 +4478,8 @@ export async function main(argv: string[], io: CliIO = createProcessIO()): Promi
         return cmdSettings(rest, io);
       case 'serve':
         return await cmdServe(rest, io);
+      case 'dashboard':
+        return await cmdDashboard(rest, io);
       case 'backup':
         return await cmdBackup(rest, io);
       case 'restore':

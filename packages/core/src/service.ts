@@ -49,6 +49,7 @@ import {
   type OlderHistoryBucket,
 } from './context.js';
 import { appendAuditEntry, verifyAuditLog } from './audit.js';
+import { buildDashboardOverview, type DashboardOverviewResult } from './dashboard.js';
 import {
   recordLocalObservationDeletion,
   recordLocalObservationSync,
@@ -114,6 +115,11 @@ import type { MemoryRepository } from './repository.js';
 import {
   AddProjectAliasInputSchema,
   AssistInputSchema,
+  BrowseObservationsInputSchema,
+  DashboardOverviewInputSchema,
+  DashboardPromptsInputSchema,
+  DashboardSessionDetailInputSchema,
+  DashboardSessionsInputSchema,
   ContextInputSchema,
   CurrentProjectInputSchema,
   DeleteObservationInputSchema,
@@ -164,6 +170,11 @@ import {
   ProjectContextSaveInputSchema,
   type AddProjectAliasInput,
   type AssistInput,
+  type BrowseObservationsInput,
+  type DashboardOverviewInput,
+  type DashboardPromptsInput,
+  type DashboardSessionDetailInput,
+  type DashboardSessionsInput,
   type CompareInput,
   type ConflictsListInput,
   type ConsolidateInput,
@@ -257,6 +268,7 @@ import type {
   LedgerEventRow,
   MemoryConsolidationRow,
   ObservationFilter,
+  ObservationOrder,
   ObservationOrigin,
   ObservationRow,
   ObservationStatus,
@@ -267,6 +279,7 @@ import type {
   ProjectRow,
   PromptRow,
   RelationRow,
+  Role,
   Scope,
   SearchMode,
   SessionRecord,
@@ -1153,6 +1166,76 @@ export interface StatsResult {
 export interface DoctorResult extends DoctorReport {
   profile?: string;
   memory_version: string;
+}
+
+export type DashboardObsSort =
+  | 'updated_desc'
+  | 'created_desc'
+  | 'created_asc'
+  | 'title_asc'
+  | 'pinned_updated_desc'
+  | 'review_due_asc';
+
+export interface BrowseObservationsResult {
+  observations: ObservationSummary[];
+  count: number;
+  total: number;
+  limit: number;
+  offset: number;
+  sort: DashboardObsSort;
+  freshness: 'all' | 'fresh' | 'needs_review';
+  project: string | null;
+}
+
+export interface DashboardSessionListItem extends SessionView {
+  finalized: boolean;
+  summary_title: string | null;
+}
+
+export interface DashboardSessionListResult {
+  sessions: DashboardSessionListItem[];
+  count: number;
+  total: number;
+  active: number;
+  ended: number;
+  finalized: number;
+  project: string | null;
+}
+
+export interface DashboardSessionDetailResult {
+  session: SessionView;
+  finalized: boolean;
+  finalization: {
+    finalized_at: string;
+    summary_observation_id: string;
+    summary_mutation_id: string;
+    summary_hash: string;
+    summary: Record<string, unknown>;
+  } | null;
+  summary: ObservationView | null;
+  observations: ObservationSummary[];
+  handoffs: ObservationSummary[];
+  events: LedgerEventView[];
+}
+
+export interface DashboardPromptView {
+  id: string;
+  project_id: string | null;
+  project: string | null;
+  session_id: string | null;
+  content: string;
+  content_hash: string;
+  inbox_key: string | null;
+  created_at: string;
+}
+
+export interface DashboardPromptsResult {
+  allowed: boolean;
+  reason: string | null;
+  policy: 'local' | 'shared_allowed' | 'disabled';
+  prompts: DashboardPromptView[];
+  count: number;
+  project: string | null;
 }
 
 export interface MemoryServiceOptions {
@@ -2406,9 +2489,18 @@ export class MemoryService {
     if (row.workspace_id !== filter.workspaceId) return false;
     if (row.deleted_at !== null) return false;
     if (filter.projectId !== undefined && row.project_id !== filter.projectId) return false;
+    if (filter.projectIds !== undefined && !filter.projectIds.includes(row.project_id)) return false;
     if (filter.scopes && !filter.scopes.includes(row.scope)) return false;
     if (filter.type !== undefined && row.type !== filter.type) return false;
     if (filter.statuses && !filter.statuses.includes(row.status)) return false;
+    if (filter.sessionId !== undefined && row.session_id !== filter.sessionId) return false;
+    if (filter.tag !== undefined && !row.tags.split(' ').includes(filter.tag)) return false;
+    if (filter.dueBefore !== undefined && (row.review_after === null || row.review_after > filter.dueBefore)) {
+      return false;
+    }
+    if (filter.freshAfter !== undefined && row.review_after !== null && row.review_after <= filter.freshAfter) {
+      return false;
+    }
     return true;
   }
 
@@ -6477,6 +6569,353 @@ export class MemoryService {
         basis: 'Default retention policy is advisory; ledger pruning is explicit and never automatic.',
       },
     };
+  }
+
+  dashboardOverview(input: DashboardOverviewInput = {}): DashboardOverviewResult {
+    const parsed = parseWithSchema(DashboardOverviewInputSchema, input, 'dashboard overview input');
+    const settings = this.settings;
+    const nowIso = this.nowIso();
+    const allProjects = parsed.project !== undefined ? false : parsed.allProjects;
+    const projectFilter =
+      parsed.project === undefined && this.allowedProjects
+        ? { project: null, missing: false, label: 'todos los proyectos' }
+        : this.resolveFilter({ project: parsed.project, allProjects });
+    const scopes = this.visibleScopes(undefined, settings);
+    const allProjectsList = this.repo.listProjects(this.workspace.id);
+    let allowedProjectIds: string[] | null = null;
+    if (this.allowedProjects) {
+      const allowedSet = new Set(this.allowedProjects);
+      allowedProjectIds = allProjectsList
+        .filter((project) => allowedSet.has(project.canonical_name))
+        .map((project) => project.id);
+    }
+    const canGovernance =
+      this.role === 'owner' ||
+      this.role === 'approver' ||
+      this.approverMode ||
+      (!this.sharedTransport && this.role === undefined);
+    const backup = this.dataDir
+      ? evaluateBackupHealth({
+          dataDir: this.dataDir,
+          maxAgeHours: settings.backup_max_age_hours,
+          now: this.nowFn(),
+        })
+      : null;
+    return buildDashboardOverview({
+      repo: this.repo,
+      workspace: {
+        id: this.workspace.id,
+        slug: this.workspace.slug,
+        name: this.workspace.name,
+        kind: this.workspace.kind,
+      },
+      settings,
+      nowIso,
+      days: parsed.days,
+      projectId: projectFilter.project?.id ?? null,
+      projectLabel: parsed.project ? projectFilter.label : null,
+      projectMissing: projectFilter.missing,
+      scopes: scopes ?? null,
+      allowedProjectIds,
+      localDevice: !this.sharedTransport,
+      canGovernance,
+      role: (this.role ?? null) as Role | null,
+      backup,
+    });
+  }
+
+  browseObservations(input: BrowseObservationsInput = {}): BrowseObservationsResult {
+    const parsed = parseWithSchema(BrowseObservationsInputSchema, input, 'browse observations input');
+    const settings = this.settings;
+    const nowIso = this.nowIso();
+    const allProjects = parsed.project !== undefined ? false : parsed.allProjects;
+    const projectFilter =
+      parsed.project === undefined && this.allowedProjects
+        ? { project: null, missing: false, label: 'todos los proyectos' }
+        : this.resolveFilter({ project: parsed.project, allProjects });
+    const sort = parsed.sort as DashboardObsSort;
+    if (projectFilter.missing) {
+      return {
+        observations: [],
+        count: 0,
+        total: 0,
+        limit: parsed.limit,
+        offset: parsed.offset,
+        sort,
+        freshness: parsed.freshness,
+        project: parsed.project ? projectFilter.label : null,
+      };
+    }
+    const scopes = this.visibleScopes(parsed.scopes, settings);
+    const filter: ObservationFilter = {
+      workspaceId: this.workspace.id,
+      ...(projectFilter.project ? { projectId: projectFilter.project.id } : {}),
+      ...(scopes ? { scopes } : {}),
+      ...(parsed.type !== undefined ? { type: parsed.type } : {}),
+      ...(parsed.statuses !== undefined ? { statuses: parsed.statuses } : {}),
+      ...(parsed.tag !== undefined ? { tag: parsed.tag } : {}),
+    };
+    if (!projectFilter.project && this.allowedProjects) {
+      const allowedSet = new Set(this.allowedProjects);
+      filter.projectIds = this.repo
+        .listProjects(this.workspace.id)
+        .filter((project) => allowedSet.has(project.canonical_name))
+        .map((project) => project.id);
+    }
+    if (parsed.freshness === 'needs_review') filter.dueBefore = nowIso;
+    if (parsed.freshness === 'fresh') filter.freshAfter = nowIso;
+    const total = this.repo.countObservations(filter);
+    const orderBy: ObservationOrder =
+      sort === 'created_desc' || sort === 'created_asc' || sort === 'title_asc' || sort === 'pinned_updated_desc' || sort === 'review_due_asc'
+        ? sort
+        : 'updated_desc';
+    const rows = this.repo.queryObservations(filter, {
+      limit: parsed.limit,
+      offset: parsed.offset,
+      orderBy,
+    });
+    return {
+      observations: rows.map((row) => this.toSummary(row, nowIso)),
+      count: rows.length,
+      total,
+      limit: parsed.limit,
+      offset: parsed.offset,
+      sort,
+      freshness: parsed.freshness,
+      project: parsed.project ? projectFilter.label : null,
+    };
+  }
+
+  dashboardSessions(input: DashboardSessionsInput = {}): DashboardSessionListResult {
+    const parsed = parseWithSchema(DashboardSessionsInputSchema, input, 'dashboard sessions input');
+    const nowIso = this.nowIso();
+    const allProjects = parsed.project !== undefined ? false : parsed.allProjects;
+    const projectFilter =
+      parsed.project === undefined && this.allowedProjects
+        ? { project: null, missing: false, label: 'todos los proyectos' }
+        : this.resolveFilter({ project: parsed.project, allProjects });
+    if (projectFilter.missing) {
+      return { sessions: [], count: 0, total: 0, active: 0, ended: 0, finalized: 0, project: projectFilter.label };
+    }
+    const records = this.repo.listSessionRecords(this.workspace.id, projectFilter.project?.id);
+    const allowedSet = this.allowedProjects ? new Set(this.allowedProjects) : null;
+    const visible = records.filter((record) => {
+      if (!allowedSet) return true;
+      if (record.project_id === null) return false;
+      const project = this.repo.getProjectById(record.project_id);
+      return project !== null && allowedSet.has(project.canonical_name);
+    });
+    const active = visible.filter((record) => record.status === 'active').length;
+    const ended = visible.filter((record) => record.status === 'ended').length;
+    const viewRows = visible.map((record) => {
+      const finalization = this.repo.getSessionFinalization(this.workspace.id, record.id);
+      const summaryRow = record.summary_observation_id
+        ? this.repo.getObservation(this.workspace.id, record.summary_observation_id)
+        : null;
+      return {
+        record,
+        finalized: finalization !== null,
+        summaryTitle: summaryRow && summaryRow.deleted_at === null ? summaryRow.title : null,
+      };
+    });
+    const finalized = viewRows.filter((item) => item.finalized).length;
+    const filtered = parsed.status
+      ? viewRows.filter((item) => item.record.status === parsed.status)
+      : viewRows;
+    const page = filtered.slice(parsed.offset, parsed.offset + parsed.limit);
+    return {
+      sessions: page.map((item) => ({
+        ...this.toSessionView(item.record, nowIso),
+        finalized: item.finalized,
+        summary_title: item.summaryTitle,
+      })),
+      count: page.length,
+      total: filtered.length,
+      active,
+      ended,
+      finalized,
+      project: parsed.project ? projectFilter.label : null,
+    };
+  }
+
+  dashboardSession(id: string, input: DashboardSessionDetailInput = {}): DashboardSessionDetailResult {
+    const parsed = parseWithSchema(DashboardSessionDetailInputSchema, input, 'dashboard session detail input');
+    const settings = this.settings;
+    const nowIso = this.nowIso();
+    const session = this.requireSession(id);
+    if (session.project_id !== null) {
+      this.assertProjectAllowedById(session.project_id);
+    } else if (this.allowedProjects) {
+      throw new MemoriumError(
+        'forbidden',
+        'Token project scope does not include this session.',
+        'Use a token scoped to the session project.',
+      );
+    }
+    const scopes = this.visibleScopes(undefined, settings);
+    const scopeVisible = (row: ObservationRow): boolean => !scopes || scopes.includes(row.scope);
+    const summaryRow = session.summary_observation_id
+      ? this.repo.getObservation(this.workspace.id, session.summary_observation_id)
+      : null;
+    const summary =
+      summaryRow && summaryRow.deleted_at === null && scopeVisible(summaryRow)
+        ? this.toView(summaryRow, nowIso)
+        : null;
+    const observations = this.repo
+      .listSessionObservations(this.workspace.id, session.id)
+      .filter(scopeVisible)
+      .slice(0, parsed.limit)
+      .map((row) => this.toSummary(row, nowIso));
+    const handoffs =
+      session.project_id !== null
+        ? this.repo
+            .queryObservations(
+              {
+                workspaceId: this.workspace.id,
+                projectId: session.project_id,
+                scopes: scopes ?? undefined,
+                type: 'handoff',
+              },
+              { limit: 5, orderBy: 'updated_desc' },
+            )
+            .map((row) => this.toSummary(row, nowIso))
+        : [];
+    const events: LedgerEventView[] = this.repo
+      .listLedgerEvents(this.workspace.id, 500)
+      .filter((row) => row.session_id === session.id)
+      .slice(0, parsed.limit)
+      .map((row) => ({
+        id: row.id,
+        ts: row.ts,
+        event_type: row.event_type,
+        entity_type: row.entity_type,
+        entity_id: row.entity_id,
+        project_id: row.project_id,
+        session_id: row.session_id,
+        actor_id: row.actor_id,
+        host: row.host,
+        query_hash: row.query_hash,
+        trigger: row.trigger,
+        latency_ms: row.latency_ms,
+        tokens_estimate: row.tokens_estimate,
+        metadata: parseJsonObject(row.metadata_json),
+      }));
+    const finalizationRow = this.repo.getSessionFinalization(this.workspace.id, session.id);
+    const finalization = finalizationRow
+      ? {
+          finalized_at: finalizationRow.finalized_at,
+          summary_observation_id: finalizationRow.summary_observation_id,
+          summary_mutation_id: finalizationRow.summary_mutation_id,
+          summary_hash: finalizationRow.summary_hash,
+          summary: parseJsonObject(finalizationRow.summary_json),
+        }
+      : null;
+    return {
+      session: this.toSessionView(session, nowIso),
+      finalized: finalization !== null,
+      finalization,
+      summary,
+      observations,
+      handoffs,
+      events,
+    };
+  }
+
+  dashboardPrompts(input: DashboardPromptsInput = {}): DashboardPromptsResult {
+    const parsed = parseWithSchema(DashboardPromptsInputSchema, input, 'dashboard prompts input');
+    const settings = this.settings;
+    const policy: DashboardPromptsResult['policy'] = !this.sharedTransport
+      ? 'local'
+      : settings.shared_transport_allow_prompts
+        ? 'shared_allowed'
+        : 'disabled';
+    if (policy === 'disabled') {
+      return {
+        allowed: false,
+        reason: 'shared_transport_allow_prompts=false',
+        policy,
+        prompts: [],
+        count: 0,
+        project: null,
+      };
+    }
+    const allProjects = parsed.project !== undefined ? false : parsed.allProjects;
+    const projectFilter =
+      parsed.project === undefined && this.allowedProjects
+        ? { project: null, missing: false, label: 'todos los proyectos' }
+        : this.resolveFilter({ project: parsed.project, allProjects });
+    if (projectFilter.missing) {
+      return { allowed: true, reason: null, policy, prompts: [], count: 0, project: projectFilter.label };
+    }
+    const allowedSet = this.allowedProjects ? new Set(this.allowedProjects) : null;
+    let rows = this.repo.listPrompts(this.workspace.id, projectFilter.project?.id);
+    if (allowedSet) {
+      rows = rows.filter((row) => {
+        if (row.project_id === null) return false;
+        const project = this.repo.getProjectById(row.project_id);
+        return project !== null && allowedSet.has(project.canonical_name);
+      });
+    }
+    const prompts = rows
+      .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id))
+      .slice(0, parsed.limit)
+      .map((row) => ({
+        id: row.id,
+        project_id: row.project_id,
+        project: row.project_id ? this.projectName(row.project_id) : null,
+        session_id: row.session_id,
+        content: row.content,
+        content_hash: row.content_hash,
+        inbox_key: row.inbox_key,
+        created_at: row.created_at,
+      }));
+    return {
+      allowed: true,
+      reason: null,
+      policy,
+      prompts,
+      count: prompts.length,
+      project: parsed.project ? projectFilter.label : null,
+    };
+  }
+
+  deletePrompt(id: string): { deleted: boolean; id: string } {
+    const settings = this.settings;
+    if (this.sharedTransport && !settings.shared_transport_allow_prompts) {
+      throw new MemoriumError(
+        'privacy_blocked',
+        'Prompts are rejected on shared transport by default.',
+        'Enable shared_transport_allow_prompts and use an owner session to manage prompts.',
+        { policy: 'shared_transport_allow_prompts=false' },
+      );
+    }
+    if (!isFullId(id, 'prompt')) {
+      throw new MemoriumError(
+        'invalid_argument',
+        'Invalid prompt id.',
+        'Use a full prm_<ULID> identifier returned by the prompts list.',
+      );
+    }
+    const existing = this.repo
+      .listPrompts(this.workspace.id)
+      .find((row) => row.id === id && row.deleted_at === null);
+    if (!existing) {
+      throw new MemoriumError(
+        'not_found',
+        'Prompt not found.',
+        'Reload the prompts list; the prompt may already have been deleted.',
+        { entity: 'prompt' },
+      );
+    }
+    this.assertProjectAllowedById(existing.project_id);
+    const deleted = this.repo.hardDeletePrompt(this.workspace.id, id);
+    if (deleted > 0) {
+      this.recordAudit('prompt.delete', 'prompt', id, {
+        content_hash: existing.content_hash,
+        project_id: existing.project_id,
+      });
+    }
+    return { deleted: deleted > 0, id };
   }
 
   doctorReport(profile?: string): DoctorResult {

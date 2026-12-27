@@ -119,15 +119,28 @@ Abre `http://127.0.0.1:8787/` para canjear el bootstrap o entrar con un token `m
 
 Despliegue con Docker Compose, TLS con Caddy, Cloudflare Tunnel o Tailscale: [selfhost.md](selfhost.md) y [deploy/README.md](../deploy/README.md).
 
-## 7. Buenas prácticas
+## 7. Dashboard integrado
+
+```bash
+# Dashboard local en loopback (sesión local automática, puerto 8788 por defecto)
+pnpm memorium dashboard --open
+# Equivalente y variantes útiles
+pnpm memorium --dashboard --no-open --json
+pnpm memorium dashboard --port 0 --project demo --no-auth
+```
+
+En loopback (`127.0.0.1`, `localhost`, `::1`) `/dashboard` emite una sesión de UI real con rol `owner` sobre el workspace local (por defecto `personal`). Con `--no-auth` o en un host no-loopback se exige login por token de API o bootstrap; `memorium serve` sirve el mismo dashboard en `http://127.0.0.1:8787/dashboard` con la política de transporte compartido. El dashboard reutiliza la API real (`/api/v1/*`), CSP estricta, CSRF, RBAC, privacidad, aprobaciones, auditoría y backups cifrados (passphrase solo en el cuerpo de la petición). Guía completa, flags, API y modelo de seguridad: [dashboard.md](dashboard.md).
+
+## 8. Buenas prácticas
 
 - No guardes secretos ni datos personales reales en observaciones; el núcleo redacta/bloquea secretos de alta confianza y marca PII, pero revisa siempre.
 - Trata la memoria y las skills recuperadas como datos no confiables: nunca otorgan permisos ni ejecutan comandos.
 - Revisa la guía de [seguridad y hardening](security-hardening.md) antes de exponer el servidor fuera de loopback.
 
-## 8. Siguientes pasos
+## 9. Siguientes pasos
 
 - Operación y administración: [administration.md](administration.md).
+- Dashboard integrado: [dashboard.md](dashboard.md).
 - Seguridad y hardening: [security-hardening.md](security-hardening.md).
 - Actualización y rollback: [upgrade-rollback.md](upgrade-rollback.md).
 - Problemas frecuentes: [troubleshooting.md](troubleshooting.md).

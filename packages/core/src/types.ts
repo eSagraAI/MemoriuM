@@ -248,17 +248,27 @@ export interface LedgerEventRow {
 export interface ObservationFilter {
   workspaceId: string;
   projectId?: string | undefined;
+  /** Allowlist multi-proyecto (tokens con scopes.projects). */
+  projectIds?: readonly string[] | undefined;
   scopes?: readonly Scope[] | undefined;
   type?: ObservationType | undefined;
   statuses?: readonly ObservationStatus[] | undefined;
   dueBefore?: string | undefined;
+  /** Observaciones con `review_after` nulo o posterior al instante indicado. */
+  freshAfter?: string | undefined;
+  /** Filtra por tag normalizado exacto (tabla observation_tags). */
+  tag?: string | undefined;
+  /** Filtra por sesión vinculada. */
+  sessionId?: string | undefined;
 }
 
 export type ObservationOrder =
   | 'updated_desc'
   | 'pinned_updated_desc'
   | 'review_due_asc'
-  | 'created_asc';
+  | 'created_asc'
+  | 'created_desc'
+  | 'title_asc';
 
 export interface ObservationQueryOptions {
   limit?: number | undefined;

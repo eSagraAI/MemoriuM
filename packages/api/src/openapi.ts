@@ -19,6 +19,7 @@ export type OpenApiTag =
   | 'sync'
   | 'migration'
   | 'operations'
+  | 'dashboard'
   | 'mcp-info';
 
 type AuthMode = 'public' | 'bearer' | 'session' | 'bearer_or_session' | 'cookie';
@@ -42,12 +43,20 @@ export const OPENAPI_OPERATIONS: readonly OperationDescriptor[] = [
   { method: 'POST', path: '/api/v1/auth/login', tag: 'auth', summary: 'Create a UI session from an API token.', auth: 'public', mutating: false },
   { method: 'POST', path: '/api/v1/auth/logout', tag: 'auth', summary: 'Revoke the current UI session.', auth: 'cookie', mutating: true },
   { method: 'GET', path: '/api/v1/me', tag: 'auth', summary: 'Return the authenticated workspace/actor/role/scopes.', auth: 'bearer_or_session', mutating: false },
+  { method: 'GET', path: '/api/v1/dashboard/overview', tag: 'dashboard', summary: 'Aggregate dashboard metrics, activity, queues and backup health (no content).', auth: 'bearer_or_session', mutating: false },
+  { method: 'GET', path: '/api/v1/dashboard/observations', tag: 'dashboard', summary: 'Browse observations with filters, freshness and sort (role/scope aware).', auth: 'bearer_or_session', mutating: false },
+  { method: 'GET', path: '/api/v1/dashboard/sessions', tag: 'dashboard', summary: 'List sessions for the dashboard timeline.', auth: 'bearer_or_session', mutating: false },
+  { method: 'GET', path: '/api/v1/dashboard/sessions/:id', tag: 'dashboard', summary: 'Session detail: summary, observations, handoffs and ledger events.', auth: 'bearer_or_session', mutating: false },
+  { method: 'GET', path: '/api/v1/dashboard/prompts', tag: 'dashboard', summary: 'List stored prompts when workspace prompt policy allows it (owner/approver).', auth: 'bearer_or_session', mutating: false },
+  { method: 'DELETE', path: '/api/v1/dashboard/prompts/:id', tag: 'dashboard', summary: 'Hard delete a stored prompt when prompt policy allows it (owner).', auth: 'bearer_or_session', mutating: true },
+  { method: 'POST', path: '/api/v1/dashboard/backup', tag: 'dashboard', summary: 'Create an encrypted local backup using a passphrase in the request body (owner).', auth: 'bearer_or_session', mutating: true },
   { method: 'GET', path: '/api/v1/health', tag: 'health', summary: 'Authenticated health probe with backup/sync checks.', auth: 'bearer_or_session', mutating: false },
   { method: 'GET', path: '/api/v1/mcp-profile', tag: 'mcp-info', summary: 'Describe the MCP profile derived from the token/session.', auth: 'bearer_or_session', mutating: false },
   { method: 'POST', path: '/api/v1/observations', tag: 'memory', summary: 'Save an observation.', auth: 'bearer_or_session', mutating: true },
   { method: 'GET', path: '/api/v1/observations/:id', tag: 'memory', summary: 'Get an observation by id (optional history).', auth: 'bearer_or_session', mutating: false },
   { method: 'PATCH', path: '/api/v1/observations/:id', tag: 'memory', summary: 'Update an observation with optimistic lock.', auth: 'bearer_or_session', mutating: true },
   { method: 'DELETE', path: '/api/v1/observations/:id', tag: 'memory', summary: 'Soft or hard delete an observation.', auth: 'bearer_or_session', mutating: true },
+  { method: 'POST', path: '/api/v1/observations/:id/pin', tag: 'memory', summary: 'Pin or unpin an observation locally.', auth: 'bearer_or_session', mutating: true },
   { method: 'POST', path: '/api/v1/search', tag: 'search', summary: 'Lexical or hybrid search with no-match honesty.', auth: 'bearer_or_session', mutating: false },
   { method: 'POST', path: '/api/v1/assist', tag: 'search', summary: 'Budgeted assistance context (skills, handoffs, observations).', auth: 'bearer_or_session', mutating: false },
   { method: 'POST', path: '/api/v1/context', tag: 'memory', summary: 'Budgeted memory context.', auth: 'bearer_or_session', mutating: false },
@@ -263,6 +272,7 @@ export function buildOpenApiSpec(): Record<string, unknown> {
       'sync',
       'migration',
       'operations',
+      'dashboard',
       'mcp-info',
     ].map((name) => ({ name })),
     paths,

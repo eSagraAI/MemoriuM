@@ -19,6 +19,7 @@ MemoriuM stores durable verified knowledge (observations) and approved procedure
 - **Obsidian mirror:** one-way export into `{vault}/memorium/`, read-only vault index with `vault://` citations and bounded writeback that queues human edits for review.
 - **Optional local hybrid search:** off by default; local Ollama or OpenAI-compatible embeddings, in-process cosine similarity, lexical fallback.
 - **Frozen contracts:** versioned MCP and OpenAPI snapshots with contract tests.
+- **Integrated dashboard:** `memorium dashboard` / `memorium --dashboard` serves a self-contained, accessible dashboard from the same Fastify server and `@memorium/core` services (loopback local session or token login; CSP, CSRF, RBAC, privacy, approvals, audit and backups). Guide: [docs/dashboard.md](docs/dashboard.md).
 
 ## Requirements
 
@@ -98,6 +99,7 @@ cat ~/.memorium/bootstrap-token   # one-time bootstrap token, never logged
 ```
 
 - Open `http://127.0.0.1:8787/` to exchange the bootstrap token or sign in with an `mrm_...` API token. The static UI covers search and history, skills, review queue, approvals, privacy, conflicts and consolidation, contexts, rules, ledger, stats, health, Obsidian/hybrid and Sync/Migration.
+- Integrated dashboard at `http://127.0.0.1:8787/dashboard` on `memorium serve` (token/bootstrap login) and via `pnpm memorium dashboard` on loopback (automatic local session, default port `8788`, `--open`/`--no-open`, `--project`, `--workspace`, `--no-auth`, `--json`). See [docs/dashboard.md](docs/dashboard.md).
 - Docker Compose, Caddy TLS, Cloudflare Tunnel and Tailscale instructions: [docs/selfhost.md](docs/selfhost.md) and [deploy/README.md](deploy/README.md).
 - Sync between machines with Git chunks (`.memorium-sync/`) or server push/pull with conflicts, tombstones and an offline retry queue: [docs/sync.md](docs/sync.md).
 - RBAC, tokens, approvals, privacy policy, metrics and maintenance: [docs/administration.md](docs/administration.md).
@@ -166,6 +168,7 @@ More in [examples/skills/README.md](examples/skills/README.md).
 |---|---|
 | [Quickstart](docs/quickstart.md) | Local setup, CLI, MCP hosts, examples, backup |
 | [Self-hosting](docs/selfhost.md) | Single-node server, bootstrap, RBAC, TLS, tunnels, Docker |
+| [Dashboard](docs/dashboard.md) | Integrated local/server dashboard: auth modes, views, security model, API, troubleshooting |
 | [Administration](docs/administration.md) | Workspaces, roles, tokens, privacy, audit, metrics |
 | [Backup and restore](docs/backup-restore.md) | Encrypted `.mrmbk` backups, restore drills, export/import |
 | [Security hardening](docs/security-hardening.md) | Server hardening list, applied controls, supply chain, incident response |
