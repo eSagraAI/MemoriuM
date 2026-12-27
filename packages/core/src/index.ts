@@ -24,6 +24,7 @@ export * from './engram-migrate.js';
 export * from './repository.js';
 export * from './doctor.js';
 export * from './service.js';
+export * from './dashboard.js';
 export * from './store/sqlite.js';
 export * from './store/migrations.js';
 export * from './store/sqlite-repository.js';

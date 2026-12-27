@@ -2,6 +2,16 @@
 
 Todos los cambios relevantes se documentan aquí. Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); versionado semántico.
 
+## [Unreleased]
+
+### Añadido
+
+- **Dashboard integrado (`memorium dashboard` / `memorium --dashboard`):** SPA vanilla autocontenida servida por el Fastify propio en `/dashboard` (+ `/dashboard.css`, `/dashboard.js`), sin CDN ni recursos externos, CSP estricta, CSRF double-submit, sin `innerHTML`/`eval` ni tokens en HTML/localStorage. Vistas: resumen con métricas reales y actividad (7/30/90 días), observaciones (FTS/híbrido, filtros, orden, paginación, crear/editar con lock optimista, historial, relaciones, pin, soft/hard delete), grafo SVG de relaciones, sesiones y finalización, proyectos/alias, prompts con política, revisión, skills (test, outcomes, promoción, deprecación, candidatos), contextos, reglas/evaluación/journal, conflictos (juzgar, comparar, consolidar con preview+fingerprint), aprobaciones, privacidad (redact/keep/suppress, dry-run/forget-subject), sync, ledger, auditoría, sistema (health, backup cifrado, ajustes, export/import, tokens/miembros/bootstrap, repair, embeddings, Obsidian, MCP, métricas), búsqueda y asistencia; i18n ES/EN, tema claro/oscuro, paleta de comandos y atajos, responsive y accesible.
+- **API agregada del dashboard:** `GET /api/v1/dashboard/overview`, `GET /api/v1/dashboard/observations`, `GET /api/v1/dashboard/sessions`, `GET /api/v1/dashboard/sessions/:id`, `GET /api/v1/dashboard/prompts`, `DELETE /api/v1/dashboard/prompts/:id`, `POST /api/v1/dashboard/backup`, `POST /api/v1/observations/:id/pin`; actualizado el snapshot `docs/protocol/openapi-v1.json`.
+- **Sesión local de loopback:** `memorium dashboard` emite una sesión de UI real (misma tabla/cookies/CSRF/auditoría) con rol `owner` del workspace personal; solo con host, Host header e IP remota loopback, con `--no-auth` o host no-loopback se exige token/bootstrap; `--open`/`--no-open`, `--project`, `--workspace`, `--port` (errores estructurados si ocupado), `--json` y parada limpia con Ctrl+C.
+- **Tests y documentación:** `tests/api-dashboard.test.ts`, `tests/cli-dashboard.test.ts`, actualización de `tests/contract-openapi.test.ts` y nueva guía [docs/dashboard.md](docs/dashboard.md) enlazada desde READMEs (EN/ES/PT-BR/ZH-CN), quickstart y selfhost.
+- **Endurecimiento y bordes del dashboard:** validación exacta de Host loopback (`127.0.0.0/8` IPv4, sin prefijos DNS ni Host ausente), rechazo de cabeceras de proxy y peticiones cross-site para la auto-sesión, buckets de rate limit no falseables con entradas izquierdas de `X-Forwarded-For`, `Cache-Control: no-store` en `/api/v1/*`, scoping de proyectos/scopes en overview, sesiones y `/api/v1/projects`, `pin`/lectura/mutación por ID respetando scopes, `clear_topic_key` en PATCH, `--workspace personal` en data dir vacío, cookie `--project` de un solo uso, confirmación `FORGET` integrada en el modal, checkboxes de formularios corregidos, deep links tolerantes a percent-encoding inválido y `DELETE` sin request body obligatorio en OpenAPI.
+
 ## [1.0.0] - 2026-12-27
 
 Primera versión estable de MemoriuM: memoria persistente local-first y selfhosted para agentes de IA vía MCP.

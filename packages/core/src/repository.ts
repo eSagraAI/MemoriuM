@@ -155,6 +155,7 @@ export interface MemoryRepository {
   insertObservation(row: ObservationRow): void;
   updateObservation(row: ObservationRow): void;
   getObservation(workspaceId: string, id: string): ObservationRow | null;
+  listSessionObservations(workspaceId: string, sessionId: string): ObservationRow[];
   findLivingByTopicKey(
     workspaceId: string,
     projectId: string,
@@ -315,6 +316,7 @@ export interface MemoryRepository {
 
   insertLedgerEvent(row: LedgerEventRow): void;
   listLedgerEvents(workspaceId: string, limit: number): LedgerEventRow[];
+  listLedgerEventsBySession(workspaceId: string, sessionId: string, limit: number): LedgerEventRow[];
 
   insertSkill(row: SkillRow): void;
   updateSkill(row: SkillRow): void;

@@ -764,6 +764,68 @@ export const ObsidianStatusInputSchema = z
   .strict();
 export type ObsidianStatusInput = z.input<typeof ObsidianStatusInputSchema>;
 
+export const DashboardOverviewInputSchema = z
+  .object({
+    project: z.string().min(1).max(200).optional(),
+    allProjects: z.boolean().default(true),
+    days: z.number().int().min(1).max(90).default(30),
+  })
+  .strict();
+export type DashboardOverviewInput = z.input<typeof DashboardOverviewInputSchema>;
+
+export const DashboardObservationSortSchema = z.enum([
+  'updated_desc',
+  'created_desc',
+  'created_asc',
+  'title_asc',
+  'pinned_updated_desc',
+  'review_due_asc',
+]);
+export type DashboardObservationSort = z.infer<typeof DashboardObservationSortSchema>;
+
+export const BrowseObservationsInputSchema = z
+  .object({
+    project: z.string().min(1).max(200).optional(),
+    allProjects: z.boolean().default(true),
+    scopes: z.array(ScopeSchema).min(1).max(4).optional(),
+    type: ObservationTypeSchema.optional(),
+    statuses: z.array(ObservationStatusSchema).min(1).max(3).optional(),
+    tag: TagSchema.optional(),
+    freshness: z.enum(['all', 'fresh', 'needs_review']).default('all'),
+    sort: DashboardObservationSortSchema.default('updated_desc'),
+    limit: z.number().int().min(1).max(200).default(50),
+    offset: z.number().int().min(0).default(0),
+  })
+  .strict();
+export type BrowseObservationsInput = z.input<typeof BrowseObservationsInputSchema>;
+
+export const DashboardSessionsInputSchema = z
+  .object({
+    project: z.string().min(1).max(200).optional(),
+    allProjects: z.boolean().default(true),
+    status: z.enum(['active', 'ended']).optional(),
+    limit: z.number().int().min(1).max(200).default(50),
+    offset: z.number().int().min(0).default(0),
+  })
+  .strict();
+export type DashboardSessionsInput = z.input<typeof DashboardSessionsInputSchema>;
+
+export const DashboardSessionDetailInputSchema = z
+  .object({
+    limit: z.number().int().min(1).max(500).default(100),
+  })
+  .strict();
+export type DashboardSessionDetailInput = z.input<typeof DashboardSessionDetailInputSchema>;
+
+export const DashboardPromptsInputSchema = z
+  .object({
+    project: z.string().min(1).max(200).optional(),
+    allProjects: z.boolean().default(true),
+    limit: z.number().int().min(1).max(200).default(100),
+  })
+  .strict();
+export type DashboardPromptsInput = z.input<typeof DashboardPromptsInputSchema>;
+
 export function parseConfigurationErrors(error: z.ZodError): MemoriumError {
   return asInvalidArgument(error, 'settings');
 }

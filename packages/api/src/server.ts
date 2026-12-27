@@ -11,8 +11,10 @@ import {
   assertLocalDataDir,
   backupStatePath,
   checkMemoryHealth,
+  createBackup,
   databasePathForDataDir,
   DEFAULT_SETTINGS,
+  DEFAULT_WORKSPACE_SLUG,
   ensurePrivateDir,
   evaluateBackupHealth,
   ensurePrivateFile,
@@ -48,6 +50,7 @@ import {
 import type { Server as McpLowLevelServer } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { UI_CSS, UI_HTML, UI_JS } from './ui.js';
+import { DASHBOARD_CSS, DASHBOARD_HTML, DASHBOARD_JS } from './dashboard/index.js';
 
 export interface ServerConfig {
   host: string;
@@ -60,6 +63,16 @@ export interface ServerConfig {
   autoBootstrap: boolean;
   logRequests: boolean;
   trustProxy: boolean;
+  /**
+   * Sólo efectivo cuando `host` es loopback: habilita la emisión automática de una
+   * sesión de UI local al servir `/dashboard` (modo `memorium dashboard`). Nunca
+   * se acepta en bindings no-loopback.
+   */
+  dashboardLocalAuth: boolean;
+  /** Workspace elegido por `memorium dashboard --workspace`; por defecto `personal`. */
+  dashboardWorkspace?: string | undefined;
+  /** Proyecto inicial elegido por `memorium dashboard --project`. */
+  dashboardProject?: string | undefined;
   now?: (() => Date) | undefined;
   env?: Record<string, string | undefined>;
 }
@@ -76,7 +89,102 @@ export interface BuildServerOptions {
   autoBootstrap?: boolean;
   logRequests?: boolean;
   trustProxy?: boolean;
+  dashboardLocalAuth?: boolean;
+  dashboardWorkspace?: string;
+  dashboardProject?: string;
   now?: (() => Date) | undefined;
+}
+
+export function isLoopbackHost(host: string): boolean {
+  const normalized = host.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  return (
+    normalized === 'localhost' ||
+    normalized === '127.0.0.1' ||
+    normalized === '::1' ||
+    normalized === '::ffff:127.0.0.1'
+  );
+}
+
+function isLoopbackIpv4(host: string): boolean {
+  const match = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  return match !== null && match.slice(1).every((part) => Number(part) <= 255);
+}
+
+function isLoopbackAddress(address: string | undefined): boolean {
+  if (!address) return false;
+  let normalized = address.trim().toLowerCase();
+  if (normalized.startsWith('::ffff:')) normalized = normalized.slice('::ffff:'.length);
+  return (
+    normalized === '::1' ||
+    normalized === 'localhost' ||
+    normalized === '0:0:0:0:0:0:0:1' ||
+    isLoopbackIpv4(normalized)
+  );
+}
+
+function hostHeaderIsLoopback(hostHeader: string | undefined): boolean {
+  if (!hostHeader) return false;
+  let host = hostHeader.trim().toLowerCase();
+  if (host.startsWith('[')) {
+    const end = host.indexOf(']');
+    if (end <= 1) return false;
+    const rest = host.slice(end + 1);
+    if (rest !== '' && !/^:\d{1,5}$/.test(rest)) return false;
+    host = host.slice(1, end);
+  } else {
+    const colon = host.indexOf(':');
+    if (colon !== -1) {
+      if (host.indexOf(':', colon + 1) !== -1) return false;
+      const port = host.slice(colon + 1);
+      if (!/^\d{1,5}$/.test(port) || Number(port) > 65535) return false;
+      host = host.slice(0, colon);
+    }
+  }
+  return (
+    host === 'localhost' ||
+    isLoopbackIpv4(host) ||
+    host === '::1' ||
+    host === '0:0:0:0:0:0:0:1'
+  );
+}
+
+function splitQueryList(value: unknown): string[] {
+  const parts = Array.isArray(value) ? value : [value];
+  return parts
+    .flatMap((part) => (typeof part === 'string' ? part.split(',') : []))
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+}
+
+function hasForwardingHeaders(request: FastifyRequest): boolean {
+  return (
+    request.headers['x-forwarded-for'] !== undefined ||
+    request.headers['x-forwarded-host'] !== undefined ||
+    request.headers['x-forwarded-proto'] !== undefined ||
+    request.headers['x-real-ip'] !== undefined ||
+    request.headers.forwarded !== undefined
+  );
+}
+
+function isCrossSiteRequest(request: FastifyRequest): boolean {
+  const site = request.headers['sec-fetch-site'];
+  return typeof site === 'string' && site.length > 0 && site !== 'none' && site !== 'same-origin';
+}
+
+function rateLimitKeyForRequest(request: FastifyRequest, trustProxy: boolean): string {
+  if (!trustProxy) return request.raw.socket?.remoteAddress ?? request.ip;
+  // Con trustProxy, el cliente puede anteponer entradas falsas a X-Forwarded-For.
+  // La última entrada es la añadida por el proxy más cercano (o la real si sobrescribe).
+  const forwarded = request.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string') {
+    const parts = forwarded
+      .split(',')
+      .map((part) => part.trim())
+      .filter((part) => part.length > 0);
+    const rightmost = parts[parts.length - 1];
+    if (rightmost) return rightmost;
+  }
+  return request.raw.socket?.remoteAddress ?? request.ip;
 }
 
 export interface HttpRouteDescriptor {
@@ -180,6 +288,9 @@ function resolveServerConfig(options: BuildServerOptions): ServerConfig {
     options.port ?? (Number(env.MEMORIUM_PORT) > 0 ? Number(env.MEMORIUM_PORT) : 8787);
   const autoBootstrap =
     options.autoBootstrap ?? env.MEMORIUM_AUTO_BOOTSTRAP !== '0';
+  const dashboardLocalAuth = (options.dashboardLocalAuth ?? false) && isLoopbackHost(host);
+  const dashboardWorkspace = options.dashboardWorkspace?.trim() || undefined;
+  const dashboardProject = options.dashboardProject?.trim() || undefined;
   return {
     host,
     port,
@@ -191,6 +302,9 @@ function resolveServerConfig(options: BuildServerOptions): ServerConfig {
     autoBootstrap,
     logRequests: options.logRequests ?? false,
     trustProxy: options.trustProxy ?? env.MEMORIUM_TRUST_PROXY === '1',
+    dashboardLocalAuth,
+    ...(dashboardWorkspace !== undefined ? { dashboardWorkspace } : {}),
+    ...(dashboardProject !== undefined ? { dashboardProject } : {}),
     now: options.now,
     env,
   };
@@ -545,6 +659,21 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
     }
   }
 
+  const localDashboard = config.dashboardLocalAuth;
+  if (
+    localDashboard &&
+    config.dashboardWorkspace !== undefined &&
+    config.dashboardWorkspace !== DEFAULT_WORKSPACE_SLUG &&
+    !repo.getWorkspaceBySlug(config.dashboardWorkspace)
+  ) {
+    db.close();
+    throw new MemoriumError(
+      'not_found',
+      `Workspace "${config.dashboardWorkspace}" was not found.`,
+      'Check the slug with "memorium workspace list" or start the dashboard without --workspace to use the local personal workspace.',
+      { entity: 'workspace', workspace: config.dashboardWorkspace },
+    );
+  }
   const app = Fastify({
     logger: false,
     bodyLimit: config.bodyLimitBytes,
@@ -585,8 +714,11 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
       dataDir: config.dataDir,
       env,
       now: nowFn,
-      sharedTransport: true,
-      strictPrivacy: true,
+      // El dashboard local en loopback usa la semántica de dispositivo local
+      // (private/prompts locales permitidos); serve/selfhost mantiene la política
+      // de transporte compartido y privacidad estricta.
+      sharedTransport: !localDashboard,
+      strictPrivacy: !localDashboard,
       approverMode,
       ...(auth.scopes.scopes ? { allowedScopes: auth.scopes.scopes } : {}),
       ...(auth.scopes.projects ? { allowedProjects: auth.scopes.projects } : {}),
@@ -614,6 +746,17 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
   // Security headers, CORS allowlist, preflight and rate limit.
   app.addHook('onRequest', async (request, reply) => {
     for (const [key, value] of Object.entries(SECURITY_HEADERS)) reply.header(key, value);
+    if (request.url.startsWith('/api/v1/')) reply.header('cache-control', 'no-store');
+    // Anti DNS-rebinding para el dashboard local: sólo Host loopback.
+    if (localDashboard && !hostHeaderIsLoopback(request.headers.host)) {
+      return reply.code(403).send(
+        new MemoriumError(
+          'forbidden',
+          'Local dashboard only accepts loopback Host headers.',
+          'Open the dashboard via http://127.0.0.1:<port>/dashboard or http://localhost:<port>/dashboard.',
+        ).toJSON(),
+      );
+    }
     const origin = request.headers.origin;
     if (origin && config.corsOrigins.includes(origin)) {
       reply.header('access-control-allow-origin', origin);
@@ -636,8 +779,8 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
     }
     // Public health is cached and probe-free; it stays exempt from the general API rate limit.
     if (request.url === '/health' || request.url.startsWith('/health?')) return;
-    // Rate limit by socket/trusted-proxy IP only; unverified Authorization headers must not mint buckets.
-    const key = request.ip;
+    // Rate limit by socket/rightmost trusted-proxy address only; unverified Authorization headers must not mint buckets.
+    const key = rateLimitKeyForRequest(request, config.trustProxy);
     const nowMs = Date.now();
     const windowStart = nowMs - 60_000;
     const bucket = (rateBuckets.get(key) ?? []).filter((ts) => ts > windowStart);
@@ -772,21 +915,6 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
     return { ok: criticalOk, data };
   });
 
-  app.get('/', async (_request, reply) => {
-    reply.type('text/html; charset=utf-8');
-    return UI_HTML;
-  });
-  app.get('/ui.css', async (_request, reply) => {
-    reply.type('text/css; charset=utf-8');
-    return UI_CSS;
-  });
-  app.get('/ui.js', async (_request, reply) => {
-    reply.type('application/javascript; charset=utf-8');
-    return UI_JS;
-  });
-
-  // ── Auth ────────────────────────────────────────────────────────────────
-
   const setSessionCookies = (
     reply: FastifyReply,
     issued: { session_token: string; csrf_token: string; expires_at: string },
@@ -805,6 +933,103 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
       }),
     ]);
   };
+
+  app.get('/', async (_request, reply) => {
+    reply.type('text/html; charset=utf-8');
+    return UI_HTML;
+  });
+  app.get('/ui.css', async (_request, reply) => {
+    reply.type('text/css; charset=utf-8');
+    return UI_CSS;
+  });
+  app.get('/ui.js', async (_request, reply) => {
+    reply.type('application/javascript; charset=utf-8');
+    return UI_JS;
+  });
+
+  // ── Integrated local dashboard ──────────────────────────────────────────
+
+  let dashboardProjectPending = config.dashboardProject !== undefined;
+  const serveDashboardHtml = async (request: FastifyRequest, reply: FastifyReply): Promise<string> => {
+    const socketAddress = request.raw.socket?.remoteAddress;
+    const requestIsLoopback =
+      socketAddress !== undefined &&
+      isLoopbackAddress(socketAddress) &&
+      isLoopbackAddress(request.ip) &&
+      !hasForwardingHeaders(request);
+    if (localDashboard && requestIsLoopback && !isCrossSiteRequest(request)) {
+      // Loopback únicamente (config.dashboardLocalAuth ya exige host loopback; el Host
+      // y la dirección remota también deben ser loopback, sin cabeceras de proxy).
+      // Emite una sesión real de UI — misma que bootstrap/login — si no hay una del
+      // workspace configurado con rol owner; /api/v1/* pasa por el RBAC habitual.
+      const cookies = parseCookies(request.headers.cookie);
+      let existingAuth: AuthContext | null = null;
+      if (cookies.memorium_session) {
+        try {
+          existingAuth = new GovernanceService({
+            repository: repo,
+            dataDir: config.dataDir,
+            env,
+            now: nowFn,
+          }).resolveRequestAuth({ sessionToken: cookies.memorium_session }, { mutating: false });
+        } catch {
+          existingAuth = null;
+        }
+      }
+      const desiredWorkspaceSlug =
+        config.dashboardWorkspace ??
+        (repo.getWorkspaceBySlug(DEFAULT_WORKSPACE_SLUG)?.slug ??
+          repo.listWorkspaces()[0]?.slug ??
+          DEFAULT_WORKSPACE_SLUG);
+      const hasUsableSession =
+        existingAuth !== null &&
+        existingAuth.role === 'owner' &&
+        existingAuth.workspace.slug === desiredWorkspaceSlug;
+      if (!hasUsableSession) {
+        const governance = new GovernanceService({
+          repository: repo,
+          localAdmin: true,
+          dataDir: config.dataDir,
+          env,
+          now: nowFn,
+        });
+        const issued = governance.issueLocalDashboardSession({
+          ...(config.dashboardWorkspace !== undefined ? { workspaceSlug: config.dashboardWorkspace } : {}),
+        });
+        setSessionCookies(reply, issued);
+      }
+    }
+    if (dashboardProjectPending && config.dashboardProject) {
+      // Fastify acumula cabeceras set-cookie por llamada; no reemplazar el array previo.
+      reply.header(
+        'set-cookie',
+        cookieString('memorium_project', config.dashboardProject, {
+          httpOnly: false,
+          secure: config.cookieSecure,
+          maxAgeSeconds: 3600,
+        }),
+      );
+      dashboardProjectPending = false;
+    }
+    reply.header('cache-control', 'no-store');
+    reply.type('text/html; charset=utf-8');
+    return DASHBOARD_HTML;
+  };
+  app.get('/dashboard', serveDashboardHtml);
+  app.get('/dashboard/', serveDashboardHtml);
+  app.get('/dashboard.css', async (_request, reply) => {
+    reply.header('cache-control', 'no-cache');
+    reply.type('text/css; charset=utf-8');
+    return DASHBOARD_CSS;
+  });
+  app.get('/dashboard.js', async (_request, reply) => {
+    reply.header('cache-control', 'no-cache');
+    reply.type('application/javascript; charset=utf-8');
+    return DASHBOARD_JS;
+  });
+  app.get('/favicon.ico', async (_request, reply) => reply.code(204).send());
+
+  // ── Auth ────────────────────────────────────────────────────────────────
 
   app.post('/api/v1/auth/bootstrap', async (request, reply) => {
     const body = withoutWorkspaceId(request.body);
@@ -882,6 +1107,153 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
     return { ok: true, data: governance.me() };
   });
 
+  // ── Dashboard aggregate API (reuses real services/RBAC/privacy gates) ───
+
+  app.get('/api/v1/dashboard/overview', async (request) => {
+    const auth = resolveAuth(request, false);
+    const query = request.query as Record<string, string | undefined>;
+    if (query.project) assertProjectScope(auth, query.project, false);
+    const allProjects =
+      query.all_projects === 'true' ? true : query.all_projects === 'false' ? false : query.project === undefined;
+    return {
+      ok: true,
+      data: makeServiceForAuth(auth).dashboardOverview({
+        ...(query.project ? { project: query.project } : {}),
+        allProjects,
+        ...(query.days !== undefined ? { days: Number(query.days) } : {}),
+      }),
+    };
+  });
+
+  app.get('/api/v1/dashboard/observations', async (request) => {
+    const auth = resolveAuth(request, false);
+    const query = request.query as Record<string, string | undefined>;
+    if (query.project) assertProjectScope(auth, query.project, false);
+    const allProjects =
+      query.all_projects === 'true' ? true : query.all_projects === 'false' ? false : query.project === undefined;
+    const scopes = splitQueryList(query.scopes);
+    const statuses = splitQueryList(query.statuses);
+    return {
+      ok: true,
+      data: makeServiceForAuth(auth).browseObservations({
+        ...(query.project ? { project: query.project } : {}),
+        allProjects,
+        ...(scopes && scopes.length > 0 ? { scopes: scopes as never } : {}),
+        ...(query.type ? { type: query.type as never } : {}),
+        ...(statuses && statuses.length > 0 ? { statuses: statuses as never } : {}),
+        ...(query.tag ? { tag: query.tag } : {}),
+        ...(query.freshness ? { freshness: query.freshness as never } : {}),
+        ...(query.sort ? { sort: query.sort as never } : {}),
+        ...(query.limit !== undefined ? { limit: Number(query.limit) } : {}),
+        ...(query.offset !== undefined ? { offset: Number(query.offset) } : {}),
+      }),
+    };
+  });
+
+  app.get('/api/v1/dashboard/sessions', async (request) => {
+    const auth = resolveAuth(request, false);
+    const query = request.query as Record<string, string | undefined>;
+    if (query.project) assertProjectScope(auth, query.project, false);
+    const allProjects =
+      query.all_projects === 'true' ? true : query.all_projects === 'false' ? false : query.project === undefined;
+    return {
+      ok: true,
+      data: makeServiceForAuth(auth).dashboardSessions({
+        ...(query.project ? { project: query.project } : {}),
+        allProjects,
+        ...(query.status ? { status: query.status as never } : {}),
+        ...(query.limit !== undefined ? { limit: Number(query.limit) } : {}),
+        ...(query.offset !== undefined ? { offset: Number(query.offset) } : {}),
+      }),
+    };
+  });
+
+  app.get('/api/v1/dashboard/sessions/:id', async (request) => {
+    const auth = resolveAuth(request, false);
+    const params = request.params as { id: string };
+    const query = request.query as Record<string, string | undefined>;
+    return {
+      ok: true,
+      data: makeServiceForAuth(auth).dashboardSession(params.id, {
+        ...(query.limit !== undefined ? { limit: Number(query.limit) } : {}),
+      }),
+    };
+  });
+
+  app.get('/api/v1/dashboard/prompts', async (request) => {
+    const auth = resolveAuth(request, false);
+    assertHttpRole(['owner', 'approver'], auth, 'read prompts');
+    const query = request.query as Record<string, string | undefined>;
+    if (query.project) assertProjectScope(auth, query.project, false);
+    const allProjects =
+      query.all_projects === 'true' ? true : query.all_projects === 'false' ? false : query.project === undefined;
+    return {
+      ok: true,
+      data: makeServiceForAuth(auth).dashboardPrompts({
+        ...(query.project ? { project: query.project } : {}),
+        allProjects,
+        ...(query.limit !== undefined ? { limit: Number(query.limit) } : {}),
+      }),
+    };
+  });
+
+  app.delete('/api/v1/dashboard/prompts/:id', async (request) => {
+    const auth = resolveAuth(request, true);
+    assertHttpRole(['owner'], auth, 'delete prompts');
+    const params = request.params as { id: string };
+    return { ok: true, data: makeServiceForAuth(auth).deletePrompt(params.id) };
+  });
+
+  app.post('/api/v1/dashboard/backup', async (request) => {
+    const auth = resolveAuth(request, true);
+    assertHttpRole(['owner'], auth, 'create backups');
+    const body = withoutWorkspaceId(request.body);
+    const passphrase = typeof body.passphrase === 'string' ? body.passphrase : '';
+    if (passphrase.length < 8 || passphrase.length > 1024) {
+      throw new MemoriumError(
+        'invalid_argument',
+        'Backup passphrase must be between 8 and 1024 characters.',
+        'Enter a passphrase of at least 8 characters; it is sent in the request body and never stored or logged.',
+      );
+    }
+    const result = await createBackup({ dataDir: config.dataDir, passphrase, now: nowFn });
+    const file = path.basename(result.file);
+    const manifestFile = path.basename(result.manifest_file);
+    appendAuditEntry(
+      repo,
+      {
+        workspaceId: auth.workspace.id,
+        actorId: auth.actor.id,
+        action: 'backup.create',
+        entityType: 'backup',
+        entityId: file,
+        payload: {
+          file,
+          encrypted_sha256: result.manifest.encrypted_sha256,
+          database_sha256: result.manifest.database_sha256,
+          sqlite_schema_version: result.manifest.sqlite_schema_version,
+        },
+        ts: nowFn().toISOString(),
+      },
+      nowFn().toISOString(),
+    );
+    return {
+      ok: true,
+      data: {
+        file,
+        manifest_file: manifestFile,
+        created_at: result.manifest.created_at,
+        algorithm: result.manifest.algorithm,
+        kdf: result.manifest.kdf,
+        sqlite_schema_version: result.manifest.sqlite_schema_version,
+        database_sha256: result.manifest.database_sha256,
+        encrypted_sha256: result.manifest.encrypted_sha256,
+        bytes: result.manifest.bytes,
+        verified_at: result.manifest.verified_at,
+      },
+    };
+  });
+
   app.get('/api/v1/health', async (request, reply) => {
     const auth = resolveAuth(request, false);
     const governance = makeGovernanceForAuth(auth);
@@ -937,6 +1309,13 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
     assertHttpRole(['owner', 'approver', 'member'], auth, 'update observations');
     const params = request.params as { id: string };
     const body = withoutWorkspaceId(request.body);
+    if (body.clear_topic_key === true && body.topic_key !== undefined && body.topic_key !== null) {
+      throw new MemoriumError(
+        'invalid_argument',
+        'clear_topic_key cannot be combined with topic_key.',
+        'Provide topic_key to set it, or clear_topic_key=true to remove it.',
+      );
+    }
     const service = makeServiceForAuth(auth);
     return {
       ok: true,
@@ -946,7 +1325,7 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
         ...(str(body.type) !== undefined ? { type: str(body.type) as never } : {}),
         ...(str(body.scope) !== undefined ? { scope: str(body.scope) as never } : {}),
         ...(str(body.topic_key) !== undefined ? { topicKey: str(body.topic_key) } : {}),
-        ...(body.clear_topic_key === true ? { clearTopicKey: true } : {}),
+        ...(body.clear_topic_key === true ? { topicKey: null } : {}),
         ...(strArray(body.tags) !== undefined ? { tags: strArray(body.tags) } : {}),
         ...(str(body.reason) !== undefined ? { reason: str(body.reason) } : {}),
         ...(num(body.expected_revision) !== undefined ? { expectedRevision: num(body.expected_revision) } : {}),
@@ -964,6 +1343,24 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
     return {
       ok: true,
       data: service.deleteObservation(params.id, { hard: query.hard === 'true' || query.hard === '1' }),
+    };
+  });
+
+  app.post('/api/v1/observations/:id/pin', async (request) => {
+    const auth = resolveAuth(request, true);
+    assertHttpRole(['owner', 'approver', 'member'], auth, 'pin observations');
+    const params = request.params as { id: string };
+    const body = withoutWorkspaceId(request.body);
+    if (typeof body.pinned !== 'boolean') {
+      throw new MemoriumError(
+        'invalid_argument',
+        'pinned boolean is required.',
+        'Send {"pinned":true} to pin or {"pinned":false} to unpin.',
+      );
+    }
+    return {
+      ok: true,
+      data: makeServiceForAuth(auth).pinObservation(params.id, { pinned: body.pinned }),
     };
   });
 
@@ -2323,7 +2720,37 @@ export interface RunningServer {
 
 export async function startMemoriumServer(options: BuildServerOptions): Promise<RunningServer> {
   const built = buildMemoriumServer(options);
-  await built.app.listen({ host: built.config.host, port: built.config.port });
+  try {
+    await built.app.listen({ host: built.config.host, port: built.config.port });
+  } catch (error) {
+    await built.close().catch(() => undefined);
+    const rawCode = (error as { code?: string }).code;
+    if (rawCode === 'EADDRINUSE') {
+      throw new MemoriumError(
+        'unavailable',
+        `Port ${built.config.port} is already in use on ${built.config.host}.`,
+        'Choose another port with --port <n> (or --port 0 for an ephemeral port).',
+        { port: built.config.port, host: built.config.host, reason: 'EADDRINUSE' },
+      );
+    }
+    if (rawCode === 'EACCES') {
+      throw new MemoriumError(
+        'forbidden',
+        `Permission denied binding ${built.config.host}:${built.config.port}.`,
+        'Use a port above 1024 or a different loopback host.',
+        { port: built.config.port, host: built.config.host, reason: 'EACCES' },
+      );
+    }
+    if (rawCode === 'EADDRNOTAVAIL' || rawCode === 'ENOTFOUND') {
+      throw new MemoriumError(
+        'invalid_argument',
+        `Host "${built.config.host}" is not available on this machine.`,
+        'Use a local address such as 127.0.0.1, ::1 or localhost.',
+        { host: built.config.host, reason: rawCode },
+      );
+    }
+    throw error;
+  }
   const address = built.app.server.address();
   const actualPort = typeof address === 'object' && address ? address.port : built.config.port;
   const host = built.config.host;

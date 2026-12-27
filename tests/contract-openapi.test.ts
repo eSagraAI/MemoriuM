@@ -80,7 +80,18 @@ describe('Contrato OpenAPI v1 congelado (Fase 7)', () => {
     const serverOps = new Set<string>();
     for (const route of server.routes) {
       if (route.method === 'HEAD' || route.method === 'OPTIONS') continue;
-      if (route.url === '/' || route.url === '/ui.css' || route.url === '/ui.js') continue;
+      if (
+        route.url === '/' ||
+        route.url === '/ui.css' ||
+        route.url === '/ui.js' ||
+        route.url === '/dashboard' ||
+        route.url === '/dashboard/' ||
+        route.url === '/dashboard.css' ||
+        route.url === '/dashboard.js' ||
+        route.url === '/favicon.ico'
+      ) {
+        continue;
+      }
       if (route.url === '/mcp' || route.url.startsWith('/mcp')) continue;
       serverOps.add(`${route.method} ${route.url}`);
     }

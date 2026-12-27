@@ -33,6 +33,7 @@ import {
   scanSkillPrivacyFull,
 } from './privacy.js';
 import { MemoryService } from './service.js';
+import { DEFAULT_WORKSPACE_SLUG } from './store/sqlite-repository.js';
 import {
   recordLocalObservationDeletion,
   recordLocalObservationSync,
@@ -683,7 +684,7 @@ export class GovernanceService {
     }
   }
 
-  private issueUiSession(auth: AuthContext, kind: 'bootstrap' | 'login'): {
+  private issueUiSession(auth: AuthContext, kind: 'bootstrap' | 'login' | 'local'): {
     session_token: string;
     csrf_token: string;
     expires_at: string;
@@ -706,7 +707,9 @@ export class GovernanceService {
       last_seen_at: nowIso,
     };
     this.repo.insertUiSession(row);
-    this.audit(auth.workspace.id, auth.actor.id, kind === 'bootstrap' ? 'auth.bootstrap' : 'auth.login', 'ui_session', row.id, {
+    const auditAction =
+      kind === 'bootstrap' ? 'auth.bootstrap' : kind === 'local' ? 'auth.local_dashboard' : 'auth.login';
+    this.audit(auth.workspace.id, auth.actor.id, auditAction, 'ui_session', row.id, {
       actor_id: auth.actor.id,
       role: auth.role,
       expires_at: expiresAt,
@@ -813,6 +816,147 @@ export class GovernanceService {
       workspace_slug: auth.workspace.slug,
       actor_id: auth.actor.id,
       role: auth.role,
+    };
+  }
+
+  /**
+   * Sesión de UI local emitida por `memorium dashboard` en loopback. Sólo puede
+   * invocarse desde un contexto `localAdmin` (proceso CLI/servidor local, nunca
+   * desde el payload de una petición HTTP). Garantiza una membership real para
+   * que la sesión resultante pase por el mismo RBAC que cualquier otra sesión.
+   */
+  issueLocalDashboardSession(input: {
+    workspaceSlug?: string;
+    actorKey?: string;
+    actorName?: string;
+  } = {}): {
+    session_token: string;
+    csrf_token: string;
+    expires_at: string;
+    workspace_id: string;
+    workspace_slug: string;
+    workspace_name: string;
+    actor_id: string;
+    actor_key: string;
+    display_name: string;
+    role: Role;
+  } {
+    if (!this.localAdmin) {
+      throw new MemoriumError(
+        'forbidden',
+        'Local dashboard sessions require a local admin context.',
+        'Run "memorium dashboard" on the local device or sign in with a bootstrap/API token.',
+      );
+    }
+    const now = this.nowFn();
+    const nowIso = now.toISOString();
+    let workspace: WorkspaceRow | null = null;
+    if (input.workspaceSlug) {
+      workspace = this.repo.getWorkspaceBySlug(input.workspaceSlug);
+      if (!workspace && input.workspaceSlug === DEFAULT_WORKSPACE_SLUG) {
+        workspace = this.repo.getOrCreateDefaultWorkspace(nowIso);
+      }
+      if (!workspace) {
+        throw new MemoriumError(
+          'not_found',
+          'Workspace not found.',
+          'Check the workspace slug with "memorium workspace list".',
+          { entity: 'workspace' },
+        );
+      }
+    } else {
+      workspace =
+        this.repo.getWorkspaceBySlug(DEFAULT_WORKSPACE_SLUG) ??
+        this.repo.listWorkspaces()[0] ??
+        this.repo.getOrCreateDefaultWorkspace(nowIso);
+    }
+    const requestedKey = input.actorKey ?? this.env.MEMORIUM_ACTOR_KEY?.trim();
+    const requestedName =
+      input.actorName?.trim() || this.env.MEMORIUM_ACTOR_NAME?.trim() || undefined;
+    const existingMemberships = this.repo.listMemberships(workspace.id);
+    let actor: ActorRow | null = null;
+    let membership: MembershipRow | null = null;
+    if (requestedKey) {
+      actor = this.repo.getActorByKey(workspace.id, requestedKey);
+      if (!actor) {
+        actor = {
+          id: newId('actor'),
+          workspace_id: workspace.id,
+          kind: 'user',
+          display_name: requestedName || requestedKey,
+          actor_key: requestedKey,
+          created_at: nowIso,
+        };
+        this.repo.insertActor(actor);
+      }
+      membership = this.repo.getMembership(workspace.id, actor.id);
+    } else {
+      const ownerMembership = existingMemberships.find((membershipRow) => membershipRow.role === 'owner');
+      if (ownerMembership) {
+        membership = ownerMembership;
+        actor = this.repo.getActorById(ownerMembership.actor_id);
+      }
+    }
+    if (!actor) {
+      actor = this.repo.getOrCreateDefaultActor(workspace.id, nowIso);
+      membership = membership ?? this.repo.getMembership(workspace.id, actor.id);
+    }
+    const ownerExisted = existingMemberships.some((membershipRow) => membershipRow.role === 'owner');
+    if (!membership) {
+      const ensured: MembershipRow = {
+        workspace_id: workspace.id,
+        actor_id: actor.id,
+        role: 'owner',
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+      this.repo.transaction(() => {
+        this.repo.insertMembership(ensured);
+        this.audit(workspace.id, actor.id, 'membership.bootstrap_local_dashboard', 'membership', actor.id, {
+          actor_id: actor.id,
+          role: 'owner',
+        });
+      });
+      membership = ensured;
+    } else if (!requestedKey && !ownerExisted && membership.role !== 'owner') {
+      const previousRole = membership.role;
+      const promoted: MembershipRow = { ...membership, role: 'owner', updated_at: nowIso };
+      this.repo.transaction(() => {
+        this.repo.updateMembership(promoted);
+        this.audit(workspace.id, actor.id, 'membership.role_change', 'membership', actor.id, {
+          actor_id: actor.id,
+          from: previousRole,
+          role: 'owner',
+          reason: 'local_dashboard',
+        });
+      });
+      membership = promoted;
+    }
+    const role = membership.role;
+    const auth: AuthContext = {
+      kind: 'token',
+      workspace,
+      actor,
+      role,
+      scopes: {},
+      membership,
+      tokenId: null,
+      tokenPrefix: null,
+      uiSessionId: null,
+      csrfHash: null,
+    };
+    const issued = this.issueUiSession(auth, 'local');
+    return {
+      session_token: issued.session_token,
+      csrf_token: issued.csrf_token,
+      expires_at: issued.expires_at,
+      workspace_id: workspace.id,
+      workspace_slug: workspace.slug,
+      workspace_name: workspace.name,
+      actor_id: actor.id,
+      actor_key: actor.actor_key,
+      display_name: actor.display_name,
+      role,
     };
   }
 
