@@ -62,7 +62,7 @@ function obsRow(obs, opts) {
     el('div', { class: 'obs-title-row' },
       el('a', { class: 'obs-title', href: observationHref(obs.id), text: obs.title || shortId(obs.id) }),
       el('div', { class: 'list-actions' },
-        t('ID') && el('span', { class: 'mono tiny faint', text: shortId(obs.id) }),
+        el('span', { class: 'mono tiny faint', text: shortId(obs.id) }),
         copyIdButton(obs.id)
       )
     ),
