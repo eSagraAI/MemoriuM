@@ -1,6 +1,6 @@
 {
   "name": "@memorium/core",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "description": "Núcleo local-first de Memorium: dominio, SQLite/FTS5, redacción, búsqueda y export/import",

@@ -1,6 +1,6 @@
 {
   "name": "@memorium/api",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "description": "Servidor selfhost de Memorium: Fastify REST /api/v1, MCP Streamable HTTP /mcp, UI mínima y /health",

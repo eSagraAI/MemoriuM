@@ -1,7 +1,7 @@
 {
   "contract": "memorium.mcp",
   "contract_version": "mcp-v1",
-  "memory_version": "1.0.0",
+  "memory_version": "1.0.1",
   "profiles": {
     "core": {
       "tool_count": 8,

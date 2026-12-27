@@ -136,7 +136,7 @@ describe('CLI dashboard (memorium dashboard / --dashboard)', () => {
     expect(data.project).toBe('demo');
     expect(data.bootstrap_token_file).toBeNull();
     expect(data.open_browser).toBe(false);
-    expect((started.json.meta as { version: string }).version).toBe('1.0.0');
+    expect((started.json.meta as { version: string }).version).toBe('1.0.1');
 
     const base = String(data.url);
     const page = await fetch(`${base}/dashboard`);

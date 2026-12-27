@@ -2,7 +2,7 @@
 
 Todos los cambios relevantes se documentan aquí. Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); versionado semántico.
 
-## [Unreleased]
+## [1.0.1] - 2026-12-27
 
 ### Cambiado
 
