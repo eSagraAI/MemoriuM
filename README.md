@@ -2,6 +2,8 @@
 
 **English** · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · [简体中文](README.zh-CN.md)
 
+**For AI agents:** [README.agents.md](README.agents.md) is a single-file, self-contained guide to install, configure MCP, operate and troubleshoot MemoriuM.
+
 Persistent, local-first and self-hosted memory for CLI AI agents, exposed over **MCP** with SQLite, FTS5, human approval gates, privacy boundaries and transparent skill freshness.
 
 MemoriuM stores durable verified knowledge (observations) and approved procedures (skills) so agents can recover context across sessions, across tools and across machines — without sending private data to a SaaS service by default.

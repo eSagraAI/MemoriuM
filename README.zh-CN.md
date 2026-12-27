@@ -2,6 +2,8 @@
 
 [English](README.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · **简体中文**
 
+**AI 代理：** [README.agents.md](README.agents.md) 是一份单文件、自包含的指南，涵盖安装、MCP 配置、运维与故障排查。
+
 面向 CLI AI 代理的持久化、本地优先、可自托管记忆层，通过 **MCP** 暴露，基于 SQLite、FTS5、人工审批门、隐私边界和透明的技能保鲜机制。
 
 MemoriuM 保存可验证的长期知识（observations）和已审批的流程（skills），让代理能够跨会话、跨工具、跨机器恢复上下文，且默认不会把私有数据发送到 SaaS 服务。
