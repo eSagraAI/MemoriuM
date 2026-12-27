@@ -2,7 +2,7 @@
 
 [English](README.md) · **Español** · [Português (Brasil)](README.pt-BR.md) · [简体中文](README.zh-CN.md)
 
-**Para agentes de IA:** [README.agents.md](README.agents.md) es una guía autocontenida en un solo archivo para instalar, configurar MCP, operar y resolver problemas de MemoriuM.
+**Para agentes de IA:** [README.agents.md](README.agents.md) (en inglés) es una guía autocontenida en un solo archivo para instalar, configurar MCP, operar y resolver problemas de MemoriuM.
 
 Memoria persistente, local-first y selfhosted para agentes de IA de CLI, expuesta por **MCP** con SQLite, FTS5, compuertas de aprobación humana, fronteras de privacidad y frescura transparente de skills.
 

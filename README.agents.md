@@ -75,7 +75,7 @@ node $env:MEMORIUM_CLI --version
 
 `node "$MEMORIUM_CLI" --version` must print `memorium 1.0.1`. The archive root contains `dist/index.js`, `node_modules/`, `package.json`, `README.md`, `CHANGELOG.md` and `INSTALL.txt`; do not look for `packages/cli/dist/index.js` inside the tarball.
 
-Reference SHA-256 for `v1.0.1`: `memorium-1.0.1-node.tar.gz` = `044f705dccb0a5561bc02302eacfffdb291e832ece4455e35f3502d6f20e3754`; `memorium-1.0.1-source.tar.gz` = `22d83b0be37e5c571eb14849f7e8a4cbe7de60fbfda50fc1cb3758797c3d8bcd`. For another version, use that release's tag/version in the URLs and verify against its `SHA256SUMS`.
+Reference SHA-256 for `v1.0.1`: `memorium-1.0.1-node.tar.gz` = `044f705dccb0a5561bc02302eacfffdb291e832ece4455e35f3502d6f20e3754`; `memorium-1.0.1-source.tar.gz` = `22d83b0be37e5c571eb14849f7e8a4cbe7de60fbfda50fc1cb3758797c3d8bcd`. The release's `SHA256SUMS` is authoritative; these values pin `v1.0.1` and must be updated when this file is revised for a newer release. For another version, change `VERSION`/URLs accordingly and verify against that release's `SHA256SUMS`.
 
 Optional POSIX convenience wrapper:
 
