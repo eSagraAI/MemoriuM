@@ -53,7 +53,7 @@ curl -fsS http://127.0.0.1:8787/health || true
 ```
 
 - `docker compose stop` antes de cualquier `restore`.
-- `pnpm deploy` (árbol de producción) puede usarse fuera de Docker: `pnpm release:pack` genera `memorium-<version>-node.tar.gz` con `packages/cli/dist/index.js` incluido; descomprime y ejecuta con Node ≥ 24.
+- `pnpm deploy` (árbol de producción) puede usarse fuera de Docker: `pnpm release:pack` genera `memorium-<version>-node.tar.gz` con `dist/index.js` en la raíz del paquete; descomprime y ejecuta con Node ≥ 24.
 - La imagen se puede construir multi-arquitectura localmente con `pnpm docker:multiarch` (OCI archive `linux/amd64`+`linux/arm64`, sin push a registro).
 
 ## 4. Verificación post-upgrade
