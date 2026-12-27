@@ -23,7 +23,7 @@ export const EXPORT_FORMAT = 'memorium.export';
 export const ENCRYPTED_EXPORT_FORMAT = 'memorium.export.encrypted';
 export const EXPORT_SCHEMA_VERSION = 2;
 export const EXPORT_SCHEMA_VERSION_V1 = 1;
-export const MEMORIUM_VERSION = '1.0.0';
+export const MEMORIUM_VERSION = '1.0.1';
 export const GENERATOR_NAME = 'memorium';
 
 const WorkspaceKindSchema = z.enum(WORKSPACE_KINDS);

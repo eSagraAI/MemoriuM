@@ -265,8 +265,8 @@ describe('Fase 7 — seguridad del núcleo y fuzzing determinista', () => {
         'invalid_argument',
       ]);
     }
-    // Sanity: constants remain frozen at the v1.0.0 contract for Phase 7.
-    expect(MEMORIUM_VERSION).toBe('1.0.0');
+    // Sanity: constants remain frozen at the v1 contract for Phase 7.
+    expect(MEMORIUM_VERSION).toBe('1.0.1');
     const payloadCheck: Pick<ExportPayloadV2, 'format' | 'schema_version'> = {
       format: EXPORT_FORMAT,
       schema_version: 2,
