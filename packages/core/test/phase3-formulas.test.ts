@@ -153,6 +153,7 @@ describe('Fórmulas de juicio v1', () => {
     );
     expect(fresh.min_fresh).toBe(1);
     expect(fresh.needs_refresh).toBe(false);
+    expect(fresh.blocks.every((block) => block.needs_refresh === false)).toBe(true);
     expect(freshFactorValue(fresh.min_fresh, s)).toBe(1);
     expect(freshFactorValue(0, s)).toBe(0.3);
     expect(freshFactorValue(0.5, s)).toBeCloseTo(0.3 + 0.7 * 0.5, 12);
@@ -170,16 +171,21 @@ describe('Fórmulas de juicio v1', () => {
     expect(old.min_fresh).toBeCloseTo(2 ** (-3), 12);
     expect(old.needs_refresh).toBe(true);
     expect(old.state).toBe('needs_refresh');
+    const oldFlags = Object.fromEntries(old.blocks.map((block) => [block.block, block.needs_refresh]));
+    expect(oldFlags).toEqual({ why: false, trigger: false, steps: false, checks: false, details: true });
 
     // Justo antes de 30 días details sigue >= 0.5? 2^(-29/30)=0.5116 > 0.5; a 31 días < 0.5.
     const now29 = '2027-01-24T12:00:00.000Z';
     const at29 = computeSkillFreshness({ why: NOW, trigger: NOW, steps: NOW, checks: NOW, details: NOW }, NOW, now29, s);
     expect(at29.min_fresh).toBeGreaterThan(0.5);
     expect(at29.needs_refresh).toBe(false);
+    expect(at29.blocks.every((block) => block.needs_refresh === false)).toBe(true);
     const now31 = '2027-01-26T12:00:00.000Z';
     const at31 = computeSkillFreshness({ why: NOW, trigger: NOW, steps: NOW, checks: NOW, details: NOW }, NOW, now31, s);
     expect(at31.min_fresh).toBeLessThan(0.5);
     expect(at31.needs_refresh).toBe(true);
+    expect(at31.blocks.find((block) => block.block === 'details')?.needs_refresh).toBe(true);
+    expect(at31.blocks.find((block) => block.block === 'why')?.needs_refresh).toBe(false);
 
     // Solo el bloque actualizado se refresca; stale_at abre refresco aunque los bloques estén frescos.
     const partial = computeSkillFreshness(

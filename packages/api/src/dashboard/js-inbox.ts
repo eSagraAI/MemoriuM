@@ -228,8 +228,8 @@ function gateList(gates) {
   const proof = gates.evidence || {};
   return el('ul', { class: 'checks' }, line(gates.test && gates.test.passed, gates.test && gates.test.passed ? t('Pasa la comprobación automática') : t('No pasa la comprobación automática')),
     line(gates.privacy && gates.privacy.clean, gates.privacy && gates.privacy.clean ? t('Sin datos sensibles') : t('Contiene datos sensibles')),
-    line(!gates.open_conflicts, gates.open_conflicts ? t('Hay {n} conflictos sin decidir en el proyecto', { n: gates.open_conflicts }) : t('Sin conflictos pendientes')),
-    proof.required ? line(proof.ok, t('Pruebas de uso de {n} personas o agentes, hacen falta {m}', { n: proof.positive_actors, m: proof.min_positive_actors })) : null);
+    line(!gates.open_conflicts, gates.open_conflicts ? tn(gates.open_conflicts, t('Hay un conflicto sin decidir en el proyecto'), t('Hay {n} conflictos sin decidir en el proyecto', { n: gates.open_conflicts })) : t('Sin conflictos pendientes')),
+    proof.required ? line(proof.ok, tn(proof.positive_actors, t('Pruebas de uso de una persona o agente, hacen falta {m}', { m: proof.min_positive_actors }), t('Pruebas de uso de {n} personas o agentes, hacen falta {m}', { n: proof.positive_actors, m: proof.min_positive_actors }))) : null);
 }
 function workContext(item, context) {
   if (item.queue === 'relations') return el('div', { class: 'versus' }, memoryCard(context.source, t('Primera')), memoryCard(context.target, t('Segunda')));
@@ -295,7 +295,7 @@ async function viewAutomation(route, seq) {
     const reasons = {};
     Object.keys(result.queues || {}).forEach(function (key) { const part = result.queues[key].reasons || {}; Object.keys(part).forEach(function (name) { reasons[name] = (reasons[name] || 0) + part[name]; }); });
     put(plan, el('div', { class: 'paper enter' }, el('h3', { text: counts.planned ? tn(counts.planned, t('Resolvería una tarea'), t('Resolvería {n} tareas', { n: counts.planned })) : t('Ahora mismo no resolvería nada sola') }),
-      el('p', { class: 'quiet', text: t('Es una simulación: no se ha cambiado nada. Ha mirado {n} tareas.', { n: fmtNumber(counts.checked) }) }),
+      el('p', { class: 'quiet', text: tn(counts.checked, t('Es una simulación: no se ha cambiado nada. Ha mirado una tarea.'), t('Es una simulación: no se ha cambiado nada. Ha mirado {n} tareas.', { n: fmtNumber(counts.checked) })) }),
       (result.decisions || []).length ? el('ul', { class: 'plain' }, result.decisions.slice(0, 20).map(function (item) { return el('li', null, el('strong', { text: actionLabel(item.action) }), ' ', t(queueInfo(item.queue).label), item.reason ? el('small', { text: item.reason }) : null); })) : null,
       Object.keys(reasons).length ? el('p', { class: 'quiet', text: t('Lo que deja pasar:') + ' ' + Object.keys(reasons).map(function (name) { return (SKIP_REASONS[name] ? t(SKIP_REASONS[name]) : name) + ' (' + reasons[name] + ')'; }).join(', ') }) : null));
   };
