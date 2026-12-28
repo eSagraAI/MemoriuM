@@ -157,7 +157,11 @@ export interface Settings {
   older_history_budget_fraction: number;
   search_default_limit: number;
   search_candidate_pool: number;
-  /** Frescura por bloque de skill (días de semivida). */
+  /**
+   * Frescura selectiva por campo/bloque de skill (días de semivida).
+   * `details` (comandos, rutas, versiones, referencias y anti-patrones) y `steps`
+   * caducan rápido; `trigger`, `checks` y `why` (principio) envejecen despacio.
+   */
   skill_freshness_half_lives_days: SkillFreshnessHalfLives;
   /** Tabla de pesos de outcome por procedencia (fórmulas v1). */
   outcome_weights: {
@@ -166,6 +170,8 @@ export interface Settings {
     stale: number;
   };
   skill_recency_half_life_days: number;
+  /** Peso del componente aditivo de consenso por agentes/sesiones distintos (0 lo desactiva). */
+  skill_consensus_weight: number;
   skill_freshness_floor: number;
   skill_freshness_weight: number;
   skill_needs_refresh_threshold: number;
@@ -237,8 +243,8 @@ export const DEFAULT_SETTINGS: Settings = {
   skill_freshness_half_lives_days: {
     why: 365,
     trigger: 180,
-    steps: 90,
-    checks: 90,
+    steps: 60,
+    checks: 180,
     details: 30,
   },
   outcome_weights: {
@@ -247,6 +253,7 @@ export const DEFAULT_SETTINGS: Settings = {
     stale: 0.8,
   },
   skill_recency_half_life_days: 90,
+  skill_consensus_weight: 0.5,
   skill_freshness_floor: 0.3,
   skill_freshness_weight: 0.7,
   skill_needs_refresh_threshold: 0.5,
@@ -354,6 +361,7 @@ const SettingsOverrideSchema = z
       .strict()
       .optional(),
     skill_recency_half_life_days: z.number().positive().optional(),
+    skill_consensus_weight: z.number().min(0).max(2).optional(),
     skill_freshness_floor: z.number().min(0).max(1).optional(),
     skill_freshness_weight: z.number().min(0).max(1).optional(),
     skill_needs_refresh_threshold: z.number().min(0).max(1).optional(),
@@ -529,6 +537,7 @@ function applyOverride(
   if (override.search_default_limit !== undefined) merged.search_default_limit = override.search_default_limit;
   if (override.search_candidate_pool !== undefined) merged.search_candidate_pool = override.search_candidate_pool;
   if (override.skill_recency_half_life_days !== undefined) merged.skill_recency_half_life_days = override.skill_recency_half_life_days;
+  if (override.skill_consensus_weight !== undefined) merged.skill_consensus_weight = override.skill_consensus_weight;
   if (override.skill_freshness_floor !== undefined) merged.skill_freshness_floor = override.skill_freshness_floor;
   if (override.skill_freshness_weight !== undefined) merged.skill_freshness_weight = override.skill_freshness_weight;
   if (override.skill_needs_refresh_threshold !== undefined) merged.skill_needs_refresh_threshold = override.skill_needs_refresh_threshold;

@@ -70,6 +70,7 @@ import {
   type SearchMode,
   type TimelineInput,
   type UpdateObservationInput,
+  type ValueReceiptResult,
 } from '@memorium/core';
 import { isLoopbackHost, startMemoriumServer } from '@memorium/api';
 import {
@@ -1449,6 +1450,10 @@ function cmdSkill(args: string[], io: CliIO): number {
     'force-no-match': { type: 'boolean' },
     'include-drafts': { type: 'boolean' },
     outcome: { type: 'string' },
+    blocks: { type: 'string' },
+    'include-private': { type: 'boolean' },
+    'on-conflict': { type: 'string' },
+    out: { type: 'string' },
   };
   const { values, positionals } = parseCliArgs(args, options);
   const subcommand = positionals[0];
@@ -1577,6 +1582,136 @@ function cmdSkill(args: string[], io: CliIO): number {
           ].join('\n'),
       );
     }
+    case 'tree': {
+      const project = stringValue(values, 'project');
+      const scopeRaw = stringValue(values, 'scope');
+      const scope = scopeFromOption(scopeRaw);
+      const statusRaw = stringValue(values, 'status');
+      const statuses = statusRaw
+        ? statusRaw.split(',').map((value) => skillStatusFromOption(value.trim()) as (typeof SKILL_STATUSES)[number])
+        : undefined;
+      return run(
+        (service) =>
+          service.skillTree({
+            allProjects: boolValue(values, 'all-projects'),
+            ...(project !== undefined ? { project } : {}),
+            ...(scope !== undefined ? { scopes: [scope] } : {}),
+            ...(statuses !== undefined ? { statuses } : {}),
+          }),
+        (result) =>
+          [
+            `Árbol de skills: ${result.totals.skills} skills · ${result.totals.needs_refresh} por refrescar · ${result.totals.expired_fields} campos caducados · ${result.totals.review_candidates} candidatas a revisión`,
+            ...result.groups.flatMap((group) => [
+              `${group.project ?? 'Sin proyecto'} (${group.count})`,
+              ...group.scopes.flatMap((scopeGroup) => [
+                `  [${scopeLabel(scopeGroup.scope)}] (${scopeGroup.count})`,
+                ...scopeGroup.skills.map((skill) => {
+                  const action = skill.recommended_action.action === 'refresh_field'
+                    ? `${skill.recommended_action.action}:${skill.recommended_action.field}`
+                    : skill.recommended_action.action;
+                  return `    - [${skill.id}] ${skill.name} (v${skill.version}, ${skill.status}, ${skill.scope}) fuerza=${skill.strength.toFixed(2)}(${skill.band}) frescura=${skill.freshness.state}${skill.expired_fields.length ? ` campos_caducados=${skill.expired_fields.join(',')}` : ''} usos=${skill.usage.outcome_count} actores=${skill.usage.positive_actors} sesiones=${skill.usage.positive_sessions} consenso=${skill.usage.consensus.toFixed(2)}${skill.review_candidate.eligible ? ` retirada=[${skill.review_candidate.reasons.map((reason) => reason.code).join(',')}]` : ''} siguiente=${action}`;
+                }),
+              ]),
+            ]),
+            '',
+          ].join('\n'),
+      );
+    }
+    case 'refresh': {
+      const id = rest[0];
+      if (!id) {
+        throw new MemoriumError('invalid_argument', 'skill refresh requires a skill id.', 'Run "memorium skill refresh <id> [--blocks details|steps|trigger|checks|why] [--reason <motivo>]".');
+      }
+      const blocksRaw = stringValue(values, 'blocks');
+      const blocks = blocksRaw !== undefined ? listValue(blocksRaw) : undefined;
+      const steps = arrayOption(stringValue(values, 'steps'), 'steps');
+      const checks = arrayOption(stringValue(values, 'checks'), 'checks');
+      const antiPatterns = arrayOption(stringValue(values, 'anti-patterns'), 'anti-patterns');
+      const references = arrayOption(stringValue(values, 'references'), 'references');
+      const trigger = stringValue(values, 'trigger');
+      const why = stringValue(values, 'why');
+      const reason = stringValue(values, 'reason');
+      const expectedVersion = intValue(values, 'expected-version');
+      return run(
+        (service) =>
+          service.skillRefresh(id, {
+            ...(blocks !== undefined ? { blocks: blocks as never } : {}),
+            ...(trigger !== undefined ? { trigger } : {}),
+            ...(steps !== undefined ? { steps } : {}),
+            ...(checks !== undefined ? { checks } : {}),
+            ...(why !== undefined ? { why } : {}),
+            ...(antiPatterns !== undefined ? { antiPatterns } : {}),
+            ...(references !== undefined ? { references } : {}),
+            ...(reason !== undefined ? { reason } : {}),
+            ...(expectedVersion !== undefined ? { expectedVersion } : {}),
+            ...(clientRequestId !== undefined ? { clientRequestId } : {}),
+          }),
+        (result) =>
+          [
+            `Skill ${result.skill.id} refrescada a v${result.version_created}${result.status_reset_to_draft ? ' (vuelve a borrador: requiere aprobación explícita)' : ''}.`,
+            `  bloques refrescados: ${result.refreshed_fields.join(', ')} · estado: ${result.skill.status}`,
+            `  frescura: ${result.skill.freshness.state} · min=${result.skill.freshness.min_fresh.toFixed(2)} · campos caducados=${result.skill.freshness.expired_fields.join(',') || 'ninguno'}`,
+            '',
+          ].join('\n'),
+      );
+    }
+    case 'export-md': {
+      const id = rest[0];
+      if (!id) {
+        throw new MemoriumError('invalid_argument', 'skill export-md requires a skill id or slug.', 'Run "memorium skill export-md <id|slug> [--out SKILL.md] [--include-private]".');
+      }
+      const out = stringValue(values, 'out');
+      return run(
+        (service) => service.skillExportMd(id, { includePrivate: boolValue(values, 'include-private') }),
+        (result) => {
+          if (out === undefined || out === '-') return result.content;
+          const outPath = path.resolve(io.cwd, out);
+          fs.writeFileSync(outPath, result.content, { encoding: 'utf8', mode: 0o600 });
+          return [
+            `SKILL.md escrito en ${out} (${result.filename}, ${result.skill_id}, v${result.version}, ${result.scope}).`,
+            `  redacción: secretos=${result.redaction.secrets_redacted} private=${result.redaction.private_tags_removed}`,
+            '',
+          ].join('\n');
+        },
+      );
+    }
+    case 'import-md': {
+      const file = rest[0];
+      if (!file) {
+        throw new MemoriumError('invalid_argument', 'skill import-md requires a SKILL.md file.', 'Run "memorium skill import-md examples/skills/SKILL.md --project <nombre>".');
+      }
+      const filePath = path.resolve(io.cwd, file);
+      if (!fs.existsSync(filePath)) {
+        throw new MemoriumError('not_found', 'SKILL.md file not found.', 'Check the path and retry.');
+      }
+      const raw = fs.readFileSync(filePath, 'utf8');
+      const project = stringValue(values, 'project');
+      const scope = scopeFromOption(stringValue(values, 'scope'));
+      const onConflictRaw = stringValue(values, 'on-conflict');
+      if (onConflictRaw !== undefined && onConflictRaw !== 'error' && onConflictRaw !== 'skip') {
+        throw new MemoriumError('invalid_argument', 'Invalid --on-conflict.', 'Use error or skip.');
+      }
+      return run(
+        (service) =>
+          service.skillImportMd(raw, {
+            ...(project !== undefined ? { project } : {}),
+            ...(scope !== undefined ? { scope } : {}),
+            ...(onConflictRaw !== undefined ? { onConflict: onConflictRaw } : {}),
+            cwd: io.cwd,
+            ...(clientRequestId !== undefined ? { clientRequestId } : {}),
+          }),
+        (result) =>
+          [
+            result.outcome === 'skipped'
+              ? `SKILL.md omitido: ya existía "${result.conflict?.slug}" (${result.conflict?.existing_id}).`
+              : `Skill ${result.skill.id} importada como borrador (draft), slug "${result.skill.slug}", ámbito ${scopeLabel(result.skill.scope)}.`,
+            `  estado: ${result.skill.status} · versión: ${result.skill.version}`,
+            ...(result.conflict ? [`  conflicto: slug=${result.conflict.slug} existente=${result.conflict.existing_id}`] : []),
+            ...result.next_actions.map((action) => `- ${action}`),
+            '',
+          ].join('\n'),
+      );
+    }
     case 'get': {
       const id = rest[0];
       if (!id) {
@@ -1597,9 +1732,9 @@ function cmdSkill(args: string[], io: CliIO): number {
             `  pasos: ${result.skill.steps.map((step, index) => `${index + 1}) ${step}`).join(' | ')}`,
             `  checks: ${result.skill.checks.join(' | ')}`,
             `  por qué: ${result.skill.why}`,
-            `  fuerza: ${result.skill.strength.toFixed(3)} · éxito=${result.skill.outcome_summary.posterior.toFixed(2)} · actores=${result.skill.outcome_summary.positive_actors} · diversidad=${result.skill.outcome_summary.diversity.toFixed(2)} · recencia=${result.skill.outcome_summary.recency.toFixed(2)}`,
-            `  frescura: ${result.skill.freshness.state} · min=${result.skill.freshness.min_fresh.toFixed(2)} · bloque más viejo=${result.skill.freshness.oldest_block}${result.skill.needs_refresh ? ' · necesita refresco' : ''}`,
-            ...(result.skill.needs_refresh ? ['  aviso: no se oculta ni se borra; actualiza los bloques tocados con skill update.'] : []),
+            `  fuerza: ${result.skill.strength.toFixed(3)} · éxito=${result.skill.outcome_summary.posterior.toFixed(2)} · actores=${result.skill.outcome_summary.positive_actors} · sesiones=${result.skill.outcome_summary.positive_sessions} · diversidad=${result.skill.outcome_summary.diversity.toFixed(2)} · consenso=${result.skill.outcome_summary.consensus.toFixed(2)} · recencia=${result.skill.outcome_summary.recency.toFixed(2)}`,
+            `  frescura: ${result.skill.freshness.state} · min=${result.skill.freshness.min_fresh.toFixed(2)} · bloque más viejo=${result.skill.freshness.oldest_block} · campos caducados=${result.skill.freshness.expired_fields.join(',') || 'ninguno'}${result.skill.needs_refresh ? ' · necesita refresco' : ''}`,
+            ...(result.skill.needs_refresh ? ['  aviso: no se oculta ni se borra; usa "skill refresh <id> --blocks <campo>" o actualiza solo los bloques tocados.'] : []),
             ...(result.history
               ? [`  historial: ${result.history.count}/${result.history.total} versiones (${result.history.versions.map((version) => `v${version.version}`).join(', ')})`]
               : []),
@@ -1702,7 +1837,7 @@ function cmdSkill(args: string[], io: CliIO): number {
         (result) =>
           [
             `Outcome ${result.outcome.outcome}/${result.outcome.source} registrado para ${result.skill.id} (peso ${result.outcome.weight.toFixed(2)}).`,
-            `  fuerza: ${result.skill.strength.toFixed(3)} · actores positivos: ${result.skill.outcome_summary.positive_actors} · frescura: ${result.skill.freshness.state}`,
+            `  fuerza: ${result.skill.strength.toFixed(3)} · actores positivos: ${result.skill.outcome_summary.positive_actors} · sesiones: ${result.skill.outcome_summary.positive_sessions} · consenso: ${result.skill.outcome_summary.consensus.toFixed(2)} · frescura: ${result.skill.freshness.state}`,
             ...(result.refresh_triggered ? ['  steps/checks refrescados por helped/passed con evidencia.'] : []),
             ...(result.stale_opened ? ['  stale reportado: la skill pide refresco (no se oculta ni se borra).'] : []),
             '',
@@ -1790,9 +1925,135 @@ function cmdSkill(args: string[], io: CliIO): number {
       throw new MemoriumError(
         'invalid_argument',
         'Unknown skill subcommand.',
-        'Use create, update, get, search, test, outcome, candidates, promote or deprecate.',
+        'Use create, update, refresh, get, tree, search, test, outcome, candidates, promote, deprecate, import-md or export-md.',
       );
   }
+}
+
+function renderValueReceipt(result: ValueReceiptResult): string {
+  const labels = t().stats;
+  const english = getCliLang() === 'en';
+  const own = result.own;
+  const pctOrDash = (value: number | null): string => (value === null ? '—' : `${(value * 100).toFixed(1)}%`);
+  const percent = (value: number): string => `${value.toFixed(1)}%`;
+  const lines: string[] = [];
+  lines.push(labels.title(result.project.label ?? result.project.filter ?? t().search.allProjects, result.window.days, result.window.from, result.window.to));
+  const teamSample = result.team
+    ? `active_actors=${result.sample.team.active_actors ?? 0} events=${result.sample.team.events ?? 0}`
+    : english ? 'suppressed' : 'suprimido';
+  lines.push(labels.sample(result.sample.own.events, teamSample));
+  lines.push(labels.ownHeader());
+  lines.push(
+    labels.assistLine(
+      own.assist.calls,
+      own.assist.injected_tokens,
+      own.assist.baseline_dump_tokens,
+      own.assist.saved_tokens,
+      own.assist.saved_percent,
+      pctOrDash(own.assist.hit_rate),
+      own.assist.no_match_calls,
+    ),
+  );
+  lines.push(
+    labels.searchLine(
+      own.search.memory.hits,
+      own.search.memory.no_matches,
+      own.search.skill.hits,
+      own.search.skill.no_matches,
+      pctOrDash(own.search.combined.hit_rate),
+    ),
+  );
+  const reasons = own.no_match.by_reason.map((item) => `${item.reason}=${item.count}`).join(', ');
+  lines.push(labels.noMatchLine(own.no_match.count, pctOrDash(own.no_match.rate), reasons));
+  if (own.skills.items.length === 0) {
+    lines.push(labels.none());
+  } else {
+    lines.push(labels.skillsHeader());
+    for (const skill of own.skills.items) {
+      const name = skill.name ?? skill.slug ?? skill.skill_id;
+      const breakEven = skill.break_even?.break_even_reuses;
+      lines.push(
+        labels.skillLine(
+          name,
+          skill.loads,
+          skill.outcomes,
+          skill.positive_outcomes,
+          breakEven === null || breakEven === undefined ? '—' : String(breakEven),
+        ),
+      );
+    }
+  }
+  lines.push(labels.teamHeader());
+  if (!result.team) {
+    lines.push(labels.teamSuppressed(result.suppression.min_active_actors));
+  } else {
+    lines.push(
+      labels.teamLine(
+        result.team.events,
+        result.sample.team.active_actors ?? 0,
+        result.team.assist.calls,
+        result.team.assist.saved_tokens,
+        result.team.assist.saved_percent,
+        pctOrDash(result.team.assist.hit_rate),
+      ),
+    );
+  }
+  lines.push(labels.breakEvenHeader());
+  lines.push(labels.estimateNote());
+  for (const skill of result.skill_break_even.skills) {
+    if (!skill.break_even) continue;
+    const be = skill.break_even;
+    lines.push(
+      labels.breakEvenLine(
+        skill.name ?? skill.slug ?? skill.skill_id,
+        be.total_cost_tokens,
+        be.saving_per_reuse_tokens,
+        be.break_even_reuses === null ? '—' : String(be.break_even_reuses),
+        be.recovered_estimate
+          ? `${english ? 'yes' : 'sí'} (${percent(be.recovered_estimate_percent ?? 0)})`
+          : english ? 'no' : 'no',
+      ),
+    );
+  }
+  lines.push(labels.basisHeader());
+  lines.push(`  counts: ${result.basis.counts}`);
+  lines.push(`  tokens: ${result.basis.tokens}`);
+  lines.push(`  baseline_dump: ${result.basis.baseline_dump}`);
+  lines.push(`  assist_savings: ${result.basis.assist_savings}`);
+  lines.push(`  search_hit_rate: ${result.basis.search_hit_rate}`);
+  lines.push(`  no_match_rate: ${result.basis.no_match_rate}`);
+  lines.push(`  break_even: ${result.basis.break_even}`);
+  lines.push('');
+  return lines.join('\n');
+}
+
+function cmdStats(args: string[], io: CliIO): number {
+  const { values, positionals } = parseCliArgs(args, {
+    days: { type: 'string' },
+    project: { type: 'string' },
+    'all-projects': { type: 'boolean' },
+  });
+  if (boolValue(values, 'help')) return showHelp(io, 'stats');
+  if (positionals.length > 0) {
+    throw new MemoriumError(
+      'invalid_argument',
+      t().errors.unexpectedPositional('stats'),
+      'Run "memorium stats --help".',
+    );
+  }
+  const json = boolValue(values, 'json');
+  const days = intValue(values, 'days');
+  const project = stringValue(values, 'project');
+  return withCliService(values, io, (service) => {
+    const result = service.valueReceipt({
+      ...(days !== undefined ? { days } : {}),
+      ...(project !== undefined ? { project } : {}),
+      ...(boolValue(values, 'all-projects') ? { allProjects: true } : {}),
+    });
+    if (json) io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+    else io.stdout(renderValueReceipt(result));
+    return 0;
+  });
 }
 
 function cmdLedger(args: string[], io: CliIO): number {
@@ -1802,6 +2063,8 @@ function cmdLedger(args: string[], io: CliIO): number {
     'entity-id': { type: 'string' },
     skill: { type: 'string' },
     'query-hash': { type: 'string' },
+    session: { type: 'string' },
+    actor: { type: 'string' },
     limit: { type: 'string' },
   });
   if (boolValue(values, 'help')) return showHelp(io, 'ledger');
@@ -1811,6 +2074,8 @@ function cmdLedger(args: string[], io: CliIO): number {
   const entityId = stringValue(values, 'entity-id');
   const skillId = stringValue(values, 'skill');
   const queryHash = stringValue(values, 'query-hash');
+  const sessionId = stringValue(values, 'session');
+  const actorId = stringValue(values, 'actor');
   const limit = intValue(values, 'limit');
   return withCliService(values, io, (service) => {
     const result = service.ledger({
@@ -1819,6 +2084,8 @@ function cmdLedger(args: string[], io: CliIO): number {
       ...(entityId !== undefined ? { entityId } : {}),
       ...(skillId !== undefined ? { skillId } : {}),
       ...(queryHash !== undefined ? { queryHash } : {}),
+      ...(sessionId !== undefined ? { sessionId } : {}),
+      ...(actorId !== undefined ? { actorId } : {}),
       ...(limit !== undefined ? { limit } : {}),
     });
     if (json) {
@@ -3262,6 +3529,8 @@ function cmdDecision(args: string[], io: CliIO): number {
     'expected-updated-at': { type: 'string' },
     'client-request-id': { type: 'string' },
     situation: { type: 'string' },
+    'budget-bytes': { type: 'string' },
+    'include-superseded': { type: 'boolean' },
   };
   const { values, positionals } = parseCliArgs(args, options);
   const sub = positionals[0];
@@ -3394,6 +3663,63 @@ function cmdDecision(args: string[], io: CliIO): number {
         ].join('\n'),
       );
     }
+    case 'for': {
+      const situation = [stringValue(values, 'situation'), ...positionals.slice(1)].filter(Boolean).join(' ').trim();
+      if (!situation) {
+        throw new MemoriumError('invalid_argument', 'decision for requires a situation.', 'Example: memorium decision for "deploy falla en producción" --project demo.');
+      }
+      const project = stringValue(values, 'project');
+      const budgetBytes = intValue(values, 'budget-bytes');
+      const limit = intValue(values, 'limit');
+      return run(
+        (service) =>
+          service.decisionFor({
+            situation,
+            ...(project !== undefined ? { project } : {}),
+            allProjects: boolValue(values, 'all-projects'),
+            ...(budgetBytes !== undefined ? { budgetBytes } : {}),
+            includeSuperseded: boolValue(values, 'include-superseded'),
+            ...(limit !== undefined ? { limit } : {}),
+          }),
+        (result) => {
+          const tag = (item: { supersedes: Array<{ id: string; title: string }>; superseded_by: Array<{ id: string; title: string }>; current: boolean }): string => {
+            const parts: string[] = [];
+            if (!item.current) parts.push('reemplazada');
+            if (item.superseded_by.length > 0) {
+              parts.push(`reemplazada_por=${item.superseded_by.map((ref) => `${ref.id} (${ref.title})`).join(', ')}`);
+            }
+            if (item.supersedes.length > 0) {
+              parts.push(`reemplaza_a=${item.supersedes.map((ref) => `${ref.id} (${ref.title})`).join(', ')}`);
+            }
+            return parts.length > 0 ? ` · ${parts.join(' · ')}` : '';
+          };
+          const renderItem = (item: {
+            id: string; title: string; revision: number; updated_at: string; content: string;
+            applicability: string | null; alternatives: string[]; discarded: string[];
+            supersedes: Array<{ id: string; title: string }>; superseded_by: Array<{ id: string; title: string }>;
+            current: boolean; truncated: boolean;
+          }): string[] => [
+            `- [${item.id}] ${item.title} (rev ${item.revision}, ${item.updated_at})${tag(item)}`,
+            ...(item.applicability ? [`    aplica: ${item.applicability}`] : []),
+            ...(item.alternatives.length > 0 ? [`    alternativas: ${item.alternatives.join(' | ')}`] : []),
+            ...(item.discarded.length > 0 ? [`    descartadas: ${item.discarded.join(' | ')}`] : []),
+            ...item.content.split(/\r?\n/u).slice(0, 12).map((line) => `    ${line}`),
+            ...(item.truncated ? ['    [contenido truncado por presupuesto]'] : []),
+          ];
+          const lines: string[] = [
+            `Decisiones vigentes: ${result.count}${result.no_match ? ` (no_match: ${result.reason ?? 'sin coincidencias'})` : ''}`,
+            ...result.decisions.flatMap(renderItem),
+            ...(result.superseded.length > 0
+              ? [`Reemplazadas: ${result.superseded.length}`, ...result.superseded.flatMap(renderItem)]
+              : []),
+            `  bytes=${result.bytes}/${result.budget_bytes} truncado=${result.truncated ? 'sí' : 'no'}`,
+            `  base: ${result.basis}`,
+            '',
+          ];
+          return lines.join('\n');
+        },
+      );
+    }
     case 'journal': {
       const ruleId = stringValue(values, 'rule');
       const limit = intValue(values, 'limit');
@@ -3414,7 +3740,7 @@ function cmdDecision(args: string[], io: CliIO): number {
       );
     }
     default:
-      throw new MemoriumError('invalid_argument', 'Unknown decision subcommand.', 'Use create, update, rules, decide, evaluate or journal.');
+      throw new MemoriumError('invalid_argument', 'Unknown decision subcommand.', 'Use create, update, rules, decide, evaluate, for or journal.');
   }
 }
 
@@ -4569,6 +4895,8 @@ export async function main(rawArgv: string[], io: CliIO = createProcessIO()): Pr
         return cmdSkill(rest, io);
       case 'ledger':
         return cmdLedger(rest, io);
+      case 'stats':
+        return cmdStats(rest, io);
       case 'settings':
         return cmdSettings(rest, io);
       case 'serve':

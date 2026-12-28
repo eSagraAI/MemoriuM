@@ -246,10 +246,12 @@ const MUTATING_TOOLS = new Set([
   'memory_forget_subject',
   'skill_create',
   'skill_update',
+  'skill_refresh',
   'skill_report_outcome',
   'skill_candidates',
   'skill_promote',
   'skill_deprecate',
+  'skill_import_md',
   'approval_decide',
   'workspace_create',
   'workspace_update_settings',
@@ -750,7 +752,11 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
   const workViewForAuth = (auth: AuthContext): WorkView =>
     auth.kind === 'session' ? 'human' : 'agent';
 
-  const makeServiceForAuth = (auth: AuthContext, approverMode = false): MemoryService =>
+  const makeServiceForAuth = (
+    auth: AuthContext,
+    approverMode = false,
+    options: { ledgerSelfOnly?: boolean } = {},
+  ): MemoryService =>
     new MemoryService({
       repository: repo,
       workspaceId: auth.workspace.id,
@@ -765,6 +771,7 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
       sharedTransport: !localDashboard,
       strictPrivacy: !localDashboard,
       approverMode,
+      ...(options.ledgerSelfOnly ? { ledgerSelfOnly: true } : {}),
       ...(auth.scopes.scopes ? { allowedScopes: auth.scopes.scopes } : {}),
       ...(auth.scopes.projects ? { allowedProjects: auth.scopes.projects } : {}),
       role: auth.role,
@@ -1610,6 +1617,38 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
     return { ok: true, data: makeServiceForAuth(auth).skillCreate(skillCreateFromBody(body)) };
   });
 
+  app.get('/api/v1/skills/tree', async (request) => {
+    const auth = resolveAuth(request, false);
+    const query = request.query as Record<string, string | undefined>;
+    assertProjectScope(auth, query.project, query.all_projects === 'true');
+    return {
+      ok: true,
+      data: makeServiceForAuth(auth).skillTree({
+        ...(query.project ? { project: query.project } : {}),
+        ...(query.cwd ? { cwd: query.cwd } : {}),
+        allProjects: query.all_projects === 'true',
+        ...(query.scopes ? { scopes: query.scopes.split(',') as never } : {}),
+        ...(query.statuses ? { statuses: query.statuses.split(',') as never } : {}),
+      }),
+    };
+  });
+
+  app.post('/api/v1/skills/import-md', async (request) => {
+    const auth = resolveAuth(request, true);
+    assertHttpRole(['owner', 'approver', 'member'], auth, 'import skills');
+    const body = withoutWorkspaceId(request.body);
+    return {
+      ok: true,
+      data: makeServiceForAuth(auth).skillImportMd(str(body.markdown) ?? '', {
+        ...(str(body.project) !== undefined ? { project: str(body.project) } : {}),
+        ...(str(body.cwd) !== undefined ? { cwd: str(body.cwd) } : {}),
+        ...(str(body.scope) !== undefined ? { scope: str(body.scope) as never } : {}),
+        ...(str(body.on_conflict) !== undefined ? { onConflict: str(body.on_conflict) as never } : {}),
+        ...(str(body.client_request_id) !== undefined ? { clientRequestId: str(body.client_request_id) } : {}),
+      }),
+    };
+  });
+
   app.get('/api/v1/skills', async (request) => {
     const auth = resolveAuth(request, false);
     const query = request.query as Record<string, string | undefined>;
@@ -1627,6 +1666,40 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
         ...(query.mode ? { mode: query.mode as never } : {}),
         ...(query.limit ? { limit: Number(query.limit) } : {}),
         forceNoMatch: query.force_no_match === 'true',
+      }),
+    };
+  });
+
+  app.get('/api/v1/skills/:id/export-md', async (request) => {
+    const auth = resolveAuth(request, false);
+    const params = request.params as { id: string };
+    const query = request.query as Record<string, string | undefined>;
+    return {
+      ok: true,
+      data: makeServiceForAuth(auth).skillExportMd(params.id, {
+        includePrivate: query.include_private === 'true',
+      }),
+    };
+  });
+
+  app.post('/api/v1/skills/:id/refresh', async (request) => {
+    const auth = resolveAuth(request, true);
+    assertHttpRole(['owner', 'approver', 'member'], auth, 'refresh skills');
+    const params = request.params as { id: string };
+    const body = withoutWorkspaceId(request.body);
+    return {
+      ok: true,
+      data: makeServiceForAuth(auth).skillRefresh(params.id, {
+        ...(strArray(body.blocks) !== undefined ? { blocks: strArray(body.blocks) as never } : {}),
+        ...(str(body.trigger) !== undefined ? { trigger: str(body.trigger) } : {}),
+        ...(strArray(body.steps) !== undefined ? { steps: strArray(body.steps) } : {}),
+        ...(strArray(body.checks) !== undefined ? { checks: strArray(body.checks) } : {}),
+        ...(str(body.why) !== undefined ? { why: str(body.why) } : {}),
+        ...(strArray(body.anti_patterns) !== undefined ? { antiPatterns: strArray(body.anti_patterns) } : {}),
+        ...(strArray(body.references) !== undefined ? { references: strArray(body.references) } : {}),
+        ...(str(body.reason) !== undefined ? { reason: str(body.reason) } : {}),
+        ...(num(body.expected_version) !== undefined ? { expectedVersion: num(body.expected_version) } : {}),
+        ...(str(body.client_request_id) !== undefined ? { clientRequestId: str(body.client_request_id) } : {}),
       }),
     };
   });
@@ -1778,6 +1851,8 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
         ...(query.entity_id ? { entityId: query.entity_id } : {}),
         ...(query.skill_id ? { skillId: query.skill_id } : {}),
         ...(query.query_hash ? { queryHash: query.query_hash } : {}),
+        ...(query.session_id ? { sessionId: query.session_id } : {}),
+        ...(query.actor_id ? { actorId: query.actor_id } : {}),
       }),
     };
   });
@@ -1792,6 +1867,20 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
         measured: true,
         basis: 'Counts measured from SQLite tables and ledger_events; no content included.',
       },
+    };
+  });
+
+  app.get('/api/v1/value-receipt', async (request) => {
+    const auth = resolveAuth(request, false);
+    const query = request.query as Record<string, string | undefined>;
+    if (query.project) assertProjectScope(auth, query.project, false);
+    return {
+      ok: true,
+      data: makeServiceForAuth(auth).valueReceipt({
+        ...(query.days ? { days: Number(query.days) } : {}),
+        ...(query.project ? { project: query.project } : {}),
+        allProjects: query.all_projects === 'true',
+      }),
     };
   });
 
@@ -2322,6 +2411,22 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
     };
   });
 
+  app.post('/api/v1/decisions/for', async (request) => {
+    const auth = resolveAuth(request, false);
+    const body = withoutWorkspaceId(request.body);
+    return {
+      ok: true,
+      data: makeServiceForAuth(auth).decisionFor({
+        situation: str(body.situation) ?? '',
+        ...(str(body.project) !== undefined ? { project: str(body.project) } : {}),
+        allProjects: body.all_projects === true,
+        ...(num(body.budget_bytes) !== undefined ? { budgetBytes: num(body.budget_bytes) } : {}),
+        ...(bool(body.include_superseded) !== undefined ? { includeSuperseded: bool(body.include_superseded) } : {}),
+        ...(num(body.limit) !== undefined ? { limit: num(body.limit) } : {}),
+      }),
+    };
+  });
+
   app.get('/api/v1/decisions/journal', async (request) => {
     const auth = resolveAuth(request, false);
     const query = request.query as Record<string, string | undefined>;
@@ -2797,7 +2902,9 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
         }
       }
       const profile = mcpProfileForAuth(auth);
-      const service = makeServiceForAuth(auth);
+      const service = makeServiceForAuth(auth, false, {
+        ledgerSelfOnly: profile === 'agent' || auth.role === 'member' || auth.role === 'reader',
+      });
       const governance = makeGovernanceForAuth(auth);
       const server = createMemoriumMcpServer({
         service,

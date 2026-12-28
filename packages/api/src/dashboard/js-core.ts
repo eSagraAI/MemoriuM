@@ -220,12 +220,14 @@ const SECTIONS = [
   ] },
   { key: 'skills', label: msg('Skills y reglas'), short: msg('Skills'), route: 'skills', allow: canRead, tabs: [
     { route: 'skills', label: msg('Skills') },
+    { route: 'skill-tree', label: msg('Árbol') },
     { route: 'contexts', label: msg('Contextos') },
     { route: 'decisions', label: msg('Reglas') }
   ] },
   { key: 'system', label: msg('Sistema'), route: 'system', tabs: [
     { route: 'system', label: msg('Estado') },
     { route: 'sync', label: msg('Sincronización'), allow: canRead },
+    { route: 'value', label: msg('Valor'), allow: canRead },
     { route: 'ledger', label: msg('Actividad'), allow: canApprove },
     { route: 'audit', label: msg('Auditoría'), allow: canApprove },
     { route: 'access', label: msg('Acceso'), allow: isOwner },
@@ -243,8 +245,9 @@ const VIEWS = {
   overview: viewToday, inbox: viewInbox, automation: viewAutomation, approvals: viewApprovals, privacy: viewPrivacy,
   conflicts: viewConflicts, review: viewReview, observations: viewObservations, sessions: viewSessions,
   projects: viewProjects, graph: viewGraph, prompts: viewPrompts, assist: viewAssist, skills: viewSkills,
+  'skill-tree': viewSkillTree,
   contexts: viewContexts, decisions: viewDecisions, system: viewSystem, sync: viewSync, ledger: viewLedger,
-  audit: viewAudit, access: viewAccess, data: viewData, settings: viewSettings
+  value: viewValue, audit: viewAudit, access: viewAccess, data: viewData, settings: viewSettings
 };
 
 function parseHash() {

@@ -53,7 +53,8 @@ describe('contrato MCP v0 y perfiles', () => {
       expect(PROFILE_TOOLS.admin).toContain(tool);
     }
     expect(PROFILE_TOOLS.agent).not.toContain('memory_delete');
-    expect(PROFILE_TOOLS.agent).not.toContain('memory_ledger');
+    expect(PROFILE_TOOLS.agent).toContain('memory_ledger');
+    expect(PROFILE_TOOLS.agent).toContain('memory_decision_for');
     expect(PROFILE_TOOLS.agent).not.toContain('memory_export');
     expect(PROFILE_TOOLS.agent).not.toContain('memory_import');
     expect(PROFILE_TOOLS.agent).toContain('memory_save_prompt');
@@ -67,17 +68,22 @@ describe('contrato MCP v0 y perfiles', () => {
       'skill_candidates',
       'skill_promote',
       'skill_deprecate',
+      'skill_tree',
+      'skill_refresh',
+      'skill_export_md',
+      'skill_import_md',
       'project_context_get',
       'project_context_save',
       'decision_evaluate',
+      'memory_decision_for',
       'memory_judge',
       'memory_compare',
     ]));
     expect(PROFILE_TOOLS.agent).not.toContain('memory_consolidate');
     expect(PROFILE_TOOLS.agent).not.toContain('obsidian_export');
-    expect(PROFILE_TOOLS.agent.length).toBe(38);
-    expect(PROFILE_TOOLS.agent).toHaveLength(38);
-    expect(PROFILE_TOOLS.admin.length).toBe(64);
+    expect(PROFILE_TOOLS.agent.length).toBe(44);
+    expect(PROFILE_TOOLS.agent).toHaveLength(44);
+    expect(PROFILE_TOOLS.admin.length).toBe(69);
     expect(PROFILE_TOOLS.admin).toEqual(expect.arrayContaining([
       'memory_delete',
       'memory_ledger',

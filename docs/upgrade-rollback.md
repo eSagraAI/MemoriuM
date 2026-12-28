@@ -99,7 +99,7 @@ memorium search "prueba de humo" --project <proyecto> --json
 
 ## 6. Compatibilidad de contratos y datos
 
-- **MCP:** `mcp-v1` mantiene todas las tools, esquemas y perfiles de `mcp-v0` (core 8, agent 38, admin 64). Cambios futuros incompatibles requieren `mcp-v2` y test de compatibilidad.
+- **MCP:** `mcp-v1` mantiene todas las tools, esquemas y perfiles de `mcp-v0` (core 8, agent 44, admin 69 en 1.1.0). Cambios futuros incompatibles requieren `mcp-v2` y test de compatibilidad.
 - **OpenAPI:** `openapi-v1.json` cubre todas las rutas REST `/api/v1` registradas por Fastify; el test falla si el servidor añade una ruta sin documentarla o si el snapshot diverge.
 - **Export/import:** `schema_version: 2` con adaptador legacy v1; import transaccional con checksum/referencias. En servidor solo `owner` y sin reemplazar settings.
 - **Esquema SQLite:** versión actual 7 (v7 añade `work_leases`, `automation_runs`, `automation_decisions`; migración ascendente con checksum); toda migración nueva debe ser ascendente, con checksum y test de preservación.

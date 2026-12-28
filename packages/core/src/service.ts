@@ -10,6 +10,7 @@ import {
 } from './assist.js';
 import {
   consolidationFingerprint,
+  extractDecisionSections,
   mergeTagLists,
   observationPairScore,
   parseStringArrayJson,
@@ -17,6 +18,16 @@ import {
   situationHash,
   tokenizeForMatch,
 } from './decisions.js';
+import {
+  DEFAULT_SKILL_BREAK_EVEN_ASSUMPTIONS,
+  SKILL_BREAK_EVEN_FORMULA,
+  computeSkillBreakEven,
+  estimateTokensFromBytes,
+  summarizeValueEvents,
+  type SkillBreakEvenResult,
+  type ValueLedgerEventLike,
+  type ValueReceiptSlice,
+} from './value.js';
 import {
   cosineSimilarity,
   decodeVector,
@@ -68,6 +79,8 @@ import {
   type PromptInjectionScan,
 } from './security.js';
 import { parseContextTemplate, parseSkillPack } from './skill-pack.js';
+import { parseSkillMarkdown, serializeSkillMarkdown } from './skill-markdown.js';
+import { buildSkillTree, buildSkillTreeItem, type SkillTreeResult } from './skill-tree.js';
 import {
   computeExportChecksum,
   EXPORT_FORMAT,
@@ -142,12 +155,16 @@ import {
   SkillCandidatesInputSchema,
   SkillCreateInputSchema,
   SkillDeprecateInputSchema,
+  SkillExportMdOptionsSchema,
   SkillGetOptionsSchema,
+  SkillImportMdInputSchema,
   SkillOutcomeInputSchema,
   SkillPrimeInputSchema,
   SkillPromoteInputSchema,
+  SkillRefreshInputSchema,
   SkillSearchInputSchema,
   SkillTestInputSchema,
+  SkillTreeInputSchema,
   SkillUpdateInputSchema,
   TimelineInputSchema,
   UpdateObservationInputSchema,
@@ -155,6 +172,7 @@ import {
   ConflictsListInputSchema,
   ConsolidateInputSchema,
   DecisionEvaluateInputSchema,
+  DecisionForInputSchema,
   DecisionJournalInputSchema,
   DecisionRuleCreateInputSchema,
   DecisionRuleDecideInputSchema,
@@ -171,6 +189,7 @@ import {
   ProjectContextGetInputSchema,
   ProjectContextListInputSchema,
   ProjectContextSaveInputSchema,
+  ValueReceiptInputSchema,
   type AddProjectAliasInput,
   type AssistInput,
   type BrowseObservationsInput,
@@ -184,6 +203,7 @@ import {
   type ContextInput,
   type CurrentProjectInput,
   type DecisionEvaluateInput,
+  type DecisionForInput,
   type DecisionJournalInput,
   type DecisionRuleCreateInput,
   type DecisionRuleDecideInput,
@@ -218,15 +238,20 @@ import {
   type SkillCandidatesInput,
   type SkillCreateInput,
   type SkillDeprecateInput,
+  type SkillExportMdOptions,
   type SkillGetOptions,
+  type SkillImportMdInput,
   type SkillOutcomeInput,
   type SkillPrimeInput,
   type SkillPromoteInput,
+  type SkillRefreshInput,
   type SkillSearchInput,
   type SkillTestInput,
+  type SkillTreeInput,
   type SkillUpdateInput,
   type TimelineInput,
   type UpdateObservationInput,
+  type ValueReceiptInput,
 } from './schemas.js';
 import {
   aggregateSkillOutcomes,
@@ -268,6 +293,7 @@ import {
 } from './skills.js';
 import { goalSignalKey } from './stuck.js';
 import { MS_PER_DAY, parseIsoTimestamp } from './time.js';
+import { SKILL_BLOCKS, SKILL_STATUSES } from './types.js';
 import type {
   ActorRow,
   DecisionJournalRow,
@@ -297,6 +323,7 @@ import type {
   SkillOutcomeSource,
   SkillRow,
   SkillStatus,
+  SkillBlockName,
   VaultIndexEntryRow,
   WorkspaceRow,
 } from './types.js';
@@ -662,7 +689,128 @@ export interface LedgerResult {
     entity_type: string | null;
     entity_id: string | null;
     query_hash: string | null;
+    session_id: string | null;
+    actor_id: string | null;
   };
+}
+
+export interface ValueReceiptSkillItem {
+  skill_id: string;
+  name: string | null;
+  slug: string | null;
+  scope: Scope | null;
+  status: SkillStatus | null;
+  version: number | null;
+  loads: number;
+  outcomes: number;
+  by_outcome: Record<string, number>;
+  positive_outcomes: number;
+  break_even: SkillBreakEvenResult | null;
+}
+
+export interface ValueReceiptComputedSlice extends Omit<ValueReceiptSlice, 'skills'> {
+  skills: {
+    loads: number;
+    outcomes: number;
+    by_outcome: Record<string, number>;
+    positive_outcomes: number;
+    items: ValueReceiptSkillItem[];
+  };
+}
+
+export interface ValueReceiptResult {
+  workspace_slug: string;
+  generated_at: string;
+  window: { days: number; from: string; to: string; timezone: 'UTC' };
+  project: { filter: string | null; label: string | null; missing: boolean };
+  measured: true;
+  basis: {
+    counts: string;
+    tokens: string;
+    baseline_dump: string;
+    assist_savings: string;
+    search_hit_rate: string;
+    no_match_rate: string;
+    break_even: string;
+  };
+  sample: {
+    window_days: number;
+    own: { actor_id: string; events: number; active_actors: number };
+    team: { suppressed: boolean; events: number | null; active_actors: number | null };
+  };
+  own: ValueReceiptComputedSlice & { actor_id: string };
+  team: ValueReceiptComputedSlice | null;
+  suppression: {
+    min_active_actors: number;
+    rule: string;
+    team_suppressed: boolean;
+    reason: string | null;
+  };
+  corpus: {
+    observations_approved: number;
+    text_bytes: number;
+    baseline_dump_tokens_per_assist: number;
+  };
+  skill_break_even: {
+    measured: false;
+    estimated: true;
+    basis: string;
+    formula: string;
+    note: string;
+    assumptions: typeof DEFAULT_SKILL_BREAK_EVEN_ASSUMPTIONS;
+    skills: ValueReceiptSkillItem[];
+  };
+  never_content: true;
+}
+
+export interface DecisionCitation {
+  id: string;
+  title: string;
+  revision: number;
+  updated_at: string;
+  status: ObservationStatus;
+}
+
+export interface DecisionForItem {
+  id: string;
+  title: string;
+  content: string;
+  revision: number;
+  updated_at: string;
+  scope: Scope;
+  project: string | null;
+  topic_key: string | null;
+  tags: string[];
+  applicability: string | null;
+  alternatives: string[];
+  discarded: string[];
+  context: string | null;
+  decision: string | null;
+  consequences: string | null;
+  applies_when: { title: string; tags: string[]; topic_key: string | null };
+  supersedes: DecisionCitation[];
+  superseded_by: DecisionCitation[];
+  current: boolean;
+  score: number;
+  match: 'complete' | 'partial';
+  truncated: boolean;
+}
+
+export interface DecisionForResult {
+  situation: string;
+  project: { filter: string | null; label: string | null; missing: boolean; all_projects: boolean };
+  decisions: DecisionForItem[];
+  superseded: DecisionForItem[];
+  count: number;
+  superseded_count: number;
+  no_match: boolean;
+  reason: string | null;
+  suggested_queries: string[];
+  budget_bytes: number;
+  bytes: number;
+  truncated: boolean;
+  scope_policy: 'approved_non_private';
+  basis: string;
 }
 
 export interface SkillOutcomeView {
@@ -738,6 +886,33 @@ export interface SkillUpdateResult {
   version_created: number;
   status_reset_to_draft: boolean;
   redaction: RedactionReport;
+  /** Bloques/campos cuya marca de verificación se ha refrescado en esta versión. */
+  refreshed_blocks: SkillBlockName[];
+}
+
+export interface SkillRefreshResult extends SkillUpdateResult {
+  refreshed_fields: SkillBlockName[];
+}
+
+export interface SkillExportMdResult {
+  skill_id: string;
+  slug: string;
+  filename: string;
+  format: 'skill-md-v1';
+  content: string;
+  redaction: RedactionReport;
+  scope: Scope;
+  status: SkillStatus;
+  version: number;
+  generated_at: string;
+}
+
+export interface SkillImportMdResult {
+  outcome: 'created' | 'skipped';
+  skill: SkillView;
+  conflict: { slug: string; existing_id: string } | null;
+  redaction: RedactionReport;
+  next_actions: string[];
 }
 
 export interface SkillGetResult {
@@ -1313,11 +1488,38 @@ export interface MemoryServiceOptions {
   role?: string;
   /** Permite a un aprobador autorizado operar sobre borradores/skills ajenas en promoción. */
   approverMode?: boolean;
+  /** Perfil agent: el ledger solo muestra el rastro propio y eventos no administrativos. */
+  ledgerSelfOnly?: boolean;
 }
 
 function uniq<T>(items: readonly T[]): T[] {
   return [...new Set(items)];
 }
+
+const AGENT_LEDGER_EVENT_TYPES = new Set([
+  'assist',
+  'search',
+  'no_match',
+  'skill_load',
+  'skill_outcome',
+  'skill_candidate',
+  'save',
+  'update',
+  'delete',
+  'get',
+  'context',
+  'timeline',
+  'review',
+  'pin',
+  'session_start',
+  'session_end',
+  'session_summary',
+  'session_finalize',
+  'decision_evaluate',
+  'project_context_save',
+  'project_context_delete',
+  'judge',
+]);
 
 function mergeRelationCandidateViews(
   base: readonly RelationCandidateView[],
@@ -1433,6 +1635,7 @@ export class MemoryService {
   private readonly role: string | undefined;
   private readonly dataDir: string | undefined;
   private readonly approverMode: boolean;
+  private readonly ledgerSelfOnly: boolean;
   private workspace: WorkspaceRow;
   private actor: ActorRow;
   private readonly projectNames = new Map<string, string>();
@@ -1451,6 +1654,7 @@ export class MemoryService {
     this.role = options.role;
     this.dataDir = options.dataDir;
     this.approverMode = options.approverMode ?? false;
+    this.ledgerSelfOnly = options.ledgerSelfOnly ?? false;
     const now = this.nowIso();
     if (options.workspaceId) {
       const found = this.repo.getWorkspaceById(options.workspaceId);
@@ -2881,6 +3085,7 @@ export class MemoryService {
       parts.push('listado de skills aprobadas sin consulta');
     }
     parts.push(`${input.outcome.positive_actors} actores distintos con outcome positivo`);
+    parts.push(`consenso ${input.outcome.consensus.toFixed(2)} (${input.outcome.positive_sessions} sesiones)`);
     parts.push(`éxito bayesiano ${input.outcome.posterior.toFixed(2)}`);
     parts.push(`recencia ${input.outcome.recency.toFixed(2)}`);
     parts.push(`frescura min ${input.freshness.min_fresh.toFixed(2)} (bloque ${input.freshness.oldest_block})`);
@@ -3329,177 +3534,257 @@ export class MemoryService {
 
   skillUpdate(id: string, input: SkillUpdateInput): SkillUpdateResult {
     const parsed = parseWithSchema(SkillUpdateInputSchema, input, 'skill update input');
-    return this.withIdempotency('skill_update', parsed.clientRequestId, () => {
-      const settings = this.settings;
-      const now = this.nowIso();
-      if (this.strictPrivacy) {
-        const scan = scanPrivacyText([
-          ...(parsed.name !== undefined ? [{ field: 'name', value: parsed.name }] : []),
-          ...(parsed.summary !== undefined ? [{ field: 'summary', value: parsed.summary }] : []),
-          ...(parsed.trigger !== undefined ? [{ field: 'trigger', value: parsed.trigger }] : []),
-          ...(parsed.steps !== undefined ? [{ field: 'steps', value: parsed.steps.join('\n') }] : []),
-          ...(parsed.checks !== undefined ? [{ field: 'checks', value: parsed.checks.join('\n') }] : []),
-          ...(parsed.why !== undefined ? [{ field: 'why', value: parsed.why }] : []),
-          ...(parsed.antiPatterns !== undefined ? [{ field: 'anti_patterns', value: parsed.antiPatterns.join('\n') }] : []),
-          ...(parsed.references !== undefined ? [{ field: 'references', value: parsed.references.join('\n') }] : []),
-        ]);
-        if (scan.blocked) {
-          throw privacyBlockedError(
-            scan,
-            'Remove or redact detected secrets/private blocks before updating the skill.',
-          );
-        }
+    return this.withIdempotency('skill_update', parsed.clientRequestId, () =>
+      this.applySkillMutation(id, parsed, 'skill_update'),
+    );
+  }
+
+  /**
+   * Refresco guiado de campos/bloques concretos: crea una nueva versión, refresca
+   * solo las marcas de los bloques indicados o caducados y preserva la frescura
+   * del resto. Nunca oculta ni borra la skill.
+   */
+  skillRefresh(id: string, input: Omit<SkillRefreshInput, 'id'> = {}): SkillRefreshResult {
+    const parsed = parseWithSchema(SkillRefreshInputSchema, { ...input, id }, 'skill refresh input');
+    return this.withIdempotency('skill_refresh', parsed.clientRequestId, () => {
+      const result = this.applySkillMutation(parsed.id, parsed, 'skill_refresh');
+      return { ...result, refreshed_fields: [...result.refreshed_blocks] };
+    });
+  }
+
+  private applySkillMutation(
+    id: string,
+    parsed: {
+      name?: string;
+      summary?: string;
+      trigger?: string;
+      steps?: string[];
+      checks?: string[];
+      why?: string;
+      antiPatterns?: string[];
+      references?: string[];
+      tags?: string[];
+      blocks?: SkillBlockName[];
+      reason?: string;
+      expectedVersion?: number;
+    },
+    mode: 'skill_update' | 'skill_refresh',
+  ): SkillUpdateResult {
+    const settings = this.settings;
+    const now = this.nowIso();
+    if (this.strictPrivacy) {
+      const scan = scanPrivacyText([
+        ...(parsed.name !== undefined ? [{ field: 'name', value: parsed.name }] : []),
+        ...(parsed.summary !== undefined ? [{ field: 'summary', value: parsed.summary }] : []),
+        ...(parsed.trigger !== undefined ? [{ field: 'trigger', value: parsed.trigger }] : []),
+        ...(parsed.steps !== undefined ? [{ field: 'steps', value: parsed.steps.join('\n') }] : []),
+        ...(parsed.checks !== undefined ? [{ field: 'checks', value: parsed.checks.join('\n') }] : []),
+        ...(parsed.why !== undefined ? [{ field: 'why', value: parsed.why }] : []),
+        ...(parsed.antiPatterns !== undefined ? [{ field: 'anti_patterns', value: parsed.antiPatterns.join('\n') }] : []),
+        ...(parsed.references !== undefined ? [{ field: 'references', value: parsed.references.join('\n') }] : []),
+      ]);
+      if (scan.blocked) {
+        throw privacyBlockedError(
+          scan,
+          'Remove or redact detected secrets/private blocks before updating the skill.',
+        );
       }
-      const row = this.findSkillForRead(id);
-      if (row.status === 'deprecated' || row.status === 'archived') {
+    }
+    const row = this.findSkillForRead(id);
+    if (row.status === 'deprecated' || row.status === 'archived') {
+      throw new MemoriumError(
+        'invalid_argument',
+        'Deprecated or archived skills cannot be edited.',
+        'Create a new skill draft instead; history is preserved.',
+        { status: row.status },
+      );
+    }
+    if (row.status === 'approved' && row.author_id !== this.actor.id) {
+      throw new MemoriumError(
+        'forbidden',
+        'Only the author can edit an approved skill in local mode.',
+        'Create a new skill draft or use an admin actor.',
+      );
+    }
+    if (parsed.expectedVersion !== undefined && parsed.expectedVersion !== row.version) {
+      throw new MemoriumError(
+        'revision_conflict',
+        'Skill version does not match expectedVersion.',
+        'Read the skill again with skill_get and retry with the current version.',
+        { expected: parsed.expectedVersion, current: row.version },
+      );
+    }
+    const oldArrays = parseSkillArrays(row);
+    const explicitBlocks = parsed.blocks ?? [];
+    const contentBlocks: SkillBlockName[] = [];
+    if (parsed.trigger !== undefined) contentBlocks.push('trigger');
+    if (parsed.steps !== undefined) contentBlocks.push('steps');
+    if (parsed.checks !== undefined) contentBlocks.push('checks');
+    if (parsed.why !== undefined) contentBlocks.push('why');
+    if (parsed.antiPatterns !== undefined || parsed.references !== undefined) contentBlocks.push('details');
+    const metadataFields =
+      parsed.name !== undefined ||
+      parsed.summary !== undefined ||
+      parsed.tags !== undefined;
+    const anyField = metadataFields || contentBlocks.length > 0;
+    if (mode === 'skill_update' && !anyField && explicitBlocks.length === 0) {
+      throw new MemoriumError(
+        'invalid_argument',
+        'No skill fields to update.',
+        'Provide at least one of name, summary, trigger, steps, checks, why, anti_patterns, references or tags.',
+      );
+    }
+    const currentFreshness = computeSkillFreshness(
+      parseFreshnessJson(row.freshness_json),
+      row.created_at,
+      now,
+      settings,
+    );
+    let baseRefreshBlocks: SkillBlockName[] = [];
+    if (mode === 'skill_refresh') {
+      if (explicitBlocks.length > 0) {
+        baseRefreshBlocks = [...explicitBlocks];
+      } else if (contentBlocks.length > 0) {
+        baseRefreshBlocks = [...contentBlocks];
+      } else if (currentFreshness.expired_fields.length > 0) {
+        baseRefreshBlocks = [...currentFreshness.expired_fields];
+      } else if (currentFreshness.stale_reported) {
+        baseRefreshBlocks = [...SKILL_BLOCKS];
+      } else {
         throw new MemoriumError(
           'invalid_argument',
-          'Deprecated or archived skills cannot be edited.',
-          'Create a new skill draft instead; history is preserved.',
-          { status: row.status },
+          'Skill has no expired fields to refresh.',
+          'Pass blocks explicitly (why, trigger, steps, checks, details) or update a block with new content.',
+          {
+            expired_fields: currentFreshness.expired_fields,
+            oldest_block: currentFreshness.oldest_block,
+            min_fresh: currentFreshness.min_fresh,
+          },
         );
       }
-      if (row.status === 'approved' && row.author_id !== this.actor.id) {
-        throw new MemoriumError(
-          'forbidden',
-          'Only the author can edit an approved skill in local mode.',
-          'Create a new skill draft or use an admin actor.',
-        );
-      }
-      if (parsed.expectedVersion !== undefined && parsed.expectedVersion !== row.version) {
-        throw new MemoriumError(
-          'revision_conflict',
-          'Skill version does not match expectedVersion.',
-          'Read the skill again with skill_get and retry with the current version.',
-          { expected: parsed.expectedVersion, current: row.version },
-        );
-      }
-      const oldArrays = parseSkillArrays(row);
-      const anyField =
-        parsed.name !== undefined ||
-        parsed.summary !== undefined ||
-        parsed.trigger !== undefined ||
-        parsed.steps !== undefined ||
-        parsed.checks !== undefined ||
-        parsed.why !== undefined ||
-        parsed.antiPatterns !== undefined ||
-        parsed.references !== undefined ||
-        parsed.tags !== undefined;
-      if (!anyField) {
-        throw new MemoriumError(
-          'invalid_argument',
-          'No skill fields to update.',
-          'Provide at least one of name, summary, trigger, steps, checks, why, anti_patterns, references or tags.',
-        );
-      }
-      const tags = parsed.tags !== undefined ? this.validateTags(parsed.tags, settings) : oldArrays.tags;
-      const clean = redactSkillBlocks({
-        name: parsed.name ?? row.name,
-        summary: parsed.summary ?? row.summary,
-        trigger: parsed.trigger ?? row.trigger_text,
-        steps: parsed.steps ?? oldArrays.steps,
-        checks: parsed.checks ?? oldArrays.checks,
-        why: parsed.why ?? row.why_text,
-        antiPatterns: parsed.antiPatterns ?? oldArrays.antiPatterns,
-        references: parsed.references ?? oldArrays.references,
-      });
-      const changed =
-        clean.name !== row.name ||
-        clean.summary !== row.summary ||
-        clean.trigger !== row.trigger_text ||
-        JSON.stringify(clean.steps) !== JSON.stringify(oldArrays.steps) ||
-        JSON.stringify(clean.checks) !== JSON.stringify(oldArrays.checks) ||
-        clean.why !== row.why_text ||
-        JSON.stringify(clean.antiPatterns) !== JSON.stringify(oldArrays.antiPatterns) ||
-        JSON.stringify(clean.references) !== JSON.stringify(oldArrays.references) ||
-        JSON.stringify(tags) !== JSON.stringify(oldArrays.tags);
-      if (!changed) {
-        const view = this.skillToView(row, now, settings);
-        return {
-          skill: view,
-          previous_version: null,
-          version_created: row.version,
-          status_reset_to_draft: false,
-          redaction: clean.redaction,
-        };
-      }
-      const freshness = parseFreshnessJson(row.freshness_json);
-      if (clean.trigger !== row.trigger_text) freshness.trigger = now;
-      if (JSON.stringify(clean.steps) !== JSON.stringify(oldArrays.steps)) freshness.steps = now;
-      if (JSON.stringify(clean.checks) !== JSON.stringify(oldArrays.checks)) freshness.checks = now;
-      if (clean.why !== row.why_text) freshness.why = now;
-      if (
-        JSON.stringify(clean.antiPatterns) !== JSON.stringify(oldArrays.antiPatterns) ||
-        JSON.stringify(clean.references) !== JSON.stringify(oldArrays.references)
-      ) {
-        freshness.details = now;
-      }
-      delete freshness.stale_at;
-      const wasApproved = row.status === 'approved';
-      const nextVersion = row.version + 1;
-      const updated: SkillRow = {
-        ...row,
-        name: clean.name,
-        summary: clean.summary,
-        trigger_text: clean.trigger,
-        steps_json: JSON.stringify(clean.steps),
-        checks_json: JSON.stringify(clean.checks),
-        why_text: clean.why,
-        anti_patterns_json: JSON.stringify(clean.antiPatterns),
-        references_json: JSON.stringify(clean.references),
-        tags_json: JSON.stringify(tags),
-        version: nextVersion,
-        status: wasApproved ? 'draft' : row.status,
-        approved_by: wasApproved ? null : row.approved_by,
-        approved_at: wasApproved ? null : row.approved_at,
-        promotion_state: wasApproved ? 'pending_approval' : row.promotion_state,
-        freshness_json: freshnessJsonForBlocks(now, freshness),
-        updated_at: now,
+    }
+    const tags = parsed.tags !== undefined ? this.validateTags(parsed.tags, settings) : oldArrays.tags;
+    const clean = redactSkillBlocks({
+      name: parsed.name ?? row.name,
+      summary: parsed.summary ?? row.summary,
+      trigger: parsed.trigger ?? row.trigger_text,
+      steps: parsed.steps ?? oldArrays.steps,
+      checks: parsed.checks ?? oldArrays.checks,
+      why: parsed.why ?? row.why_text,
+      antiPatterns: parsed.antiPatterns ?? oldArrays.antiPatterns,
+      references: parsed.references ?? oldArrays.references,
+    });
+    const triggerChanged = clean.trigger !== row.trigger_text;
+    const stepsChanged = JSON.stringify(clean.steps) !== JSON.stringify(oldArrays.steps);
+    const checksChanged = JSON.stringify(clean.checks) !== JSON.stringify(oldArrays.checks);
+    const whyChanged = clean.why !== row.why_text;
+    const detailsChanged =
+      JSON.stringify(clean.antiPatterns) !== JSON.stringify(oldArrays.antiPatterns) ||
+      JSON.stringify(clean.references) !== JSON.stringify(oldArrays.references);
+    const changed =
+      clean.name !== row.name ||
+      clean.summary !== row.summary ||
+      triggerChanged ||
+      stepsChanged ||
+      checksChanged ||
+      whyChanged ||
+      detailsChanged ||
+      JSON.stringify(tags) !== JSON.stringify(oldArrays.tags);
+    const changedBlocks: SkillBlockName[] = [];
+    if (triggerChanged) changedBlocks.push('trigger');
+    if (stepsChanged) changedBlocks.push('steps');
+    if (checksChanged) changedBlocks.push('checks');
+    if (whyChanged) changedBlocks.push('why');
+    if (detailsChanged) changedBlocks.push('details');
+    const targetBlocks = new Set<SkillBlockName>([...baseRefreshBlocks, ...changedBlocks]);
+    if (mode === 'skill_update') {
+      for (const block of explicitBlocks) targetBlocks.add(block);
+    }
+    if (!changed && targetBlocks.size === 0) {
+      const view = this.skillToView(row, now, settings);
+      return {
+        skill: view,
+        previous_version: null,
+        version_created: row.version,
+        status_reset_to_draft: false,
+        redaction: clean.redaction,
+        refreshed_blocks: [],
       };
-      const arrays = parseSkillArrays(updated);
-      this.repo.transaction(() => {
-        this.repo.updateSkill(updated);
-        this.repo.insertSkillVersion({
-          skill_id: updated.id,
-          version: updated.version,
-          snapshot_json: skillSnapshotJson(updated, arrays),
-          changed_by: this.actor.id,
-          reason: parsed.reason ?? 'updated',
-          created_at: now,
-        });
+    }
+    const freshness = parseFreshnessJson(row.freshness_json);
+    for (const block of targetBlocks) freshness[block] = now;
+    delete freshness.stale_at;
+    const wasApproved = row.status === 'approved';
+    const nextVersion = row.version + 1;
+    const updated: SkillRow = {
+      ...row,
+      name: clean.name,
+      summary: clean.summary,
+      trigger_text: clean.trigger,
+      steps_json: JSON.stringify(clean.steps),
+      checks_json: JSON.stringify(clean.checks),
+      why_text: clean.why,
+      anti_patterns_json: JSON.stringify(clean.antiPatterns),
+      references_json: JSON.stringify(clean.references),
+      tags_json: JSON.stringify(tags),
+      version: nextVersion,
+      status: wasApproved ? 'draft' : row.status,
+      approved_by: wasApproved ? null : row.approved_by,
+      approved_at: wasApproved ? null : row.approved_at,
+      promotion_state: wasApproved ? 'pending_approval' : row.promotion_state,
+      freshness_json: freshnessJsonForBlocks(now, freshness),
+      updated_at: now,
+    };
+    const refreshedBlocks = SKILL_BLOCKS.filter((block) => targetBlocks.has(block));
+    const arrays = parseSkillArrays(updated);
+    this.repo.transaction(() => {
+      this.repo.updateSkill(updated);
+      this.repo.insertSkillVersion({
+        skill_id: updated.id,
+        version: updated.version,
+        snapshot_json: skillSnapshotJson(updated, arrays),
+        changed_by: this.actor.id,
+        reason:
+          parsed.reason ??
+          (mode === 'skill_refresh'
+            ? `refreshed:${refreshedBlocks.join(',')}`
+            : 'updated'),
+        created_at: now,
       });
-      recordLocalSkillSync(this.repo, this.workspace.id, updated.id, now);
-      if (updated.status === 'draft') {
-        ensurePendingApproval(this.repo, {
-          workspaceId: this.workspace.id,
-          entityType: 'skill',
-          entityId: updated.id,
-          requestedBy: this.actor.id,
-          action: `approve_skill:${updated.scope}`,
-          payload: { target_scope: updated.scope, project_id: updated.project_id },
-          now,
-        });
-      }
-      this.recordEvent({
-        eventType: 'update',
-        projectId: updated.project_id,
+    });
+    recordLocalSkillSync(this.repo, this.workspace.id, updated.id, now);
+    if (updated.status === 'draft') {
+      ensurePendingApproval(this.repo, {
+        workspaceId: this.workspace.id,
         entityType: 'skill',
         entityId: updated.id,
-        metadata: {
-          action: 'skill_update',
-          version: updated.version,
-          status: updated.status,
-          status_reset_to_draft: wasApproved,
-        },
+        requestedBy: this.actor.id,
+        action: `approve_skill:${updated.scope}`,
+        payload: { target_scope: updated.scope, project_id: updated.project_id },
+        now,
       });
-      return {
-        skill: this.skillToView(updated, now, settings),
-        previous_version: row.version,
-        version_created: updated.version,
+    }
+    this.recordEvent({
+      eventType: 'update',
+      projectId: updated.project_id,
+      entityType: 'skill',
+      entityId: updated.id,
+      metadata: {
+        action: mode,
+        version: updated.version,
+        status: updated.status,
         status_reset_to_draft: wasApproved,
-        redaction: clean.redaction,
-      };
+        refreshed_blocks: refreshedBlocks,
+      },
     });
+    return {
+      skill: this.skillToView(updated, now, settings),
+      previous_version: row.version,
+      version_created: updated.version,
+      status_reset_to_draft: wasApproved,
+      redaction: clean.redaction,
+      refreshed_blocks: refreshedBlocks,
+    };
   }
 
   skillGet(idOrSlug: string, options: SkillGetOptions = {}): SkillGetResult {
@@ -3551,6 +3836,274 @@ export class MemoryService {
       metadata: { action: 'skill_get', history: parsed.history, version: row.version },
     });
     return { skill: this.skillToView(row, now, settings), outcomes, history };
+  }
+
+  /**
+   * Árbol de solo lectura por proyecto y ámbito con salud de vida por skill,
+   * uso/outcomes, candidatos a retirada (solo señalados) y próxima acción recomendada.
+   * Respeta scopes, RBAC/proyectos permitidos, borradores propios y privacidad en
+   * transporte compartido. Nunca archiva, degrada ni borra nada.
+   */
+  skillTree(input: SkillTreeInput = {}): SkillTreeResult {
+    const parsed = parseWithSchema(SkillTreeInputSchema, input, 'skill tree input');
+    const settings = this.settings;
+    const now = this.nowIso();
+    let projectId: string | null = null;
+    let projectLabel: string | null = null;
+    if (!parsed.allProjects) {
+      try {
+        const resolved = this.resolveProjectInternal({
+          project: parsed.project,
+          cwd: parsed.cwd,
+          envProject: this.env.MEMORIUM_PROJECT,
+        });
+        projectId = resolved.project?.id ?? null;
+        projectLabel = resolved.project?.canonical_name ?? resolved.name;
+      } catch (error) {
+        if (parsed.project) throw error;
+        projectId = null;
+      }
+    }
+    const visibleScopesParsed = this.visibleScopes(parsed.scopes, settings);
+    const statuses = parsed.statuses ?? [...SKILL_STATUSES];
+    const rows = this.repo.listSkills(this.workspace.id).filter((row) => {
+      if (row.deleted_at !== null) return false;
+      if (!this.canSeeSkillDraft(row)) return false;
+      if (!statuses.includes(row.status)) return false;
+      if (!parsed.allProjects) {
+        if (projectId === null) {
+          if (row.project_id !== null) return false;
+        } else if (row.project_id !== null && row.project_id !== projectId) {
+          return false;
+        }
+      }
+      if (visibleScopesParsed && !visibleScopesParsed.includes(row.scope)) return false;
+      if (this.sharedTransport) {
+        if (row.scope === 'private' && !settings.shared_transport_allow_private) return false;
+        if (row.scope === 'global' && !settings.global_sharing_enabled) return false;
+      }
+      if (this.allowedProjects && row.project_id !== null) {
+        const name = this.projectName(row.project_id);
+        if (!name || !this.allowedProjects.includes(normalizeProjectName(name))) return false;
+      }
+      return true;
+    });
+    const items = rows.map((row) => {
+      const view = this.skillToView(row, now, settings);
+      return buildSkillTreeItem(
+        {
+          id: view.id,
+          slug: view.slug,
+          name: view.name,
+          summary: view.summary,
+          scope: view.scope,
+          status: view.status,
+          version: view.version,
+          project_id: view.project_id,
+          project: view.project,
+          freshness: view.freshness,
+          outcome_summary: view.outcome_summary,
+          created_at: view.created_at,
+          updated_at: view.updated_at,
+        },
+        now,
+      );
+    });
+    return buildSkillTree({
+      items,
+      nowIso: now,
+      settings,
+      filters: {
+        project: parsed.allProjects ? null : projectLabel,
+        all_projects: parsed.allProjects,
+        scopes: visibleScopesParsed ?? null,
+        statuses,
+      },
+    });
+  }
+
+  /**
+   * Exporta una skill permitida a SKILL.md portable (frontmatter YAML + Markdown)
+   * con redacción previa de secretos/<private>. Las privadas requieren
+   * include_private=true explícito y autoría o rol aprobador.
+   */
+  skillExportMd(idOrSlug: string, options: SkillExportMdOptions = {}): SkillExportMdResult {
+    const parsed = parseWithSchema(SkillExportMdOptionsSchema, options, 'skill export md options');
+    const settings = this.settings;
+    const now = this.nowIso();
+    const row = this.findSkillForRead(idOrSlug);
+    if (row.scope === 'private') {
+      if (this.sharedTransport && !settings.shared_transport_allow_private) {
+        throw new MemoriumError(
+          'scope_forbidden',
+          'Private skills are rejected on shared transport by policy.',
+          'Private data stays on the device that created it.',
+          { scope: 'private' },
+        );
+      }
+      if (!parsed.includePrivate) {
+        throw new MemoriumError(
+          'scope_forbidden',
+          'Private skills are not exported by default.',
+          'Pass include_private=true explicitly to export a private skill you are authorised to read.',
+          { scope: 'private' },
+        );
+      }
+      if (row.author_id !== this.actor.id && !this.isApproverPrincipal) {
+        throw new MemoriumError(
+          'forbidden',
+          'Only the author or an approver can export a private skill.',
+          'Use the author actor or an approver token.',
+          { scope: 'private' },
+        );
+      }
+    }
+    if (this.sharedTransport && row.scope === 'global' && !settings.global_sharing_enabled) {
+      throw new MemoriumError(
+        'scope_forbidden',
+        'Global skills are disabled for this workspace.',
+        'An owner must enable global_sharing_enabled.',
+        { scope: 'global' },
+      );
+    }
+    if (this.allowedScopes && !this.allowedScopes.includes(row.scope)) {
+      throw new MemoriumError(
+        'scope_forbidden',
+        `Token scope does not allow "${row.scope}" entries.`,
+        `Use one of the token scopes: ${this.allowedScopes.join(', ')}.`,
+        { scope: row.scope, allowed_scopes: this.allowedScopes },
+      );
+    }
+    const arrays = parseSkillArrays(row);
+    const clean = redactSkillBlocks({
+      name: row.name,
+      summary: row.summary,
+      trigger: row.trigger_text,
+      steps: arrays.steps,
+      checks: arrays.checks,
+      why: row.why_text,
+      antiPatterns: arrays.antiPatterns,
+      references: arrays.references,
+    });
+    const tagReports: RedactionReport[] = [];
+    const tags = arrays.tags.map((tag) => {
+      const redacted = redactText(tag);
+      tagReports.push(redacted.report);
+      return redacted.value;
+    });
+    const content = serializeSkillMarkdown({
+      name: clean.name,
+      description: clean.summary || clean.name,
+      ...(row.slug ? { slug: row.slug } : {}),
+      tags,
+      ...(row.language ? { language: row.language } : {}),
+      trigger: clean.trigger,
+      steps: clean.steps,
+      checks: clean.checks,
+      why: clean.why,
+      antiPatterns: clean.antiPatterns,
+      references: clean.references,
+    });
+    const redaction = concatRedactionReports([clean.redaction, ...tagReports]);
+    this.recordEvent({
+      eventType: 'get',
+      projectId: row.project_id,
+      entityType: 'skill',
+      entityId: row.id,
+      metadata: {
+        action: 'skill_export_md',
+        include_private: parsed.includePrivate,
+        scope: row.scope,
+        secrets_redacted: redaction.secrets_redacted,
+        private_tags_removed: redaction.private_tags_removed,
+      },
+    });
+    return {
+      skill_id: row.id,
+      slug: row.slug,
+      filename: `${row.slug}.md`,
+      format: 'skill-md-v1',
+      content,
+      redaction,
+      scope: row.scope,
+      status: row.status,
+      version: row.version,
+      generated_at: now,
+    };
+  }
+
+  /**
+   * Importa un SKILL.md portable como borrador (draft) mediante la misma compuerta
+   * humana que skill_create. Nunca aprueba ni publica. Duplicados: mismo contenido
+   * es idempotente; distinto contenido con el mismo slug da `revision_conflict`
+   * (o se omite con onConflict='skip').
+   */
+  skillImportMd(raw: string, options: SkillImportMdInput = {}): SkillImportMdResult {
+    const parsed = parseWithSchema(SkillImportMdInputSchema, options, 'skill import md input');
+    const markdown = parseSkillMarkdown(raw);
+    const slug = markdown.slug ?? slugifySkillName(markdown.name);
+    const contentHash = sha256Hex(normalizeForHash(raw)).slice(0, 16);
+    try {
+      const result = this.skillCreate({
+        name: markdown.name,
+        slug,
+        summary: markdown.description,
+        trigger: markdown.trigger,
+        steps: markdown.steps,
+        checks: markdown.checks,
+        why: markdown.why,
+        antiPatterns: markdown.antiPatterns,
+        references: markdown.references,
+        tags: markdown.tags,
+        scope: parsed.scope,
+        ...(parsed.project !== undefined ? { project: parsed.project } : {}),
+        ...(parsed.cwd !== undefined ? { cwd: parsed.cwd } : {}),
+        ...(markdown.language !== undefined ? { language: markdown.language } : {}),
+        clientRequestId: parsed.clientRequestId ?? `skill-md:${slug}:${contentHash}`,
+      });
+      this.recordEvent({
+        eventType: 'save',
+        projectId: result.skill.project_id,
+        entityType: 'skill',
+        entityId: result.skill.id,
+        metadata: { action: 'skill_import_md', gate: 'draft', status: result.skill.status },
+      });
+      return {
+        outcome: 'created',
+        skill: result.skill,
+        conflict: null,
+        redaction: result.redaction,
+        next_actions: result.next_actions,
+      };
+    } catch (error) {
+      if (!(error instanceof MemoriumError) || error.code !== 'invalid_argument') throw error;
+      const details = (error.details ?? {}) as Record<string, unknown>;
+      const existingId = typeof details.existing_id === 'string' ? details.existing_id : null;
+      if (!existingId) throw error;
+      const conflict = {
+        slug: typeof details.slug === 'string' ? details.slug : slug,
+        existing_id: existingId,
+      };
+      if (parsed.onConflict === 'skip') {
+        const existing = this.repo.getSkill(this.workspace.id, existingId);
+        if (!existing) throw error;
+        return {
+          outcome: 'skipped',
+          skill: this.skillToView(existing, this.nowIso(), this.settings),
+          conflict,
+          redaction: { private_tags_removed: 0, secrets_redacted: 0, kinds: {} },
+          next_actions: [
+            'Ya existía una skill con ese slug; no se ha modificado (on_conflict=skip).',
+          ],
+        };
+      }
+      throw new MemoriumError(
+        'revision_conflict',
+        `Skill slug "${conflict.slug}" already exists in this workspace/project.`,
+        'Choose another slug, update the existing skill, or pass on_conflict=skip.',
+        { ...conflict, operation: 'skill_import_md' },
+      );
+    }
   }
 
   skillSearch(input: SkillSearchInput): SkillSearchResult {
@@ -3657,7 +4210,10 @@ export class MemoryService {
             m: item.outcome_summary.m,
             posterior: item.outcome_summary.posterior,
             positive_actors: item.outcome_summary.positive_actors,
+            positive_sessions: item.outcome_summary.positive_sessions,
+            positive_actor_days: item.outcome_summary.positive_actor_days,
             diversity: item.outcome_summary.diversity,
+            consensus: item.outcome_summary.consensus,
             recency: item.outcome_summary.recency,
             strength: item.outcome_summary.strength,
           },
@@ -3969,6 +4525,7 @@ export class MemoryService {
       hybrid?: HybridSearchData | null | undefined;
       warning?: SearchWarning | undefined;
       errorCode?: string | undefined;
+      trigger?: string | undefined;
     } = {},
   ): SearchResult {
     const started = performance.now();
@@ -3999,6 +4556,7 @@ export class MemoryService {
         eventType: 'no_match',
         projectId: null,
         queryHash,
+        trigger: options.trigger ?? null,
         latencyMs: latency,
         tokensEstimate: 0,
         metadata: {
@@ -4312,6 +4870,7 @@ export class MemoryService {
       eventType: results.length === 0 ? 'no_match' : 'search',
       projectId: projectFilter.project?.id ?? null,
       queryHash,
+      trigger: options.trigger ?? null,
       latencyMs: latency,
       tokensEstimate: estimatedTokens,
       metadata: {
@@ -6148,7 +6707,10 @@ export class MemoryService {
             m: skill.outcome_summary.m,
             posterior: skill.outcome_summary.posterior,
             positive_actors: skill.outcome_summary.positive_actors,
+            positive_sessions: skill.outcome_summary.positive_sessions,
+            positive_actor_days: skill.outcome_summary.positive_actor_days,
             diversity: skill.outcome_summary.diversity,
+            consensus: skill.outcome_summary.consensus,
             recency: skill.outcome_summary.recency,
             strength: skill.outcome_summary.strength,
           },
@@ -6939,6 +7501,294 @@ export class MemoryService {
     };
   }
 
+  valueReceipt(input: ValueReceiptInput = {}): ValueReceiptResult {
+    const parsed = parseWithSchema(ValueReceiptInputSchema, input, 'value receipt input');
+    const settings = this.settings;
+    const now = this.nowFn();
+    const generatedAt = now.toISOString();
+    const days = parsed.days;
+    const endOfToday = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+    const startMs = endOfToday - days * 86_400_000;
+    const fromIso = new Date(startMs).toISOString();
+    const toIso = new Date(endOfToday - 1).toISOString();
+    const scopes = this.visibleScopes(undefined, settings);
+    const allowedNames = this.allowedProjects ? new Set(this.allowedProjects) : null;
+    const allowedProjectIds = allowedNames
+      ? new Set(
+          this.repo
+            .listProjects(this.workspace.id)
+            .filter((project) => allowedNames.has(normalizeProjectName(project.canonical_name)))
+            .map((project) => project.id),
+        )
+      : null;
+
+    let projectId: string | null = null;
+    let projectLabel: string | null = null;
+    let projectMissing = false;
+    if (parsed.project !== undefined) {
+      const resolved = this.resolveFilter({
+        project: parsed.project,
+        allProjects: false,
+        ...(parsed.cwd !== undefined ? { cwd: parsed.cwd } : {}),
+      });
+      if (resolved.missing) {
+        projectMissing = true;
+        projectLabel = resolved.label;
+      } else {
+        projectId = resolved.project?.id ?? null;
+        projectLabel = resolved.label;
+      }
+    }
+
+    const observationFilter: ObservationFilter = {
+      workspaceId: this.workspace.id,
+      statuses: ['approved'],
+      ...(scopes ? { scopes } : {}),
+    };
+    if (projectId && !projectMissing) observationFilter.projectId = projectId;
+    else if (!projectId && allowedProjectIds) observationFilter.projectIds = [...allowedProjectIds];
+    const corpusObservationCount = projectMissing ? 0 : this.repo.countObservations(observationFilter);
+    const corpusTextBytes = projectMissing ? 0 : this.repo.sumObservationTextBytes(observationFilter);
+    const baselinePerAssist = estimateTokensFromBytes(corpusTextBytes);
+
+    const rawEvents = projectMissing
+      ? []
+      : this.repo.listLedgerEventsRange(this.workspace.id, fromIso, toIso).filter((row) => {
+          if (projectId) return row.project_id === projectId;
+          if (allowedProjectIds) {
+            return row.project_id !== null && allowedProjectIds.has(row.project_id);
+          }
+          return true;
+        });
+
+    const entityCache = new Map<string, 'private_own' | 'private_other' | 'non_private' | 'unknown'>();
+    const classifyEntity = (row: LedgerEventRow): 'private_own' | 'private_other' | 'non_private' | 'unknown' => {
+      if (!row.entity_type || !row.entity_id) return 'unknown';
+      if (row.entity_type !== 'observation' && row.entity_type !== 'skill' && row.entity_type !== 'project_context') {
+        return 'unknown';
+      }
+      const key = `${row.entity_type}:${row.entity_id}`;
+      const cached = entityCache.get(key);
+      if (cached !== undefined) return cached;
+      let result: 'private_own' | 'private_other' | 'non_private' | 'unknown' = 'unknown';
+      if (row.entity_type === 'observation') {
+        const entity = this.repo.getObservation(this.workspace.id, row.entity_id);
+        if (entity) {
+          result =
+            entity.scope === 'private'
+              ? entity.author_id === this.actor.id
+                ? 'private_own'
+                : 'private_other'
+              : 'non_private';
+        }
+      } else if (row.entity_type === 'skill') {
+        const entity = this.repo.getSkill(this.workspace.id, row.entity_id);
+        if (entity) {
+          result =
+            entity.scope === 'private'
+              ? entity.author_id === this.actor.id
+                ? 'private_own'
+                : 'private_other'
+              : 'non_private';
+        }
+      } else {
+        const entity = this.repo.getProjectContext(this.workspace.id, row.entity_id);
+        if (entity) {
+          result =
+            entity.scope === 'private'
+              ? entity.author_id === this.actor.id
+                ? 'private_own'
+                : 'private_other'
+              : 'non_private';
+        }
+      }
+      entityCache.set(key, result);
+      return result;
+    };
+    const privateAllowed = !scopes || scopes.includes('private');
+    const eventScope = new Map<string, ReturnType<typeof classifyEntity>>();
+    for (const row of rawEvents) {
+      let kind = classifyEntity(row);
+      if (kind === 'unknown') {
+        const metadata = parseJsonObject(row.metadata_json);
+        if (metadata.scope === 'private') kind = row.actor_id === this.actor.id ? 'private_own' : 'private_other';
+      }
+      eventScope.set(row.id, kind);
+    }
+    const teamRows = rawEvents.filter((row) => {
+      const kind = eventScope.get(row.id) ?? 'unknown';
+      return kind !== 'private_own' && kind !== 'private_other';
+    });
+    const selfRows = rawEvents.filter((row) => {
+      if (row.actor_id !== this.actor.id) return false;
+      const kind = eventScope.get(row.id) ?? 'unknown';
+      if (kind === 'private_other') return false;
+      if (kind === 'private_own' && !privateAllowed) return false;
+      return true;
+    });
+    const toLike = (row: LedgerEventRow): ValueLedgerEventLike => ({
+      event_type: row.event_type,
+      actor_id: row.actor_id,
+      entity_type: row.entity_type,
+      entity_id: row.entity_id,
+      trigger: row.trigger,
+      tokens_estimate: row.tokens_estimate,
+      metadata: parseJsonObject(row.metadata_json),
+    });
+
+    const teamSummary = summarizeValueEvents(teamRows.map(toLike), {
+      baselineDumpTokensPerAssist: baselinePerAssist,
+    });
+    const selfSummary = summarizeValueEvents(selfRows.map(toLike), {
+      baselineDumpTokensPerAssist: baselinePerAssist,
+    });
+
+    const skillRows = this.repo.listSkills(this.workspace.id);
+    const skillById = new Map(skillRows.map((row) => [row.id, row]));
+    const skillVisible = (row: SkillRow, slice: 'self' | 'team'): boolean => {
+      if (row.deleted_at !== null) return false;
+      if (scopes && !scopes.includes(row.scope)) return false;
+      if (projectId && row.project_id !== null && row.project_id !== projectId) return false;
+      if (!projectId && allowedProjectIds && row.project_id !== null && !allowedProjectIds.has(row.project_id)) {
+        return false;
+      }
+      if (row.scope === 'private') {
+        if (slice === 'team') return false;
+        if (row.author_id !== this.actor.id) return false;
+      }
+      return true;
+    };
+    const enrichSlice = (slice: ValueReceiptSlice, kind: 'self' | 'team'): ValueReceiptComputedSlice => {
+      const items: ValueReceiptSkillItem[] = [];
+      for (const item of slice.skills.items) {
+        const row = skillById.get(item.skill_id);
+        if (row) {
+          if (!skillVisible(row, kind)) continue;
+          const breakEven = computeSkillBreakEven({
+            skill: row,
+            observed: {
+              loads: item.loads,
+              positive_outcomes: item.positive_outcomes,
+              negative_outcomes: (item.by_outcome.not_helped ?? 0) + (item.by_outcome.failed ?? 0),
+              stale_outcomes: item.by_outcome.stale ?? 0,
+            },
+          });
+          items.push({
+            skill_id: item.skill_id,
+            name: row.name,
+            slug: row.slug,
+            scope: row.scope,
+            status: row.status,
+            version: row.version,
+            loads: item.loads,
+            outcomes: item.outcomes,
+            by_outcome: item.by_outcome,
+            positive_outcomes: item.positive_outcomes,
+            break_even: breakEven,
+          });
+        } else {
+          items.push({
+            skill_id: item.skill_id,
+            name: null,
+            slug: null,
+            scope: null,
+            status: null,
+            version: null,
+            loads: item.loads,
+            outcomes: item.outcomes,
+            by_outcome: item.by_outcome,
+            positive_outcomes: item.positive_outcomes,
+            break_even: null,
+          });
+        }
+      }
+      items.sort(
+        (a, b) => b.loads + b.outcomes - (a.loads + a.outcomes) || a.skill_id.localeCompare(b.skill_id),
+      );
+      const byOutcome: Record<string, number> = {};
+      let loads = 0;
+      let outcomes = 0;
+      let positive = 0;
+      for (const item of items) {
+        loads += item.loads;
+        outcomes += item.outcomes;
+        positive += item.positive_outcomes;
+        for (const [outcome, count] of Object.entries(item.by_outcome)) {
+          byOutcome[outcome] = (byOutcome[outcome] ?? 0) + count;
+        }
+      }
+      return {
+        ...slice,
+        skills: {
+          loads,
+          outcomes,
+          by_outcome: byOutcome,
+          positive_outcomes: positive,
+          items,
+        },
+      };
+    };
+    const own = { ...enrichSlice(selfSummary, 'self'), actor_id: this.actor.id };
+    const minActive = settings.metrics_min_active_actors;
+    const activeActors = new Set(
+      teamRows.map((row) => row.actor_id).filter((id): id is string => id !== null && id.length > 0),
+    ).size;
+    const teamSuppressed = activeActors < minActive;
+    const team = teamSuppressed ? null : enrichSlice(teamSummary, 'team');
+    const partial = parsed.project !== undefined;
+
+    return {
+      workspace_slug: this.workspace.slug,
+      generated_at: generatedAt,
+      window: { days, from: fromIso, to: toIso, timezone: 'UTC' },
+      project: { filter: partial ? parsed.project ?? null : null, label: projectLabel, missing: projectMissing },
+      measured: true,
+      basis: {
+        counts: 'Counts measured from ledger_events inside the UTC window; only aggregate counters and IDs are returned, never observation or prompt content.',
+        tokens: 'tokens_estimate values are approximations: ceil(utf8_bytes / 4) of the injected payload (assist) or returned snippet (search).',
+        baseline_dump:
+          "baseline_dump_tokens_per_assist = ceil(sum(utf8_bytes(title + '\\n' + content)) over approved, non-deleted observations visible to the actor/scopes/project) / 4).",
+        assist_savings:
+          'baseline_dump_tokens = baseline_dump_tokens_per_assist * assist.calls; saved_tokens = max(0, baseline_dump_tokens - sum(assist.tokens_estimate)); saved_percent = saved_tokens / baseline_dump_tokens * 100 when baseline_dump_tokens > 0.',
+        search_hit_rate:
+          'hit_rate = hits / (hits + no_match events) for memory search (trigger != skill_search), skill search (trigger == skill_search) and combined; assist.hit_rate uses assist events with metadata.no_match != true.',
+        no_match_rate: 'no_match.rate = no_match events / (search hits + no_match events).',
+        break_even: SKILL_BREAK_EVEN_FORMULA,
+      },
+      sample: {
+        window_days: days,
+        own: { actor_id: this.actor.id, events: selfSummary.events, active_actors: selfSummary.events > 0 ? 1 : 0 },
+        team: teamSuppressed
+          ? { suppressed: true, events: null, active_actors: null }
+          : { suppressed: false, events: teamSummary.events, active_actors: activeActors },
+      },
+      own,
+      team,
+      suppression: {
+        min_active_actors: minActive,
+        rule: 'Team aggregates are withheld when the window has fewer distinct active actors than metrics_min_active_actors; the actor own trace is always shown.',
+        team_suppressed: teamSuppressed,
+        reason: teamSuppressed ? 'insufficient_active_actors' : null,
+      },
+      corpus: {
+        observations_approved: corpusObservationCount,
+        text_bytes: corpusTextBytes,
+        baseline_dump_tokens_per_assist: baselinePerAssist,
+      },
+      skill_break_even: {
+        measured: false,
+        estimated: true,
+        basis: 'estimate',
+        formula: SKILL_BREAK_EVEN_FORMULA,
+        note:
+          'Break-even is an explicit estimate (content tokens plus review assumptions compared with observed loads); it is not measured model cost.',
+        assumptions: DEFAULT_SKILL_BREAK_EVEN_ASSUMPTIONS,
+        skills: own.skills.items,
+      },
+      never_content: true,
+    };
+  }
+
   dashboardOverview(input: DashboardOverviewInput = {}): DashboardOverviewResult {
     const parsed = parseWithSchema(DashboardOverviewInputSchema, input, 'dashboard overview input');
     const settings = this.settings;
@@ -7331,41 +8181,151 @@ export class MemoryService {
     };
   }
 
+  private ledgerRowEntityIsPrivate(row: LedgerEventRow): boolean {
+    if (!row.entity_type || !row.entity_id) return false;
+    if (row.entity_type === 'observation') {
+      return this.repo.getObservation(this.workspace.id, row.entity_id)?.scope === 'private';
+    }
+    if (row.entity_type === 'skill') {
+      return this.repo.getSkill(this.workspace.id, row.entity_id)?.scope === 'private';
+    }
+    if (row.entity_type === 'project_context') {
+      return this.repo.getProjectContext(this.workspace.id, row.entity_id)?.scope === 'private';
+    }
+    return false;
+  }
+
+  private agentLedgerMetadata(metadata: Record<string, unknown>): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    const blocked = new Set([
+      'content',
+      'body',
+      'text',
+      'prompt',
+      'raw',
+      'raw_text',
+      'private',
+      'secret',
+      'password',
+      'authorization',
+      'evidence',
+    ]);
+    const walk = (value: unknown, depth: number): unknown => {
+      if (value === null || value === undefined) return value;
+      if (typeof value === 'string') return truncateUtf8(redactText(value).value, 512).value;
+      if (typeof value === 'number' || typeof value === 'boolean') return value;
+      if (Array.isArray(value)) {
+        if (depth > 3) return [];
+        return value.slice(0, 50).map((item) => walk(item, depth + 1));
+      }
+      if (typeof value === 'object') {
+        if (depth > 3) return {};
+        const result: Record<string, unknown> = {};
+        for (const [key, inner] of Object.entries(value as Record<string, unknown>)) {
+          if (blocked.has(key.toLowerCase())) continue;
+          result[key] = walk(inner, depth + 1);
+        }
+        return result;
+      }
+      return null;
+    };
+    for (const [key, value] of Object.entries(metadata)) {
+      if (blocked.has(key.toLowerCase())) continue;
+      out[key] = walk(value, 0);
+    }
+    return out;
+  }
+
   ledger(input: LedgerInput = {}): LedgerResult {
     const parsed = parseWithSchema(LedgerInputSchema, input, 'ledger input');
+    const selfOnly =
+      this.ledgerSelfOnly ||
+      (this.sharedTransport && (this.role === 'member' || this.role === 'reader'));
+    if (selfOnly && parsed.actorId !== undefined && parsed.actorId !== this.actor.id) {
+      throw new MemoriumError(
+        'forbidden',
+        'Agent-profile ledger only exposes the current actor trace.',
+        'Omit actor_id or use the authenticated actor.',
+        { actor_id: this.actor.id },
+      );
+    }
+    if (selfOnly && parsed.eventType !== undefined && !AGENT_LEDGER_EVENT_TYPES.has(parsed.eventType)) {
+      throw new MemoriumError(
+        'forbidden',
+        'Agent-profile ledger cannot read administrative or security events.',
+        'Use an admin profile for administrative ledger events.',
+        { event_type: parsed.eventType },
+      );
+    }
     const hasFilter =
       parsed.eventType !== undefined ||
       parsed.entityType !== undefined ||
       parsed.entityId !== undefined ||
       parsed.skillId !== undefined ||
-      parsed.queryHash !== undefined;
+      parsed.queryHash !== undefined ||
+      parsed.sessionId !== undefined ||
+      parsed.actorId !== undefined;
     const fetchLimit = hasFilter ? 2000 : parsed.limit;
-    const rows = this.repo.listLedgerEvents(this.workspace.id, fetchLimit);
+    const rows = parsed.sessionId
+      ? this.repo.listLedgerEventsBySession(this.workspace.id, parsed.sessionId, fetchLimit)
+      : this.repo.listLedgerEvents(this.workspace.id, fetchLimit);
     const entityId = parsed.entityId ?? parsed.skillId;
+    const allowedProjectNames = this.allowedProjects ? new Set(this.allowedProjects) : null;
+    const allowedProjectIds = allowedProjectNames
+      ? new Set(
+          this.repo
+            .listProjects(this.workspace.id)
+            .filter((project) => allowedProjectNames.has(normalizeProjectName(project.canonical_name)))
+            .map((project) => project.id),
+        )
+      : null;
+    const privateCache = new Map<string, boolean>();
+    const isPrivate = (row: LedgerEventRow): boolean => {
+      const key = `${row.entity_type ?? ''}:${row.entity_id ?? ''}`;
+      let cached = privateCache.get(key);
+      if (cached === undefined) {
+        cached = this.ledgerRowEntityIsPrivate(row);
+        privateCache.set(key, cached);
+      }
+      return cached;
+    };
     const filtered = rows.filter((row) => {
+      if (selfOnly && row.actor_id !== this.actor.id) return false;
+      if (selfOnly && !AGENT_LEDGER_EVENT_TYPES.has(row.event_type)) return false;
+      if (parsed.actorId && row.actor_id !== parsed.actorId) return false;
+      if (parsed.sessionId && row.session_id !== parsed.sessionId) return false;
       if (parsed.eventType && row.event_type !== parsed.eventType) return false;
       if (parsed.entityType && row.entity_type !== parsed.entityType) return false;
       if (parsed.skillId && row.entity_type !== 'skill') return false;
       if (entityId && row.entity_id !== entityId) return false;
       if (parsed.queryHash && row.query_hash !== parsed.queryHash) return false;
+      if (allowedProjectIds && row.project_id !== null && !allowedProjectIds.has(row.project_id)) return false;
+      if (selfOnly) {
+        const metadata = parseJsonObject(row.metadata_json);
+        if (metadata.scope === 'private') return false;
+        if (isPrivate(row)) return false;
+      }
       return true;
     }).slice(0, parsed.limit);
-    const events: LedgerEventView[] = filtered.map((row) => ({
-      id: row.id,
-      ts: row.ts,
-      event_type: row.event_type,
-      entity_type: row.entity_type,
-      entity_id: row.entity_id,
-      project_id: row.project_id,
-      session_id: row.session_id,
-      actor_id: row.actor_id,
-      host: row.host,
-      query_hash: row.query_hash,
-      trigger: row.trigger,
-      latency_ms: row.latency_ms,
-      tokens_estimate: row.tokens_estimate,
-      metadata: parseJsonObject(row.metadata_json),
-    }));
+    const events: LedgerEventView[] = filtered.map((row) => {
+      const metadata = parseJsonObject(row.metadata_json);
+      return {
+        id: row.id,
+        ts: row.ts,
+        event_type: row.event_type,
+        entity_type: row.entity_type,
+        entity_id: row.entity_id,
+        project_id: row.project_id,
+        session_id: row.session_id,
+        actor_id: row.actor_id,
+        host: row.host,
+        query_hash: row.query_hash,
+        trigger: row.trigger,
+        latency_ms: row.latency_ms,
+        tokens_estimate: row.tokens_estimate,
+        metadata: selfOnly ? this.agentLedgerMetadata(metadata) : metadata,
+      };
+    });
     return {
       events,
       count: events.length,
@@ -7375,6 +8335,8 @@ export class MemoryService {
         entity_type: parsed.entityType ?? (parsed.skillId ? 'skill' : null),
         entity_id: entityId ?? null,
         query_hash: parsed.queryHash ?? null,
+        session_id: parsed.sessionId ?? null,
+        actor_id: parsed.actorId ?? null,
       },
     };
   }
@@ -8279,6 +9241,256 @@ export class MemoryService {
       journal_id: journal.id,
       confidence,
       warnings,
+    };
+  }
+
+  decisionFor(input: DecisionForInput): DecisionForResult {
+    const parsed = parseWithSchema(DecisionForInputSchema, input, 'decision for input');
+    const settings = this.settings;
+    const visible = this.visibleScopes(undefined, settings);
+    const scopeCandidates: Scope[] = ['project', 'team'];
+    if (settings.global_sharing_enabled) scopeCandidates.push('global');
+    const scopes: Scope[] = scopeCandidates.filter((scope) => !visible || visible.includes(scope));
+    const allowedProjectNames = this.allowedProjects ? new Set(this.allowedProjects) : null;
+    const allowedProjectIds = allowedProjectNames
+      ? new Set(
+          this.repo
+            .listProjects(this.workspace.id)
+            .filter((project) => allowedProjectNames.has(normalizeProjectName(project.canonical_name)))
+            .map((project) => project.id),
+        )
+      : null;
+
+    let projectId: string | null = null;
+    let projectLabel: string | null = null;
+    let projectMissing = false;
+    if (parsed.project !== undefined) {
+      const resolved = this.resolveFilter({
+        project: parsed.project,
+        allProjects: false,
+        ...(parsed.cwd !== undefined ? { cwd: parsed.cwd } : {}),
+      });
+      projectId = resolved.project?.id ?? null;
+      projectLabel = resolved.label;
+      projectMissing = resolved.missing;
+    }
+
+    const emptyResult = (
+      reason: string,
+      suggested: string[],
+      missing: boolean,
+    ): DecisionForResult => {
+      const payload = { decisions: [] as DecisionForItem[], superseded: [] as DecisionForItem[] };
+      return {
+        situation: parsed.situation,
+        project: {
+          filter: parsed.project ?? null,
+          label: projectLabel,
+          missing,
+          all_projects: parsed.project === undefined && parsed.allProjects,
+        },
+        decisions: [],
+        superseded: [],
+        count: 0,
+        superseded_count: 0,
+        no_match: true,
+        reason,
+        suggested_queries: suggested,
+        budget_bytes: parsed.budgetBytes,
+        bytes: Buffer.byteLength(JSON.stringify(payload), 'utf8'),
+        truncated: false,
+        scope_policy: 'approved_non_private',
+        basis:
+          'Approved, non-private observations with type=decision and status=approved; superseded decisions are excluded unless include_superseded=true.',
+      };
+    };
+
+    if (projectMissing || scopes.length === 0) {
+      const reason = projectMissing ? 'project_not_found' : 'no_visible_scopes';
+      this.recordEvent({
+        eventType: 'no_match',
+        projectId: projectMissing ? null : projectId,
+        trigger: 'decision_for',
+        queryHash: situationHash(parsed.situation),
+        tokensEstimate: 0,
+        metadata: {
+          no_match: true,
+          reason,
+          result_count: 0,
+          trigger: 'decision_for',
+          scope_policy: 'approved_non_private',
+        },
+      });
+      return emptyResult(reason, [], projectMissing);
+    }
+
+    const searchLimit = Math.min(200, Math.max(parsed.limit * 4 + 10, 20));
+    const searchParsed = parseWithSchema(
+      SearchInputSchema,
+      {
+        query: parsed.situation,
+        ...(parsed.project !== undefined ? { project: parsed.project } : {}),
+        allProjects: parsed.project === undefined ? parsed.allProjects : false,
+        scopes,
+        type: 'decision',
+        statuses: ['approved'],
+        mode: 'default',
+        limit: searchLimit,
+        ...(parsed.cwd !== undefined ? { cwd: parsed.cwd } : {}),
+        forceNoMatch: false,
+      },
+      'decision for search input',
+    );
+    const search = this.runSearch(searchParsed, { trigger: 'decision_for' });
+    const searchProjectId =
+      parsed.project !== undefined
+        ? projectId
+        : search.project
+          ? this.repo.getProjectByCanonicalName(this.workspace.id, search.project)?.id ?? null
+          : null;
+    const scopesSet = new Set(scopes);
+    const rowVisible = (row: ObservationRow): boolean => {
+      if (row.deleted_at !== null) return false;
+      if (row.scope === 'private' || !scopesSet.has(row.scope)) return false;
+      if (parsed.project !== undefined && searchProjectId !== null && row.project_id !== searchProjectId) return false;
+      if (allowedProjectIds && row.project_id !== null && !allowedProjectIds.has(row.project_id)) return false;
+      return true;
+    };
+    const citationFor = (id: string, superseding: boolean): DecisionCitation | null => {
+      const row = this.repo.getObservation(this.workspace.id, id);
+      if (!row || !rowVisible(row)) return null;
+      if (superseding && row.status === 'draft') return null;
+      return {
+        id: row.id,
+        title: row.title,
+        revision: row.revision,
+        updated_at: row.updated_at,
+        status: row.status,
+      };
+    };
+    const tagList = (raw: string): string[] => raw.split(/\s+/u).filter((tag) => tag.length > 0);
+
+    const currentItems: DecisionForItem[] = [];
+    const supersededItems: DecisionForItem[] = [];
+    let supersededAvailable = 0;
+    for (const result of search.results) {
+      if (currentItems.length >= parsed.limit && supersededItems.length >= parsed.limit) break;
+      const row = this.repo.getObservation(this.workspace.id, result.id);
+      if (!row || row.status !== 'approved' || !rowVisible(row)) continue;
+      const supersedes = result.annotations.supersedes
+        .map((id) => citationFor(id, false))
+        .filter((item): item is DecisionCitation => item !== null);
+      const supersededBy = result.annotations.superseded_by
+        .map((id) => citationFor(id, true))
+        .filter((item): item is DecisionCitation => item !== null);
+      const current = supersededBy.length === 0;
+      if (!current) {
+        supersededAvailable += 1;
+        if (!parsed.includeSuperseded || supersededItems.length >= parsed.limit) continue;
+      } else if (currentItems.length >= parsed.limit) {
+        continue;
+      }
+      const sections = extractDecisionSections(row.content);
+      const tags = tagList(row.tags);
+      const item: DecisionForItem = {
+        id: row.id,
+        title: row.title,
+        content: row.content,
+        revision: row.revision,
+        updated_at: row.updated_at,
+        scope: row.scope,
+        project: this.projectName(row.project_id),
+        topic_key: row.topic_key,
+        tags,
+        applicability: sections.applicability,
+        alternatives: sections.alternatives,
+        discarded: sections.discarded,
+        context: sections.context,
+        decision: sections.decision,
+        consequences: sections.consequences,
+        applies_when: { title: row.title, tags, topic_key: row.topic_key },
+        supersedes,
+        superseded_by: supersededBy,
+        current,
+        score: result.score,
+        match: result.match,
+        truncated: false,
+      };
+      if (current) currentItems.push(item);
+      else supersededItems.push(item);
+    }
+
+    const payloadBytes = (decisions: DecisionForItem[], superseded: DecisionForItem[]): number =>
+      Buffer.byteLength(JSON.stringify({ decisions, superseded }), 'utf8');
+    const outDecisions: DecisionForItem[] = [];
+    const outSuperseded: DecisionForItem[] = [];
+    let truncated = false;
+    const takeItems = (items: readonly DecisionForItem[], target: DecisionForItem[]): void => {
+      for (const item of items) {
+        const full: DecisionForItem = { ...item, truncated: false };
+        target.push(full);
+        if (payloadBytes(outDecisions, outSuperseded) <= parsed.budgetBytes) continue;
+        target.pop();
+        const empty: DecisionForItem = { ...item, content: '', truncated: true };
+        target.push(empty);
+        if (payloadBytes(outDecisions, outSuperseded) > parsed.budgetBytes) {
+          target.pop();
+          truncated = true;
+          return;
+        }
+        const originalBytes = Buffer.byteLength(item.content, 'utf8');
+        let lo = 0;
+        let hi = originalBytes;
+        while (lo < hi) {
+          const mid = Math.ceil((lo + hi) / 2);
+          target[target.length - 1] = {
+            ...item,
+            content: truncateUtf8(item.content, mid).value,
+            truncated: true,
+          };
+          if (payloadBytes(outDecisions, outSuperseded) <= parsed.budgetBytes) lo = mid;
+          else hi = mid - 1;
+        }
+        target[target.length - 1] = {
+          ...item,
+          content: truncateUtf8(item.content, lo).value,
+          truncated: true,
+        };
+        truncated = true;
+        return;
+      }
+    };
+    takeItems(currentItems, outDecisions);
+    if (!truncated) takeItems(supersededItems, outSuperseded);
+    const bytes = payloadBytes(outDecisions, outSuperseded);
+    const noMatch = outDecisions.length === 0;
+    let reason: string | null = null;
+    if (noMatch) {
+      if (currentItems.length > 0) reason = 'budget_exceeded';
+      else if (supersededAvailable > 0) reason = 'only_superseded';
+      else reason = search.reason ?? (search.no_match ? 'no_candidates' : 'no_current_decisions');
+    }
+    return {
+      situation: parsed.situation,
+      project: {
+        filter: parsed.project ?? null,
+        label: projectLabel,
+        missing: false,
+        all_projects: parsed.project === undefined && parsed.allProjects,
+      },
+      decisions: outDecisions,
+      superseded: outSuperseded,
+      count: outDecisions.length,
+      superseded_count: outSuperseded.length,
+      no_match: noMatch,
+      reason,
+      suggested_queries: noMatch ? search.suggested_queries : [],
+      budget_bytes: parsed.budgetBytes,
+      bytes,
+      truncated,
+      scope_policy: 'approved_non_private',
+      basis:
+        'Search reuses deterministic FTS5 ranking; only approved non-private observations of type=decision are returned; superseded decisions are excluded unless include_superseded=true.',
     };
   }
 

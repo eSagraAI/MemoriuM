@@ -30,3 +30,16 @@ memorium skill promote <skl_id> --approve
 | `document-technical-decision` | Decisión técnica durable |
 
 Para crear tu propio paquete, copia la estructura y ejecuta `memorium skill import <archivo.json> --project <proyecto>`.
+
+## Intercambio portable (`SKILL.md`)
+
+`SKILL.md` es el formato portable compatible con Agent Skills / Claude Code: frontmatter YAML (`name` y `description`; extensiones Memorium `slug`, `tags`, `language`) y secciones Markdown legibles (`When to fire`, `Steps`, `Checks`, `Why it works`, `Anti-patterns`, `References`). El ejemplo corresponde a la skill `reproduce-bug-before-fix`.
+
+```bash
+memorium skill import-md examples/skills/SKILL.md --project demo
+memorium skill export-md <skl_id|slug> --out SKILL.md
+```
+
+- `import-md` valida el archivo, redacta secretos y `<private>` y **siempre crea un borrador** pendiente de aprobación; nunca publica ni aprueba. Mismo contenido repetido es idempotente; otro contenido con el mismo slug devuelve `revision_conflict` (o se omite con `--on-conflict skip`).
+- `export-md` redacta antes de escribir y excluye `private` salvo `--include-private` explícito y autorizado (autor o aprobador).
+- El mapeo y la compatibilidad se documentan en [docs/skills.md](../../docs/skills.md).

@@ -93,16 +93,17 @@ async function skillDetail(id) {
           moreMenu([canWrite() ? { label: t('Comprobar ahora'), run: function () { testSkill(skill).catch(toastError); } } : null, canWrite() && skill.status === 'draft' ? { label: t('Contar cómo fue'), run: function () { outcomeForm(skill); } } : null, canApprove() && skill.status === 'approved' ? { label: t('Compartir en otro ámbito'), run: function () { promoteForm(skill); } } : null,
             canApprove() ? { label: t('Buscar datos sensibles'), run: function () { scanEntity('skill', skill.id).catch(toastError); } } : null, { label: t('Copiar el identificador'), run: function () { copy(skill.id); } }, canApprove() && skill.status === 'approved' ? 'line' : null, canApprove() && skill.status === 'approved' ? { label: t('Retirar la skill'), danger: true, run: function () { retireForm(skill); } } : null])))),
     skill.status === 'draft' ? notice(t('Es un borrador: los agentes no la usan hasta que alguien la apruebe.'), 'warn') : null,
-    skill.needs_refresh ? notice(t('Puede haberse quedado antigua. Úsala una vez y cuenta cómo fue, o edítala.'), 'warn') : null,
+    skill.needs_refresh ? notice((skill.freshness && skill.freshness.expired_fields && skill.freshness.expired_fields.length) ? t('Puede haberse quedado antigua ({fields}). Úsala una vez y cuenta cómo fue, o refresca solo lo caducado.', { fields: skill.freshness.expired_fields.map(treeFieldLabel).join(', ') }) : t('Puede haberse quedado antigua. Úsala una vez y cuenta cómo fue, o edítala.'), 'warn') : null,
     el('div', { class: 'prose' }, el('h3', { text: t('Cuándo usarla') }), el('p', null, inline(skill.trigger || '—')), listOf(t('Pasos'), skill.steps, 'ol'), listOf(t('Cómo saber que salió bien'), skill.checks, 'ul'), el('h3', { text: t('Por qué funciona') }), el('p', null, inline(skill.why || '—')), listOf(t('Qué evitar'), skill.anti_patterns, 'ul'), listOf(t('Referencias'), skill.references, 'ul')),
     block(t('Cómo ha ido'), outcomes.length ? [el('p', { class: 'quiet', text: t('{a} veces bien, {b} mal.', { a: fmtNumber(summary.positive_count), b: fmtNumber(summary.negative_count) }) }), rows(outcomes.slice(0, 20).map(function (item) { return row({ title: outcomeLabel(item.outcome), text: item.evidence, tone: ['helped', 'passed'].indexOf(item.outcome) !== -1 ? 'good' : 'bad', meta: [SOURCES[item.source] ? t(SOURCES[item.source]) : item.source, t('Versión {n}', { n: item.skill_version }), timeNode(item.created_at)] }); }))] : el('p', { class: 'quiet', text: t('Nadie ha contado todavía si le sirvió.') })),
     (fresh.blocks || []).length ? fold(t('Vigencia por partes'), table([t('Parte'), t('Comprobada'), { num: t('Edad') }, { num: t('Vida media') }, t('Estado')], fresh.blocks.map(function (part) {
       const needsRefresh = part.needs_refresh === true;
       const unverified = !needsRefresh && skill.status === 'draft' && !Number(summary.outcome_count || 0);
-      return [part.block, fmtDay(part.verified_at), fmtDays(part.days), fmtDays(part.half_life_days), status(needsRefresh ? t('Por refrescar') : unverified ? t('Sin verificar') : t('Al día'), needsRefresh ? 'hot' : unverified ? 'plain' : 'good')];
+      const state = part.state ? treeFieldState(part) : { label: needsRefresh ? t('Por refrescar') : unverified ? t('Sin verificar') : t('Al día'), tone: needsRefresh ? 'hot' : unverified ? 'plain' : 'good' };
+      return [part.block, fmtDay(part.verified_at), fmtDays(part.days), fmtDays(part.half_life_days), el('span', null, status(state.label, state.tone), el('small', { class: 'tree-reason', text: treeFieldReason(part) }))];
     }))) : null,
     versions.length ? fold(historyLabel(versions.length), versions.map(function (version) { return rawJson(t('Versión {n}', { n: version.version }) + ' · ' + fmtDate(version.created_at) + (version.reason ? ' · ' + version.reason : ''), version.snapshot); })) : null,
-    fold(t('Ficha técnica'), facts([[t('Identificador'), mono(skill.id)], [t('Nombre corto'), mono(skill.slug)], [t('Fuerza'), Number(skill.strength || 0).toFixed(2)], [t('Éxito ponderado'), summary.weighted_success === undefined || summary.weighted_success === null ? null : String(summary.weighted_success)], [t('Diversidad'), summary.diversity === undefined ? null : String(summary.diversity)], [t('Recencia'), summary.recency === undefined ? null : String(summary.recency)], [t('Autor'), mono(skill.author_id || '—')], [t('Aprobada por'), skill.approved_by ? mono(skill.approved_by) : null], [t('Aprobada el'), skill.approved_at ? fmtDate(skill.approved_at) : null], [t('Creada'), fmtDate(skill.created_at)], [t('Idioma'), skill.language]]))
+    fold(t('Ficha técnica'), facts([[t('Identificador'), mono(skill.id)], [t('Nombre corto'), mono(skill.slug)], [t('Fuerza'), Number(skill.strength || 0).toFixed(2)], [t('Éxito ponderado'), summary.weighted_success === undefined || summary.weighted_success === null ? null : String(summary.weighted_success)], [t('Diversidad'), summary.diversity === undefined ? null : String(summary.diversity)], [t('Consenso'), summary.consensus === undefined ? null : Number(summary.consensus).toFixed(2)], [t('Sesiones positivas'), summary.positive_sessions === undefined ? null : fmtNumber(summary.positive_sessions)], [t('Campos caducados'), (fresh.expired_fields || []).length ? fresh.expired_fields.map(treeFieldLabel).join(', ') : t('Ninguno')], [t('Recencia'), summary.recency === undefined ? null : String(summary.recency)], [t('Autor'), mono(skill.author_id || '—')], [t('Aprobada por'), skill.approved_by ? mono(skill.approved_by) : null], [t('Aprobada el'), skill.approved_at ? fmtDate(skill.approved_at) : null], [t('Creada'), fmtDate(skill.created_at)], [t('Idioma'), skill.language]]))
   ];
 }
 const SOURCES = { user_confirmed: msg('Lo confirma una persona'), agent_reported: msg('Lo cuenta un agente'), inferred: msg('Deducido'), ci: msg('Prueba automática') };
@@ -156,6 +157,141 @@ function retireForm(skill) {
     await afterChange();
     return true;
   } });
+}
+
+const TREE_FIELDS = { why: msg('Por qué'), trigger: msg('Cuándo'), steps: msg('Pasos'), checks: msg('Comprobaciones'), details: msg('Detalles') };
+const TREE_BANDS = { strong: msg('Fuerte'), medium: msg('Media'), weak: msg('Débil') };
+const TREE_FIELD_STATES = { fresh: msg('Al día'), aging: msg('Envejeciendo'), expired: msg('Caducado') };
+const TREE_ACTIONS = {
+  approve_draft: msg('Aprobar o promocionar el borrador'),
+  refresh_field: msg('Refrescar el campo {field}'),
+  report_outcome: msg('Usarla y registrar un resultado'),
+  review_retirement: msg('Revisar si retirarla'),
+  none: msg('Nada pendiente')
+};
+const TREE_RETIRE = {
+  deprecated_or_archived: msg('Está retirada o archivada'),
+  old_draft: msg('Borrador antiguo'),
+  unused: msg('Antigua y sin uso'),
+  persistent_needs_refresh: msg('Refresco caducado persistente'),
+  low_strength: msg('Fuerza baja con varios resultados')
+};
+function treeFieldLabel(field) { return TREE_FIELDS[field] ? t(TREE_FIELDS[field]) : String(field || '—'); }
+function treeActionLabel(action) {
+  if (!action) return t(TREE_ACTIONS.none);
+  if (action.action === 'refresh_field') return t(TREE_ACTIONS.refresh_field, { field: treeFieldLabel(action.field) });
+  return TREE_ACTIONS[action.action] ? t(TREE_ACTIONS[action.action]) : String(action.action);
+}
+function treeRetireLabel(code) { return TREE_RETIRE[code] ? t(TREE_RETIRE[code]) : String(code); }
+function treeFieldState(block) {
+  return { label: TREE_FIELD_STATES[block.state] ? t(TREE_FIELD_STATES[block.state]) : String(block.state || '—'), tone: block.state === 'expired' ? 'hot' : block.state === 'aging' ? 'plain' : 'good' };
+}
+function treeFieldReason(block) {
+  const f = Number(block.freshness || 0).toFixed(2);
+  const d = fmtDays(block.days);
+  const h = fmtDays(block.half_life_days);
+  if (block.state === 'expired') return t('Caducado: frescura {f} tras {d} (vida media {h})', { f: f, d: d, h: h });
+  if (block.state === 'aging') return t('Envejeciendo: frescura {f} tras {d} (vida media {h})', { f: f, d: d, h: h });
+  return t('Al día: frescura {f} (vida media {h})', { f: f, h: h });
+}
+function treeSkillNode(skill) {
+  const freshness = skill.freshness || {};
+  const usage = skill.usage || {};
+  const expired = skill.expired_fields || [];
+  const candidate = skill.review_candidate || {};
+  const band = TREE_BANDS[skill.band] ? t(TREE_BANDS[skill.band]) : String(skill.band || '—');
+  const node = row({
+    id: skill.id, href: hrefTo('skills', skill.id), title: skill.name, text: skill.summary || '',
+    tone: skill.status === 'draft' || skill.needs_refresh ? 'hot' : skill.status === 'approved' ? '' : 'faint',
+    meta: [
+      statusOf(skill.status),
+      t('Versión {n}', { n: skill.version }),
+      status(t('Fuerza {n} · {band}', { n: Number(skill.strength || 0).toFixed(2), band: band }), skill.band === 'strong' ? 'good' : skill.band === 'weak' ? 'hot' : 'plain'),
+      skill.needs_refresh ? status(t('Por refrescar'), 'hot') : status(t('Al día'), 'good'),
+      usage.outcome_count ? t('{n} usos · {a} agentes · {s} sesiones', { n: fmtNumber(usage.outcome_count), a: fmtNumber(usage.positive_actors), s: fmtNumber(usage.positive_sessions) }) : t('Sin usos todavía'),
+      candidate.eligible ? status(t('Candidata a retirada'), 'hot') : null
+    ]
+  });
+  const detail = el('div', { class: 'tree-detail' },
+    el('p', { class: 'tree-next' }, el('b', { text: t('Siguiente paso') }), ' ', treeActionLabel(skill.recommended_action)),
+    expired.length ? el('p', { class: 'quiet', text: t('Campos caducados: {fields}', { fields: expired.map(function (field) { return treeFieldLabel(field); }).join(', ') }) }) : null,
+    candidate.eligible ? el('p', { class: 'quiet', text: t('Motivos para revisar la retirada: {reasons}', { reasons: (candidate.reasons || []).map(function (reason) { return treeRetireLabel(reason.code); }).join(', ') }) }) : null,
+    (freshness.blocks || []).length ? fold(t('Vigencia por campos'), table([t('Campo'), t('Estado'), { num: t('Días') }, { num: t('Vida media') }], freshness.blocks.map(function (block) {
+      const state = treeFieldState(block);
+      return [treeFieldLabel(block.block), el('span', null, status(state.label, state.tone), el('small', { class: 'tree-reason', text: treeFieldReason(block) })), fmtDays(block.days), fmtDays(block.half_life_days)];
+    }))) : null
+  );
+  node.appendChild(detail);
+  return node;
+}
+function treeGroupMatches(group, needle, flag, scopeFilter, statusFilter) {
+  return {
+    project_id: group.project_id, project: group.project,
+    scopes: (group.scopes || []).map(function (scopeGroup) {
+      const skills = (scopeGroup.skills || []).filter(function (skill) {
+        if (needle) {
+          const haystack = [skill.name, skill.slug, skill.summary].filter(Boolean).join(' ').toLowerCase();
+          if (haystack.indexOf(needle) === -1) return false;
+        }
+        if (flag === 'refresh' && !skill.needs_refresh) return false;
+        if (flag === 'retired' && !(skill.review_candidate && skill.review_candidate.eligible)) return false;
+        if (scopeFilter && skill.scope !== scopeFilter) return false;
+        if (statusFilter && skill.status !== statusFilter) return false;
+        return true;
+      });
+      return { scope: scopeGroup.scope, skills: skills };
+    }).filter(function (scopeGroup) { return scopeGroup.skills.length > 0; })
+  };
+}
+async function viewSkillTree(route, seq) {
+  const query = (route.query.get('q') || '').trim();
+  const scope = route.query.get('scope') || '';
+  const statusFilter = route.query.get('status') || '';
+  const flag = route.query.get('flag') || '';
+  const search = input({ type: 'search', class: 'input search', value: query, placeholder: t('Buscar en el árbol de skills'), 'aria-label': t('Buscar en el árbol de skills') });
+  const tools = el('div', { class: 'list-tools' },
+    el('form', { role: 'search', on: { submit: function (ev) { ev.preventDefault(); setQuery({ q: search.value.trim() }); }, search: function () { if (!search.value && query) setQuery({ q: '' }); } } }, icon('search'), search),
+    select([['', t('Cualquier ámbito')]].concat(choices(SCOPES)), scope, function (value) { setQuery({ scope: value }); }, { 'aria-label': t('Ámbito') }),
+    select([['', t('Cualquier estado')], ['draft', t('Borradores')], ['approved', t('Aprobadas')], ['deprecated', t('Retiradas')], ['archived', t('Archivadas')]], statusFilter, function (value) { setQuery({ status: value }); }, { 'aria-label': t('Estado') }),
+    select([['', t('Todo')], ['refresh', t('Por refrescar')], ['retired', t('Candidatas a retirada')]], flag, function (value) { setQuery({ flag: value }); }, { 'aria-label': t('Filtro') })
+  );
+  const data = await api('/api/v1/skills/tree' + buildQuery(scoped({ scopes: scope, statuses: statusFilter })));
+  const criteria = data.criteria || {};
+  const totals = data.totals || {};
+  const needle = query.toLowerCase();
+  const groups = (data.groups || []).map(function (group) { return treeGroupMatches(group, needle, flag, scope, statusFilter); }).filter(function (group) { return group.scopes.length > 0; });
+  const shown = groups.reduce(function (sum, group) { return sum + group.scopes.reduce(function (inner, scopeGroup) { return inner + scopeGroup.skills.length; }, 0); }, 0);
+  const summary = el('div', { class: 'tree-summary' },
+    el('p', { class: 'quiet', text: t('Solo lectura: señala qué necesita atención. No aprueba, archiva ni borra nada por su cuenta.') }),
+    el('div', { class: 'meta' },
+      status(t('{n} skills', { n: fmtNumber(totals.skills) }), 'plain'),
+      status(t('{n} por refrescar', { n: fmtNumber(totals.needs_refresh) }), totals.needs_refresh ? 'hot' : 'plain'),
+      status(t('{n} campos caducados', { n: fmtNumber(totals.expired_fields) }), totals.expired_fields ? 'hot' : 'plain'),
+      status(t('{n} candidatas a retirada', { n: fmtNumber(totals.review_candidates) }), totals.review_candidates ? 'hot' : 'plain'),
+      query || flag || scope || statusFilter ? t('Mostrando {n}', { n: fmtNumber(shown) }) : null
+    )
+  );
+  const criteriaRows = [
+    t('Fuerza fuerte desde {n}', { n: String(criteria.bands ? criteria.bands.strong_min : 1.2) }),
+    t('Fuerza media desde {n}', { n: String(criteria.bands ? criteria.bands.medium_min : 0.7) }),
+    t('Borrador antiguo: {n} días o más', { n: String(criteria.retirement && criteria.retirement.old_draft ? criteria.retirement.old_draft.days : 30) }),
+    t('Aprobada sin uso: {n} días o más', { n: String(criteria.retirement && criteria.retirement.unused ? criteria.retirement.unused.days : 90) }),
+    t('Refresco persistente: frescura menor que {n}', { n: String(criteria.retirement && criteria.retirement.persistent_needs_refresh ? criteria.retirement.persistent_needs_refresh.below : 0.25) }),
+    t('Fuerza baja: menos de {n} con {m} resultados o más', { n: String(criteria.retirement && criteria.retirement.low_strength ? criteria.retirement.low_strength.below : 0.7), m: String(criteria.retirement && criteria.retirement.low_strength ? criteria.retirement.low_strength.min_outcomes : 3) }),
+    t('Retirada o archivada siempre es candidata a revisión')
+  ];
+  const body = groups.length ? el('div', { class: 'tree', role: 'list', 'aria-label': t('Árbol de skills') }, groups.map(function (group) {
+    const projectTitle = group.project || t('Sin proyecto');
+    const headingId = 'tree-p-' + (group.project_id || 'global');
+    return el('section', { class: 'tree-project', 'aria-labelledby': headingId }, el('h2', { id: headingId, text: projectTitle }),
+      el('div', { class: 'tree-scopes' }, group.scopes.map(function (scopeGroup) {
+        return el('section', { class: 'tree-scope' }, el('h3', null, scopeLabel(scopeGroup.scope), el('span', { class: 'count', text: fmtNumber(scopeGroup.skills.length) })),
+          el('div', { class: 'rows' }, scopeGroup.skills.map(treeSkillNode)));
+      })));
+  })) : blank(t('No hay skills que mostrar'), query || flag || scope || statusFilter ? t('Quita algún filtro para ver más.') : t('Cuando crees o importes skills, aquí verás su salud y qué conviene hacer con cada una.'));
+  paint(seq, [pageHead(), el('div', { class: 'reading tree-view' }, tools, summary,
+    fold(t('Criterios de salud y retirada'), el('ul', { class: 'plain' }, criteriaRows.map(function (line) { return el('li', { text: line }); }))),
+    body)]);
 }
 
 async function viewContexts(route, seq) {

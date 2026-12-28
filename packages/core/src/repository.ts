@@ -178,6 +178,8 @@ export interface MemoryRepository {
     options?: ObservationQueryOptions,
   ): ObservationRow[];
   countObservations(filter: ObservationFilter): number;
+  /** Approximate corpus size in UTF-8 bytes: title + 1 separator + content per matching row. */
+  sumObservationTextBytes(filter: ObservationFilter): number;
   searchFts(
     filter: ObservationFilter,
     ftsMatch: string,

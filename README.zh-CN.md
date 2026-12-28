@@ -14,8 +14,8 @@ self-hosted 记忆，通过 **MCP** 暴露：可验证的观察与已批准的 s
 - **两种记忆单元** — 观察（事实、决策、bug、交接）与 skills（带触发条件、
   步骤、检查与理由的流程）。Skills 以草稿开始，需要显式批准。
 - **面向任何智能体的 MCP** — stdio（`memorium mcp`）与 Streamable HTTP
-  （`/mcp`），使用官方 SDK。配置档：`core`（8 个工具）、`agent`（38）、
-  `admin`（64）。一条命令为 Claude Code、Codex、OpenCode、Cursor、
+  （`/mcp`），使用官方 SDK。配置档：`core`（8 个工具）、`agent`（44）、
+  `admin`（69）。一条命令为 Claude Code、Codex、OpenCode、Cursor、
   Gemini 与 Windsurf 完成 host 配置。
 - **本地面板** — `memorium dashboard` 提供自包含面板（今日、收件箱、记忆、
   Skills 与规则、系统），支持浅色/深色主题、西班牙语/英语、桌面与移动端，

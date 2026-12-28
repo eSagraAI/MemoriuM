@@ -8,6 +8,7 @@ import {
   ORIGINS,
   SCOPES,
   SEARCH_MODES,
+  SKILL_BLOCKS,
   SKILL_CANDIDATE_STATUSES,
   SKILL_OUTCOME_SOURCES,
   SKILL_OUTCOMES,
@@ -26,9 +27,13 @@ import {
   type SkillCandidatesInput,
   type SkillCreateInput,
   type SkillDeprecateInput,
+  type SkillExportMdOptions,
+  type SkillImportMdInput,
   type SkillOutcomeInput,
   type SkillPromoteInput,
+  type SkillRefreshInput,
   type SkillSearchInput,
+  type SkillTreeInput,
   type SkillUpdateInput,
   type TimelineInput,
   type UpdateObservationInput,
@@ -325,6 +330,14 @@ const importInput = z
   })
   .strict();
 
+const statsInput = z
+  .object({
+    days: z.number().int().min(1).max(365).optional(),
+    project: z.string().min(1).max(200).optional(),
+    all_projects: z.boolean().default(false),
+  })
+  .strict();
+
 const ledgerInput = z
   .object({
     limit: z.number().int().min(1).max(200).default(50),
@@ -333,6 +346,8 @@ const ledgerInput = z
     entity_id: z.string().min(1).max(200).optional(),
     skill_id: z.string().min(1).max(200).optional(),
     query_hash: z.string().min(1).max(128).optional(),
+    session_id: z.string().min(1).max(100).optional(),
+    actor_id: z.string().min(1).max(100).optional(),
   })
   .strict();
 
@@ -463,6 +478,52 @@ const skillDeprecateInput = z
   })
   .strict();
 
+const skillBlockSchema = z.enum(SKILL_BLOCKS);
+
+const skillTreeInput = z
+  .object({
+    project: z.string().min(1).max(200).optional(),
+    cwd: z.string().min(1).optional(),
+    all_projects: z.boolean().default(false),
+    scopes: scopesSchema.optional(),
+    statuses: skillStatusesSchema.optional(),
+  })
+  .strict();
+
+const skillRefreshInput = z
+  .object({
+    id: z.string().min(1).max(120),
+    blocks: z.array(skillBlockSchema).min(1).max(5).optional(),
+    trigger: nonEmpty('trigger', 4_000).optional(),
+    steps: skillItemsSchema('steps', 50).optional(),
+    checks: skillItemsSchema('checks', 50).optional(),
+    why: nonEmpty('why', 4_000).optional(),
+    anti_patterns: skillOptionalItemsSchema('anti_patterns', 50).optional(),
+    references: skillOptionalItemsSchema('references', 50).optional(),
+    reason: z.string().max(500).optional(),
+    expected_version: z.number().int().positive().optional(),
+    client_request_id: clientRequestIdSchema.optional(),
+  })
+  .strict();
+
+const skillExportMdInput = z
+  .object({
+    id: z.string().min(1).max(120),
+    include_private: z.boolean().default(false),
+  })
+  .strict();
+
+const skillImportMdInput = z
+  .object({
+    markdown: z.string().min(1).max(100_000),
+    project: z.string().min(1).max(200).optional(),
+    cwd: z.string().min(1).optional(),
+    scope: scopeSchema.optional(),
+    on_conflict: z.enum(['error', 'skip']).default('error'),
+    client_request_id: clientRequestIdSchema.optional(),
+  })
+  .strict();
+
 const stringListSchema = (field: string, maxItems = 100, maxItem = 4_000) =>
   z.array(nonEmpty(field, maxItem)).max(maxItems);
 
@@ -499,6 +560,18 @@ const decisionEvaluateInput = z
     project: z.string().min(1).max(200).optional(),
     cwd: z.string().min(1).optional(),
     session_id: z.string().min(1).max(100).optional(),
+  })
+  .strict();
+
+const decisionForInput = z
+  .object({
+    situation: nonEmpty('situation', 4_000),
+    project: z.string().min(1).max(200).optional(),
+    all_projects: z.boolean().default(false),
+    cwd: z.string().min(1).optional(),
+    budget_bytes: z.number().int().min(256).max(16_384).default(4_096),
+    include_superseded: z.boolean().default(false),
+    limit: z.number().int().min(1).max(20).default(5),
   })
   .strict();
 
@@ -886,9 +959,16 @@ export const TOOLS: readonly ToolDefinition[] = [
   defineTool({
     name: 'memory_stats',
     description:
-      'Operational statistics: schema version, table counts, session active/ended/finalized counts and ledger totals by event type. Measured counts only, no content.',
-    inputSchema: emptyInput,
-    handler: (_args, ctx) => ctx.service.stats(),
+      'Operational statistics plus the local value receipt: schema/table counts, ledger totals, estimated token savings versus a reference corpus dump, search/assist hit rates, no_match rate, usage/outcomes per skill and actor, and per-skill capture break-even estimates. Includes sample size and formulas; team aggregates are suppressed with few active actors while your own trace stays visible. Counts only, never content.',
+    inputSchema: statsInput,
+    handler: (args, ctx) => {
+      const receipt = ctx.service.valueReceipt({
+        ...(args.days !== undefined ? { days: args.days } : {}),
+        ...(args.project !== undefined ? { project: args.project } : {}),
+        allProjects: args.all_projects,
+      });
+      return { ...ctx.service.stats(), value_receipt: receipt };
+    },
   }),
   defineTool({
     name: 'memory_doctor',
@@ -955,7 +1035,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   defineTool({
     name: 'memory_ledger',
     description:
-      'Admin: read the append-only ledger (newest first) with optional filters (event_type, entity_type, entity_id, skill_id, query_hash). Contains IDs, hashes and bounded metadata, never content; explains why a skill appeared (skill_load) or not (no_match).',
+      'Read the append-only ledger (newest first) with optional filters (event_type, entity_type, entity_id, skill_id, query_hash, session_id, actor_id). Admin sees all workspace events; in the agent profile it only returns the authenticated actor own trace (skills loaded, outcomes, no_match), excluding administrative/security events and private-scope entities. Contains IDs, hashes and redacted metadata, never content.',
     inputSchema: ledgerInput,
     handler: (args, ctx) =>
       ctx.service.ledger({
@@ -965,6 +1045,8 @@ export const TOOLS: readonly ToolDefinition[] = [
         ...(args.entity_id !== undefined ? { entityId: args.entity_id } : {}),
         ...(args.skill_id !== undefined ? { skillId: args.skill_id } : {}),
         ...(args.query_hash !== undefined ? { queryHash: args.query_hash } : {}),
+        ...(args.session_id !== undefined ? { sessionId: args.session_id } : {}),
+        ...(args.actor_id !== undefined ? { actorId: args.actor_id } : {}),
       }),
   }),
   defineTool({
@@ -1118,6 +1200,68 @@ export const TOOLS: readonly ToolDefinition[] = [
       if (args.reason !== undefined) input.reason = args.reason;
       if (args.client_request_id !== undefined) input.clientRequestId = args.client_request_id;
       return ctx.service.skillDeprecate(args.id, input);
+    },
+  }),
+  defineTool({
+    name: 'skill_tree',
+    description:
+      'Read-only skill tree grouped by project and scope with life health per skill: strength/band, freshness state, expired fields with reasons, outcome usage (distinct actors/sessions), explicit retirement review candidates (never auto-archived/deleted) and recommended next action. Respects scopes, projects and private policy.',
+    inputSchema: skillTreeInput,
+    handler: (args, ctx) => {
+      const input: SkillTreeInput = {
+        allProjects: args.all_projects,
+      };
+      if (args.project !== undefined) input.project = args.project;
+      if (args.cwd !== undefined) input.cwd = args.cwd;
+      if (args.scopes !== undefined) input.scopes = args.scopes;
+      if (args.statuses !== undefined) input.statuses = args.statuses;
+      return ctx.service.skillTree(input);
+    },
+  }),
+  defineTool({
+    name: 'skill_refresh',
+    description:
+      'Guided partial refresh of a skill: refreshes only the indicated or expired blocks/fields (why, trigger, steps, checks, details), creates a new version and resets approved skills to draft. Content for other blocks is preserved with its freshness. Never deletes; a fresh skill with no blocks requires explicit blocks.',
+    inputSchema: skillRefreshInput,
+    handler: (args, ctx) => {
+      const input: Omit<SkillRefreshInput, 'id'> = {};
+      if (args.blocks !== undefined) input.blocks = args.blocks;
+      if (args.trigger !== undefined) input.trigger = args.trigger;
+      if (args.steps !== undefined) input.steps = args.steps;
+      if (args.checks !== undefined) input.checks = args.checks;
+      if (args.why !== undefined) input.why = args.why;
+      if (args.anti_patterns !== undefined) input.antiPatterns = args.anti_patterns;
+      if (args.references !== undefined) input.references = args.references;
+      if (args.reason !== undefined) input.reason = args.reason;
+      if (args.expected_version !== undefined) input.expectedVersion = args.expected_version;
+      if (args.client_request_id !== undefined) input.clientRequestId = args.client_request_id;
+      return ctx.service.skillRefresh(args.id, input);
+    },
+  }),
+  defineTool({
+    name: 'skill_export_md',
+    description:
+      'Export one permitted skill as portable SKILL.md (YAML frontmatter name/description plus slug/tags/language extensions and Markdown sections for trigger, steps, checks, why, anti-patterns and references). Secrets and <private> are redacted first. Private skills require include_private=true explicitly.',
+    inputSchema: skillExportMdInput,
+    handler: (args, ctx) => {
+      const input: SkillExportMdOptions = { includePrivate: args.include_private };
+      return ctx.service.skillExportMd(args.id, input);
+    },
+  }),
+  defineTool({
+    name: 'skill_import_md',
+    description:
+      'Import a portable SKILL.md as a draft skill through the standard human gate (never auto-approved/published). Validates frontmatter and sections, redacts secrets, preserves trigger/steps/checks/why/anti-patterns/tags/language. Duplicate slug: same content is idempotent; different content returns revision_conflict unless on_conflict=skip.',
+    inputSchema: skillImportMdInput,
+    handler: (args, ctx) => {
+      const input: SkillImportMdInput = {
+        onConflict: args.on_conflict,
+      };
+      if (args.project !== undefined) input.project = args.project;
+      if (args.cwd !== undefined) input.cwd = args.cwd;
+      if (args.scope !== undefined) input.scope = args.scope;
+      if (args.client_request_id !== undefined) input.clientRequestId = args.client_request_id;
+      return ctx.service.skillImportMd(args.markdown, input);
     },
   }),
   defineTool({
@@ -1471,6 +1615,22 @@ export const TOOLS: readonly ToolDefinition[] = [
         ...(args.project !== undefined ? { project: args.project } : {}),
         ...(args.cwd !== undefined ? { cwd: args.cwd } : {}),
         ...(args.session_id !== undefined ? { sessionId: args.session_id } : {}),
+      }),
+  }),
+  defineTool({
+    name: 'memory_decision_for',
+    description:
+      'Decision router: search approved non-private observations with type=decision that fit a natural-language situation, returning the current decision with source citation (id, title, revision, updated_at), applicability/applies-when, alternatives/discarded when stored, and supersession links. Superseded decisions are excluded as current; pass include_superseded=true to receive them marked current=false. Byte-budgeted and cleanly truncated.',
+    inputSchema: decisionForInput,
+    handler: (args, ctx) =>
+      ctx.service.decisionFor({
+        situation: args.situation,
+        ...(args.project !== undefined ? { project: args.project } : {}),
+        allProjects: args.all_projects,
+        ...(args.cwd !== undefined ? { cwd: args.cwd } : {}),
+        budgetBytes: args.budget_bytes,
+        includeSuperseded: args.include_superseded,
+        limit: args.limit,
       }),
   }),
   defineTool({

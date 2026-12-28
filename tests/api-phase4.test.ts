@@ -696,7 +696,7 @@ describe('Fase 4 — servidor Fastify, auth/RBAC, privacidad, sync policy y MCP 
     const owner = await open(tokens.owner!.token);
     try {
       const tools = (await owner.client.listTools()).tools.map((tool) => tool.name);
-      expect(tools).toHaveLength(64);
+      expect(tools).toHaveLength(69);
       expect(tools).toContain('approval_list');
       expect(tools).toContain('team_metrics');
       const health = await owner.client.callTool({ name: 'memory_health', arguments: {} });
@@ -739,8 +739,10 @@ describe('Fase 4 — servidor Fastify, auth/RBAC, privacidad, sync policy y MCP 
     const member = await open(tokens.member!.token);
     try {
       const tools = (await member.client.listTools()).tools.map((tool) => tool.name);
-      expect(tools).toHaveLength(38);
+      expect(tools).toHaveLength(44);
       expect(tools).not.toContain('approval_decide');
+      expect(tools).toContain('memory_ledger');
+      expect(tools).toContain('memory_decision_for');
       const save = await member.client.callTool({
         name: 'memory_save',
         arguments: { title: 'MCP member', content: 'contenido member', project: 'mcp-demo', scope: 'project' },

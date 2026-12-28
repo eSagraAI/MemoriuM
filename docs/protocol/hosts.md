@@ -20,7 +20,7 @@
 }
 ```
 
-- El perfil se deriva del rol del token (owner/approver/metrics → admin; member/reader → agent) o de `scopes.profile`; `scopes.tools`/`scopes.projects` restringen las llamadas. `core` 8, `agent` 38 y `admin` 64 tools.
+- El perfil se deriva del rol del token (owner/approver/metrics → admin; member/reader → agent) o de `scopes.profile`; `scopes.tools`/`scopes.projects` restringen las llamadas. `core` 8, `agent` 44 y `admin` 69 tools.
 - Instrucciones (`instructions`), recursos (`memorium://protocol/agent`, `memorium://automation/policy`, `memorium://automation/inbox`) y prompts (`memorium_work_triage`, `memorium_work_item`) están disponibles en clientes MCP que los soporten; las work tools (`work_*`) y la política por workspace se detallan en [automation.md](../automation.md). Los hooks `session-start` inyectan resumen de bandeja y ejecutan una pasada determinista local.
 - Sesiones stateful con `mcp-session-id` ligadas a workspace+actor; reutilizar una sesión con otra identidad devuelve `403`. Sin token/token revocado → `401`.
 - Detalles de TLS, bootstrap, tokens, RBAC y operación en [docs/selfhost.md](../selfhost.md).

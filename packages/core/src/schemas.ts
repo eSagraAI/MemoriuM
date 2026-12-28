@@ -7,6 +7,7 @@ import {
   ORIGINS,
   SCOPES,
   SEARCH_MODES,
+  SKILL_BLOCKS,
   SKILL_CANDIDATE_STATUSES,
   SKILL_OUTCOME_SOURCES,
   SKILL_OUTCOMES,
@@ -261,14 +262,27 @@ export const LedgerInputSchema = z
     entityId: z.string().min(1).max(200).optional(),
     skillId: z.string().min(1).max(200).optional(),
     queryHash: z.string().min(1).max(128).optional(),
+    sessionId: z.string().min(1).max(100).optional(),
+    actorId: z.string().min(1).max(100).optional(),
   })
   .strict();
 export type LedgerInput = z.input<typeof LedgerInputSchema>;
+
+export const ValueReceiptInputSchema = z
+  .object({
+    days: z.number().int().min(1).max(365).default(30),
+    project: z.string().min(1).max(200).optional(),
+    allProjects: z.boolean().default(false),
+    cwd: z.string().min(1).optional(),
+  })
+  .strict();
+export type ValueReceiptInput = z.input<typeof ValueReceiptInputSchema>;
 
 export const SkillStatusSchema = z.enum(SKILL_STATUSES);
 export const SkillOutcomeSchema = z.enum(SKILL_OUTCOMES);
 export const SkillOutcomeSourceSchema = z.enum(SKILL_OUTCOME_SOURCES);
 export const GoalOutcomeSchema = z.enum(GOAL_OUTCOMES);
+export const SkillBlockSchema = z.enum(SKILL_BLOCKS);
 
 const skillSlugSchema = z
   .string()
@@ -322,12 +336,59 @@ export const SkillUpdateInputSchema = z
     antiPatterns: skillOptionalItemsSchema('Anti-patterns', 50).optional(),
     references: skillOptionalItemsSchema('References', 50, 1_000).optional(),
     tags: z.array(TagSchema).max(200).optional(),
+    blocks: z.array(SkillBlockSchema).min(1).max(5).optional(),
     reason: z.string().max(500).optional(),
     expectedVersion: z.number().int().positive().optional(),
     clientRequestId: ClientRequestIdSchema.optional(),
   })
   .strict();
 export type SkillUpdateInput = z.input<typeof SkillUpdateInputSchema>;
+
+export const SkillRefreshInputSchema = z
+  .object({
+    id: z.string().min(1).max(120),
+    blocks: z.array(SkillBlockSchema).min(1).max(5).optional(),
+    trigger: nonEmptyString('Trigger', 4_000).optional(),
+    steps: skillItemsSchema('Steps', 50).optional(),
+    checks: skillItemsSchema('Checks', 50).optional(),
+    why: nonEmptyString('Why', 4_000).optional(),
+    antiPatterns: skillOptionalItemsSchema('Anti-patterns', 50).optional(),
+    references: skillOptionalItemsSchema('References', 50, 1_000).optional(),
+    reason: z.string().max(500).optional(),
+    expectedVersion: z.number().int().positive().optional(),
+    clientRequestId: ClientRequestIdSchema.optional(),
+  })
+  .strict();
+export type SkillRefreshInput = z.input<typeof SkillRefreshInputSchema>;
+
+export const SkillTreeInputSchema = z
+  .object({
+    project: z.string().min(1).max(200).optional(),
+    cwd: z.string().min(1).optional(),
+    allProjects: z.boolean().default(false),
+    scopes: z.array(ScopeSchema).min(1).max(4).optional(),
+    statuses: z.array(SkillStatusSchema).min(1).max(4).optional(),
+  })
+  .strict();
+export type SkillTreeInput = z.input<typeof SkillTreeInputSchema>;
+
+export const SkillExportMdOptionsSchema = z
+  .object({
+    includePrivate: z.boolean().default(false),
+  })
+  .strict();
+export type SkillExportMdOptions = z.input<typeof SkillExportMdOptionsSchema>;
+
+export const SkillImportMdInputSchema = z
+  .object({
+    project: z.string().min(1).max(200).optional(),
+    cwd: z.string().min(1).optional(),
+    scope: ScopeSchema.default('project'),
+    onConflict: z.enum(['error', 'skip']).default('error'),
+    clientRequestId: ClientRequestIdSchema.optional(),
+  })
+  .strict();
+export type SkillImportMdInput = z.input<typeof SkillImportMdInputSchema>;
 
 export const SkillGetOptionsSchema = z
   .object({
@@ -660,6 +721,19 @@ export const DecisionEvaluateInputSchema = z
   })
   .strict();
 export type DecisionEvaluateInput = z.input<typeof DecisionEvaluateInputSchema>;
+
+export const DecisionForInputSchema = z
+  .object({
+    situation: nonEmptyString('situation', 4_000),
+    project: z.string().min(1).max(200).optional(),
+    allProjects: z.boolean().default(false),
+    cwd: z.string().min(1).optional(),
+    budgetBytes: z.number().int().min(256).max(16_384).default(4_096),
+    includeSuperseded: z.boolean().default(false),
+    limit: z.number().int().min(1).max(20).default(5),
+  })
+  .strict();
+export type DecisionForInput = z.input<typeof DecisionForInputSchema>;
 
 export const DecisionJournalInputSchema = z
   .object({
