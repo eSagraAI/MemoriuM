@@ -46,10 +46,10 @@ describe('CLI language resolution', () => {
     expect(resolveCliLang([], {}, 'ja-JP').lang).toBe('en');
   });
 
-  it('marks invalid --lang values without losing deterministic fallback language', () => {
-    const resolution = resolveCliLang(['--lang', 'fr', '--help'], { MEMORIUM_LANG: 'es' }, 'en-US');
+  it('marks invalid --lang values and reports them in English', () => {
+    const resolution = resolveCliLang(['--lang', 'fr', '--help'], { MEMORIUM_LANG: 'es' }, 'es-ES');
     expect(resolution.invalidFlag).toBe('fr');
-    expect(resolution.lang).toBe('es');
+    expect(resolution.lang).toBe('en');
     expect(resolution.args).toEqual(['--help']);
   });
 

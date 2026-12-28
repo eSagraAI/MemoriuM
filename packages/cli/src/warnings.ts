@@ -1,6 +1,11 @@
 /**
  * Suppresses only Node's ExperimentalWarning emitted when loading `node:sqlite`.
  * Every other warning (including other ExperimentalWarning instances) is forwarded untouched.
+ *
+ * `process.on('warning')` cannot suppress Node's default warning printout, so the CLI wraps
+ * `emitWarning` once, before dynamically importing the module graph that loads `node:sqlite`.
+ * The wrapper is narrowly scoped to the SQLite ExperimentalWarning and forwards every other
+ * call with its original arguments.
  */
 export function isSqliteExperimentalWarning(warning: unknown, args: readonly unknown[]): boolean {
   const message =

@@ -11,6 +11,7 @@ export default tseslint.config(
       'exports/**',
       'backups/**',
       'release-out/**',
+      'web/**',
     ],
   },
   ...tseslint.configs.recommended,

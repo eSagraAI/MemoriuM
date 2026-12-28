@@ -69,10 +69,12 @@ export function resolveCliLang(
     }
     args.push(arg);
   }
-  const lang = flagLang ?? envLang(env) ?? systemLang(env, intlLocale);
-  return invalidFlag !== undefined
-    ? { lang, args, invalidFlag }
-    : { lang, args };
+  // An invalid explicit --lang always reports the error in the base language (English).
+  const lang =
+    invalidFlag !== undefined
+      ? 'en'
+      : (flagLang ?? envLang(env) ?? systemLang(env, intlLocale));
+  return invalidFlag !== undefined ? { lang, args, invalidFlag } : { lang, args };
 }
 
 let activeLang: CliLang = 'en';

@@ -128,6 +128,14 @@ describe('CLI i18n EN/ES', () => {
     expect(invalid.stderr).toContain('error [invalid_argument]');
     expect(invalid.stderr).toContain('fr');
 
+    const invalidSpanishLocale = runCli(['--help', '--lang', 'fr'], {
+      env: { LANG: 'es_ES.UTF-8' },
+    });
+    expect(invalidSpanishLocale.status).toBe(1);
+    expect(invalidSpanishLocale.stderr).toContain('error [invalid_argument]');
+    expect(invalidSpanishLocale.stderr).toContain('Unsupported --lang value "fr"');
+    expect(invalidSpanishLocale.stderr).not.toContain('Valor de --lang no soportado');
+
     const invalidJson = runCli(['--help', '--lang', 'fr', '--json'], { env: { LANG: 'en_US.UTF-8' } });
     expect(invalidJson.status).toBe(1);
     expect((JSON.parse(invalidJson.stderr) as { error: { code: string } }).error.code).toBe(
