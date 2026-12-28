@@ -31,7 +31,7 @@ function runCli(
   const result = spawnSync(process.execPath, [CLI_PATH, ...args], {
     input: options.input,
     encoding: 'utf8',
-    env: { ...process.env, ...(options.env ?? {}) },
+    env: { ...process.env, MEMORIUM_LANG: 'es', ...(options.env ?? {}) },
     cwd: options.cwd ?? process.cwd(),
     timeout: 20_000,
   });

@@ -90,7 +90,7 @@ describe('CLI Fase 3 — skills, ledger y settings sin MCP', () => {
         '--data-dir',
         dataDir,
       ],
-      { cwd: projectDir, encoding: 'utf8' },
+      { cwd: projectDir, encoding: 'utf8', env: { ...process.env, MEMORIUM_LANG: 'es' } },
     );
     expect(humanCreate.status).toBe(0);
     expect(humanCreate.stdout).toContain('borrador');

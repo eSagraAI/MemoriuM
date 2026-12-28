@@ -108,7 +108,7 @@ async function waitPortClosed(url: string): Promise<void> {
 function runCli(args: string[], timeoutMs = 25_000): { status: number | null; stdout: string; stderr: string } {
   const res = spawnSync(process.execPath, [CLI_PATH, ...args], {
     encoding: 'utf8',
-    env: { ...process.env },
+    env: { ...process.env, MEMORIUM_LANG: 'es' },
     timeout: timeoutMs,
   });
   return { status: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '' };
