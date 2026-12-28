@@ -68,6 +68,8 @@ import {
   type PromptInjectionScan,
 } from './security.js';
 import { parseContextTemplate, parseSkillPack } from './skill-pack.js';
+import { parseSkillMarkdown, serializeSkillMarkdown } from './skill-markdown.js';
+import { buildSkillTree, buildSkillTreeItem, type SkillTreeResult } from './skill-tree.js';
 import {
   computeExportChecksum,
   EXPORT_FORMAT,
@@ -141,11 +143,15 @@ import {
   SkillCandidatesInputSchema,
   SkillCreateInputSchema,
   SkillDeprecateInputSchema,
+  SkillExportMdOptionsSchema,
   SkillGetOptionsSchema,
+  SkillImportMdInputSchema,
   SkillOutcomeInputSchema,
   SkillPromoteInputSchema,
+  SkillRefreshInputSchema,
   SkillSearchInputSchema,
   SkillTestInputSchema,
+  SkillTreeInputSchema,
   SkillUpdateInputSchema,
   TimelineInputSchema,
   UpdateObservationInputSchema,
@@ -215,11 +221,15 @@ import {
   type SkillCandidatesInput,
   type SkillCreateInput,
   type SkillDeprecateInput,
+  type SkillExportMdOptions,
   type SkillGetOptions,
+  type SkillImportMdInput,
   type SkillOutcomeInput,
   type SkillPromoteInput,
+  type SkillRefreshInput,
   type SkillSearchInput,
   type SkillTestInput,
+  type SkillTreeInput,
   type SkillUpdateInput,
   type TimelineInput,
   type UpdateObservationInput,
@@ -262,6 +272,7 @@ import {
   type SkillTestResult,
 } from './skills.js';
 import { MS_PER_DAY, parseIsoTimestamp } from './time.js';
+import { SKILL_BLOCKS, SKILL_STATUSES } from './types.js';
 import type {
   ActorRow,
   DecisionJournalRow,
@@ -290,6 +301,7 @@ import type {
   SkillOutcomeSource,
   SkillRow,
   SkillStatus,
+  SkillBlockName,
   VaultIndexEntryRow,
   WorkspaceRow,
 } from './types.js';
@@ -730,6 +742,33 @@ export interface SkillUpdateResult {
   version_created: number;
   status_reset_to_draft: boolean;
   redaction: RedactionReport;
+  /** Bloques/campos cuya marca de verificación se ha refrescado en esta versión. */
+  refreshed_blocks: SkillBlockName[];
+}
+
+export interface SkillRefreshResult extends SkillUpdateResult {
+  refreshed_fields: SkillBlockName[];
+}
+
+export interface SkillExportMdResult {
+  skill_id: string;
+  slug: string;
+  filename: string;
+  format: 'skill-md-v1';
+  content: string;
+  redaction: RedactionReport;
+  scope: Scope;
+  status: SkillStatus;
+  version: number;
+  generated_at: string;
+}
+
+export interface SkillImportMdResult {
+  outcome: 'created' | 'skipped';
+  skill: SkillView;
+  conflict: { slug: string; existing_id: string } | null;
+  redaction: RedactionReport;
+  next_actions: string[];
 }
 
 export interface SkillGetResult {
@@ -2831,6 +2870,7 @@ export class MemoryService {
       parts.push('listado de skills aprobadas sin consulta');
     }
     parts.push(`${input.outcome.positive_actors} actores distintos con outcome positivo`);
+    parts.push(`consenso ${input.outcome.consensus.toFixed(2)} (${input.outcome.positive_sessions} sesiones)`);
     parts.push(`éxito bayesiano ${input.outcome.posterior.toFixed(2)}`);
     parts.push(`recencia ${input.outcome.recency.toFixed(2)}`);
     parts.push(`frescura min ${input.freshness.min_fresh.toFixed(2)} (bloque ${input.freshness.oldest_block})`);
@@ -3279,177 +3319,257 @@ export class MemoryService {
 
   skillUpdate(id: string, input: SkillUpdateInput): SkillUpdateResult {
     const parsed = parseWithSchema(SkillUpdateInputSchema, input, 'skill update input');
-    return this.withIdempotency('skill_update', parsed.clientRequestId, () => {
-      const settings = this.settings;
-      const now = this.nowIso();
-      if (this.strictPrivacy) {
-        const scan = scanPrivacyText([
-          ...(parsed.name !== undefined ? [{ field: 'name', value: parsed.name }] : []),
-          ...(parsed.summary !== undefined ? [{ field: 'summary', value: parsed.summary }] : []),
-          ...(parsed.trigger !== undefined ? [{ field: 'trigger', value: parsed.trigger }] : []),
-          ...(parsed.steps !== undefined ? [{ field: 'steps', value: parsed.steps.join('\n') }] : []),
-          ...(parsed.checks !== undefined ? [{ field: 'checks', value: parsed.checks.join('\n') }] : []),
-          ...(parsed.why !== undefined ? [{ field: 'why', value: parsed.why }] : []),
-          ...(parsed.antiPatterns !== undefined ? [{ field: 'anti_patterns', value: parsed.antiPatterns.join('\n') }] : []),
-          ...(parsed.references !== undefined ? [{ field: 'references', value: parsed.references.join('\n') }] : []),
-        ]);
-        if (scan.blocked) {
-          throw privacyBlockedError(
-            scan,
-            'Remove or redact detected secrets/private blocks before updating the skill.',
-          );
-        }
+    return this.withIdempotency('skill_update', parsed.clientRequestId, () =>
+      this.applySkillMutation(id, parsed, 'skill_update'),
+    );
+  }
+
+  /**
+   * Refresco guiado de campos/bloques concretos: crea una nueva versión, refresca
+   * solo las marcas de los bloques indicados o caducados y preserva la frescura
+   * del resto. Nunca oculta ni borra la skill.
+   */
+  skillRefresh(id: string, input: Omit<SkillRefreshInput, 'id'> = {}): SkillRefreshResult {
+    const parsed = parseWithSchema(SkillRefreshInputSchema, { ...input, id }, 'skill refresh input');
+    return this.withIdempotency('skill_refresh', parsed.clientRequestId, () => {
+      const result = this.applySkillMutation(parsed.id, parsed, 'skill_refresh');
+      return { ...result, refreshed_fields: [...result.refreshed_blocks] };
+    });
+  }
+
+  private applySkillMutation(
+    id: string,
+    parsed: {
+      name?: string;
+      summary?: string;
+      trigger?: string;
+      steps?: string[];
+      checks?: string[];
+      why?: string;
+      antiPatterns?: string[];
+      references?: string[];
+      tags?: string[];
+      blocks?: SkillBlockName[];
+      reason?: string;
+      expectedVersion?: number;
+    },
+    mode: 'skill_update' | 'skill_refresh',
+  ): SkillUpdateResult {
+    const settings = this.settings;
+    const now = this.nowIso();
+    if (this.strictPrivacy) {
+      const scan = scanPrivacyText([
+        ...(parsed.name !== undefined ? [{ field: 'name', value: parsed.name }] : []),
+        ...(parsed.summary !== undefined ? [{ field: 'summary', value: parsed.summary }] : []),
+        ...(parsed.trigger !== undefined ? [{ field: 'trigger', value: parsed.trigger }] : []),
+        ...(parsed.steps !== undefined ? [{ field: 'steps', value: parsed.steps.join('\n') }] : []),
+        ...(parsed.checks !== undefined ? [{ field: 'checks', value: parsed.checks.join('\n') }] : []),
+        ...(parsed.why !== undefined ? [{ field: 'why', value: parsed.why }] : []),
+        ...(parsed.antiPatterns !== undefined ? [{ field: 'anti_patterns', value: parsed.antiPatterns.join('\n') }] : []),
+        ...(parsed.references !== undefined ? [{ field: 'references', value: parsed.references.join('\n') }] : []),
+      ]);
+      if (scan.blocked) {
+        throw privacyBlockedError(
+          scan,
+          'Remove or redact detected secrets/private blocks before updating the skill.',
+        );
       }
-      const row = this.findSkillForRead(id);
-      if (row.status === 'deprecated' || row.status === 'archived') {
+    }
+    const row = this.findSkillForRead(id);
+    if (row.status === 'deprecated' || row.status === 'archived') {
+      throw new MemoriumError(
+        'invalid_argument',
+        'Deprecated or archived skills cannot be edited.',
+        'Create a new skill draft instead; history is preserved.',
+        { status: row.status },
+      );
+    }
+    if (row.status === 'approved' && row.author_id !== this.actor.id) {
+      throw new MemoriumError(
+        'forbidden',
+        'Only the author can edit an approved skill in local mode.',
+        'Create a new skill draft or use an admin actor.',
+      );
+    }
+    if (parsed.expectedVersion !== undefined && parsed.expectedVersion !== row.version) {
+      throw new MemoriumError(
+        'revision_conflict',
+        'Skill version does not match expectedVersion.',
+        'Read the skill again with skill_get and retry with the current version.',
+        { expected: parsed.expectedVersion, current: row.version },
+      );
+    }
+    const oldArrays = parseSkillArrays(row);
+    const explicitBlocks = parsed.blocks ?? [];
+    const contentBlocks: SkillBlockName[] = [];
+    if (parsed.trigger !== undefined) contentBlocks.push('trigger');
+    if (parsed.steps !== undefined) contentBlocks.push('steps');
+    if (parsed.checks !== undefined) contentBlocks.push('checks');
+    if (parsed.why !== undefined) contentBlocks.push('why');
+    if (parsed.antiPatterns !== undefined || parsed.references !== undefined) contentBlocks.push('details');
+    const metadataFields =
+      parsed.name !== undefined ||
+      parsed.summary !== undefined ||
+      parsed.tags !== undefined;
+    const anyField = metadataFields || contentBlocks.length > 0;
+    if (mode === 'skill_update' && !anyField && explicitBlocks.length === 0) {
+      throw new MemoriumError(
+        'invalid_argument',
+        'No skill fields to update.',
+        'Provide at least one of name, summary, trigger, steps, checks, why, anti_patterns, references or tags.',
+      );
+    }
+    const currentFreshness = computeSkillFreshness(
+      parseFreshnessJson(row.freshness_json),
+      row.created_at,
+      now,
+      settings,
+    );
+    let baseRefreshBlocks: SkillBlockName[] = [];
+    if (mode === 'skill_refresh') {
+      if (explicitBlocks.length > 0) {
+        baseRefreshBlocks = [...explicitBlocks];
+      } else if (contentBlocks.length > 0) {
+        baseRefreshBlocks = [...contentBlocks];
+      } else if (currentFreshness.expired_fields.length > 0) {
+        baseRefreshBlocks = [...currentFreshness.expired_fields];
+      } else if (currentFreshness.stale_reported) {
+        baseRefreshBlocks = [...SKILL_BLOCKS];
+      } else {
         throw new MemoriumError(
           'invalid_argument',
-          'Deprecated or archived skills cannot be edited.',
-          'Create a new skill draft instead; history is preserved.',
-          { status: row.status },
+          'Skill has no expired fields to refresh.',
+          'Pass blocks explicitly (why, trigger, steps, checks, details) or update a block with new content.',
+          {
+            expired_fields: currentFreshness.expired_fields,
+            oldest_block: currentFreshness.oldest_block,
+            min_fresh: currentFreshness.min_fresh,
+          },
         );
       }
-      if (row.status === 'approved' && row.author_id !== this.actor.id) {
-        throw new MemoriumError(
-          'forbidden',
-          'Only the author can edit an approved skill in local mode.',
-          'Create a new skill draft or use an admin actor.',
-        );
-      }
-      if (parsed.expectedVersion !== undefined && parsed.expectedVersion !== row.version) {
-        throw new MemoriumError(
-          'revision_conflict',
-          'Skill version does not match expectedVersion.',
-          'Read the skill again with skill_get and retry with the current version.',
-          { expected: parsed.expectedVersion, current: row.version },
-        );
-      }
-      const oldArrays = parseSkillArrays(row);
-      const anyField =
-        parsed.name !== undefined ||
-        parsed.summary !== undefined ||
-        parsed.trigger !== undefined ||
-        parsed.steps !== undefined ||
-        parsed.checks !== undefined ||
-        parsed.why !== undefined ||
-        parsed.antiPatterns !== undefined ||
-        parsed.references !== undefined ||
-        parsed.tags !== undefined;
-      if (!anyField) {
-        throw new MemoriumError(
-          'invalid_argument',
-          'No skill fields to update.',
-          'Provide at least one of name, summary, trigger, steps, checks, why, anti_patterns, references or tags.',
-        );
-      }
-      const tags = parsed.tags !== undefined ? this.validateTags(parsed.tags, settings) : oldArrays.tags;
-      const clean = redactSkillBlocks({
-        name: parsed.name ?? row.name,
-        summary: parsed.summary ?? row.summary,
-        trigger: parsed.trigger ?? row.trigger_text,
-        steps: parsed.steps ?? oldArrays.steps,
-        checks: parsed.checks ?? oldArrays.checks,
-        why: parsed.why ?? row.why_text,
-        antiPatterns: parsed.antiPatterns ?? oldArrays.antiPatterns,
-        references: parsed.references ?? oldArrays.references,
-      });
-      const changed =
-        clean.name !== row.name ||
-        clean.summary !== row.summary ||
-        clean.trigger !== row.trigger_text ||
-        JSON.stringify(clean.steps) !== JSON.stringify(oldArrays.steps) ||
-        JSON.stringify(clean.checks) !== JSON.stringify(oldArrays.checks) ||
-        clean.why !== row.why_text ||
-        JSON.stringify(clean.antiPatterns) !== JSON.stringify(oldArrays.antiPatterns) ||
-        JSON.stringify(clean.references) !== JSON.stringify(oldArrays.references) ||
-        JSON.stringify(tags) !== JSON.stringify(oldArrays.tags);
-      if (!changed) {
-        const view = this.skillToView(row, now, settings);
-        return {
-          skill: view,
-          previous_version: null,
-          version_created: row.version,
-          status_reset_to_draft: false,
-          redaction: clean.redaction,
-        };
-      }
-      const freshness = parseFreshnessJson(row.freshness_json);
-      if (clean.trigger !== row.trigger_text) freshness.trigger = now;
-      if (JSON.stringify(clean.steps) !== JSON.stringify(oldArrays.steps)) freshness.steps = now;
-      if (JSON.stringify(clean.checks) !== JSON.stringify(oldArrays.checks)) freshness.checks = now;
-      if (clean.why !== row.why_text) freshness.why = now;
-      if (
-        JSON.stringify(clean.antiPatterns) !== JSON.stringify(oldArrays.antiPatterns) ||
-        JSON.stringify(clean.references) !== JSON.stringify(oldArrays.references)
-      ) {
-        freshness.details = now;
-      }
-      delete freshness.stale_at;
-      const wasApproved = row.status === 'approved';
-      const nextVersion = row.version + 1;
-      const updated: SkillRow = {
-        ...row,
-        name: clean.name,
-        summary: clean.summary,
-        trigger_text: clean.trigger,
-        steps_json: JSON.stringify(clean.steps),
-        checks_json: JSON.stringify(clean.checks),
-        why_text: clean.why,
-        anti_patterns_json: JSON.stringify(clean.antiPatterns),
-        references_json: JSON.stringify(clean.references),
-        tags_json: JSON.stringify(tags),
-        version: nextVersion,
-        status: wasApproved ? 'draft' : row.status,
-        approved_by: wasApproved ? null : row.approved_by,
-        approved_at: wasApproved ? null : row.approved_at,
-        promotion_state: wasApproved ? 'pending_approval' : row.promotion_state,
-        freshness_json: freshnessJsonForBlocks(now, freshness),
-        updated_at: now,
+    }
+    const tags = parsed.tags !== undefined ? this.validateTags(parsed.tags, settings) : oldArrays.tags;
+    const clean = redactSkillBlocks({
+      name: parsed.name ?? row.name,
+      summary: parsed.summary ?? row.summary,
+      trigger: parsed.trigger ?? row.trigger_text,
+      steps: parsed.steps ?? oldArrays.steps,
+      checks: parsed.checks ?? oldArrays.checks,
+      why: parsed.why ?? row.why_text,
+      antiPatterns: parsed.antiPatterns ?? oldArrays.antiPatterns,
+      references: parsed.references ?? oldArrays.references,
+    });
+    const triggerChanged = clean.trigger !== row.trigger_text;
+    const stepsChanged = JSON.stringify(clean.steps) !== JSON.stringify(oldArrays.steps);
+    const checksChanged = JSON.stringify(clean.checks) !== JSON.stringify(oldArrays.checks);
+    const whyChanged = clean.why !== row.why_text;
+    const detailsChanged =
+      JSON.stringify(clean.antiPatterns) !== JSON.stringify(oldArrays.antiPatterns) ||
+      JSON.stringify(clean.references) !== JSON.stringify(oldArrays.references);
+    const changed =
+      clean.name !== row.name ||
+      clean.summary !== row.summary ||
+      triggerChanged ||
+      stepsChanged ||
+      checksChanged ||
+      whyChanged ||
+      detailsChanged ||
+      JSON.stringify(tags) !== JSON.stringify(oldArrays.tags);
+    const changedBlocks: SkillBlockName[] = [];
+    if (triggerChanged) changedBlocks.push('trigger');
+    if (stepsChanged) changedBlocks.push('steps');
+    if (checksChanged) changedBlocks.push('checks');
+    if (whyChanged) changedBlocks.push('why');
+    if (detailsChanged) changedBlocks.push('details');
+    const targetBlocks = new Set<SkillBlockName>([...baseRefreshBlocks, ...changedBlocks]);
+    if (mode === 'skill_update') {
+      for (const block of explicitBlocks) targetBlocks.add(block);
+    }
+    if (!changed && targetBlocks.size === 0) {
+      const view = this.skillToView(row, now, settings);
+      return {
+        skill: view,
+        previous_version: null,
+        version_created: row.version,
+        status_reset_to_draft: false,
+        redaction: clean.redaction,
+        refreshed_blocks: [],
       };
-      const arrays = parseSkillArrays(updated);
-      this.repo.transaction(() => {
-        this.repo.updateSkill(updated);
-        this.repo.insertSkillVersion({
-          skill_id: updated.id,
-          version: updated.version,
-          snapshot_json: skillSnapshotJson(updated, arrays),
-          changed_by: this.actor.id,
-          reason: parsed.reason ?? 'updated',
-          created_at: now,
-        });
+    }
+    const freshness = parseFreshnessJson(row.freshness_json);
+    for (const block of targetBlocks) freshness[block] = now;
+    delete freshness.stale_at;
+    const wasApproved = row.status === 'approved';
+    const nextVersion = row.version + 1;
+    const updated: SkillRow = {
+      ...row,
+      name: clean.name,
+      summary: clean.summary,
+      trigger_text: clean.trigger,
+      steps_json: JSON.stringify(clean.steps),
+      checks_json: JSON.stringify(clean.checks),
+      why_text: clean.why,
+      anti_patterns_json: JSON.stringify(clean.antiPatterns),
+      references_json: JSON.stringify(clean.references),
+      tags_json: JSON.stringify(tags),
+      version: nextVersion,
+      status: wasApproved ? 'draft' : row.status,
+      approved_by: wasApproved ? null : row.approved_by,
+      approved_at: wasApproved ? null : row.approved_at,
+      promotion_state: wasApproved ? 'pending_approval' : row.promotion_state,
+      freshness_json: freshnessJsonForBlocks(now, freshness),
+      updated_at: now,
+    };
+    const refreshedBlocks = SKILL_BLOCKS.filter((block) => targetBlocks.has(block));
+    const arrays = parseSkillArrays(updated);
+    this.repo.transaction(() => {
+      this.repo.updateSkill(updated);
+      this.repo.insertSkillVersion({
+        skill_id: updated.id,
+        version: updated.version,
+        snapshot_json: skillSnapshotJson(updated, arrays),
+        changed_by: this.actor.id,
+        reason:
+          parsed.reason ??
+          (mode === 'skill_refresh'
+            ? `refreshed:${refreshedBlocks.join(',')}`
+            : 'updated'),
+        created_at: now,
       });
-      recordLocalSkillSync(this.repo, this.workspace.id, updated.id, now);
-      if (updated.status === 'draft') {
-        ensurePendingApproval(this.repo, {
-          workspaceId: this.workspace.id,
-          entityType: 'skill',
-          entityId: updated.id,
-          requestedBy: this.actor.id,
-          action: `approve_skill:${updated.scope}`,
-          payload: { target_scope: updated.scope, project_id: updated.project_id },
-          now,
-        });
-      }
-      this.recordEvent({
-        eventType: 'update',
-        projectId: updated.project_id,
+    });
+    recordLocalSkillSync(this.repo, this.workspace.id, updated.id, now);
+    if (updated.status === 'draft') {
+      ensurePendingApproval(this.repo, {
+        workspaceId: this.workspace.id,
         entityType: 'skill',
         entityId: updated.id,
-        metadata: {
-          action: 'skill_update',
-          version: updated.version,
-          status: updated.status,
-          status_reset_to_draft: wasApproved,
-        },
+        requestedBy: this.actor.id,
+        action: `approve_skill:${updated.scope}`,
+        payload: { target_scope: updated.scope, project_id: updated.project_id },
+        now,
       });
-      return {
-        skill: this.skillToView(updated, now, settings),
-        previous_version: row.version,
-        version_created: updated.version,
+    }
+    this.recordEvent({
+      eventType: 'update',
+      projectId: updated.project_id,
+      entityType: 'skill',
+      entityId: updated.id,
+      metadata: {
+        action: mode,
+        version: updated.version,
+        status: updated.status,
         status_reset_to_draft: wasApproved,
-        redaction: clean.redaction,
-      };
+        refreshed_blocks: refreshedBlocks,
+      },
     });
+    return {
+      skill: this.skillToView(updated, now, settings),
+      previous_version: row.version,
+      version_created: updated.version,
+      status_reset_to_draft: wasApproved,
+      redaction: clean.redaction,
+      refreshed_blocks: refreshedBlocks,
+    };
   }
 
   skillGet(idOrSlug: string, options: SkillGetOptions = {}): SkillGetResult {
@@ -3501,6 +3621,274 @@ export class MemoryService {
       metadata: { action: 'skill_get', history: parsed.history, version: row.version },
     });
     return { skill: this.skillToView(row, now, settings), outcomes, history };
+  }
+
+  /**
+   * Árbol de solo lectura por proyecto y ámbito con salud de vida por skill,
+   * uso/outcomes, candidatos a retirada (solo señalados) y próxima acción recomendada.
+   * Respeta scopes, RBAC/proyectos permitidos, borradores propios y privacidad en
+   * transporte compartido. Nunca archiva, degrada ni borra nada.
+   */
+  skillTree(input: SkillTreeInput = {}): SkillTreeResult {
+    const parsed = parseWithSchema(SkillTreeInputSchema, input, 'skill tree input');
+    const settings = this.settings;
+    const now = this.nowIso();
+    let projectId: string | null = null;
+    let projectLabel: string | null = null;
+    if (!parsed.allProjects) {
+      try {
+        const resolved = this.resolveProjectInternal({
+          project: parsed.project,
+          cwd: parsed.cwd,
+          envProject: this.env.MEMORIUM_PROJECT,
+        });
+        projectId = resolved.project?.id ?? null;
+        projectLabel = resolved.project?.canonical_name ?? resolved.name;
+      } catch (error) {
+        if (parsed.project) throw error;
+        projectId = null;
+      }
+    }
+    const visibleScopesParsed = this.visibleScopes(parsed.scopes, settings);
+    const statuses = parsed.statuses ?? [...SKILL_STATUSES];
+    const rows = this.repo.listSkills(this.workspace.id).filter((row) => {
+      if (row.deleted_at !== null) return false;
+      if (!this.canSeeSkillDraft(row)) return false;
+      if (!statuses.includes(row.status)) return false;
+      if (!parsed.allProjects) {
+        if (projectId === null) {
+          if (row.project_id !== null) return false;
+        } else if (row.project_id !== null && row.project_id !== projectId) {
+          return false;
+        }
+      }
+      if (visibleScopesParsed && !visibleScopesParsed.includes(row.scope)) return false;
+      if (this.sharedTransport) {
+        if (row.scope === 'private' && !settings.shared_transport_allow_private) return false;
+        if (row.scope === 'global' && !settings.global_sharing_enabled) return false;
+      }
+      if (this.allowedProjects && row.project_id !== null) {
+        const name = this.projectName(row.project_id);
+        if (!name || !this.allowedProjects.includes(normalizeProjectName(name))) return false;
+      }
+      return true;
+    });
+    const items = rows.map((row) => {
+      const view = this.skillToView(row, now, settings);
+      return buildSkillTreeItem(
+        {
+          id: view.id,
+          slug: view.slug,
+          name: view.name,
+          summary: view.summary,
+          scope: view.scope,
+          status: view.status,
+          version: view.version,
+          project_id: view.project_id,
+          project: view.project,
+          freshness: view.freshness,
+          outcome_summary: view.outcome_summary,
+          created_at: view.created_at,
+          updated_at: view.updated_at,
+        },
+        now,
+      );
+    });
+    return buildSkillTree({
+      items,
+      nowIso: now,
+      settings,
+      filters: {
+        project: parsed.allProjects ? null : projectLabel,
+        all_projects: parsed.allProjects,
+        scopes: visibleScopesParsed ?? null,
+        statuses,
+      },
+    });
+  }
+
+  /**
+   * Exporta una skill permitida a SKILL.md portable (frontmatter YAML + Markdown)
+   * con redacción previa de secretos/<private>. Las privadas requieren
+   * include_private=true explícito y autoría o rol aprobador.
+   */
+  skillExportMd(idOrSlug: string, options: SkillExportMdOptions = {}): SkillExportMdResult {
+    const parsed = parseWithSchema(SkillExportMdOptionsSchema, options, 'skill export md options');
+    const settings = this.settings;
+    const now = this.nowIso();
+    const row = this.findSkillForRead(idOrSlug);
+    if (row.scope === 'private') {
+      if (this.sharedTransport && !settings.shared_transport_allow_private) {
+        throw new MemoriumError(
+          'scope_forbidden',
+          'Private skills are rejected on shared transport by policy.',
+          'Private data stays on the device that created it.',
+          { scope: 'private' },
+        );
+      }
+      if (!parsed.includePrivate) {
+        throw new MemoriumError(
+          'scope_forbidden',
+          'Private skills are not exported by default.',
+          'Pass include_private=true explicitly to export a private skill you are authorised to read.',
+          { scope: 'private' },
+        );
+      }
+      if (row.author_id !== this.actor.id && !this.isApproverPrincipal) {
+        throw new MemoriumError(
+          'forbidden',
+          'Only the author or an approver can export a private skill.',
+          'Use the author actor or an approver token.',
+          { scope: 'private' },
+        );
+      }
+    }
+    if (this.sharedTransport && row.scope === 'global' && !settings.global_sharing_enabled) {
+      throw new MemoriumError(
+        'scope_forbidden',
+        'Global skills are disabled for this workspace.',
+        'An owner must enable global_sharing_enabled.',
+        { scope: 'global' },
+      );
+    }
+    if (this.allowedScopes && !this.allowedScopes.includes(row.scope)) {
+      throw new MemoriumError(
+        'scope_forbidden',
+        `Token scope does not allow "${row.scope}" entries.`,
+        `Use one of the token scopes: ${this.allowedScopes.join(', ')}.`,
+        { scope: row.scope, allowed_scopes: this.allowedScopes },
+      );
+    }
+    const arrays = parseSkillArrays(row);
+    const clean = redactSkillBlocks({
+      name: row.name,
+      summary: row.summary,
+      trigger: row.trigger_text,
+      steps: arrays.steps,
+      checks: arrays.checks,
+      why: row.why_text,
+      antiPatterns: arrays.antiPatterns,
+      references: arrays.references,
+    });
+    const tagReports: RedactionReport[] = [];
+    const tags = arrays.tags.map((tag) => {
+      const redacted = redactText(tag);
+      tagReports.push(redacted.report);
+      return redacted.value;
+    });
+    const content = serializeSkillMarkdown({
+      name: clean.name,
+      description: clean.summary || clean.name,
+      ...(row.slug ? { slug: row.slug } : {}),
+      tags,
+      ...(row.language ? { language: row.language } : {}),
+      trigger: clean.trigger,
+      steps: clean.steps,
+      checks: clean.checks,
+      why: clean.why,
+      antiPatterns: clean.antiPatterns,
+      references: clean.references,
+    });
+    const redaction = concatRedactionReports([clean.redaction, ...tagReports]);
+    this.recordEvent({
+      eventType: 'get',
+      projectId: row.project_id,
+      entityType: 'skill',
+      entityId: row.id,
+      metadata: {
+        action: 'skill_export_md',
+        include_private: parsed.includePrivate,
+        scope: row.scope,
+        secrets_redacted: redaction.secrets_redacted,
+        private_tags_removed: redaction.private_tags_removed,
+      },
+    });
+    return {
+      skill_id: row.id,
+      slug: row.slug,
+      filename: `${row.slug}.md`,
+      format: 'skill-md-v1',
+      content,
+      redaction,
+      scope: row.scope,
+      status: row.status,
+      version: row.version,
+      generated_at: now,
+    };
+  }
+
+  /**
+   * Importa un SKILL.md portable como borrador (draft) mediante la misma compuerta
+   * humana que skill_create. Nunca aprueba ni publica. Duplicados: mismo contenido
+   * es idempotente; distinto contenido con el mismo slug da `revision_conflict`
+   * (o se omite con onConflict='skip').
+   */
+  skillImportMd(raw: string, options: SkillImportMdInput = {}): SkillImportMdResult {
+    const parsed = parseWithSchema(SkillImportMdInputSchema, options, 'skill import md input');
+    const markdown = parseSkillMarkdown(raw);
+    const slug = markdown.slug ?? slugifySkillName(markdown.name);
+    const contentHash = sha256Hex(normalizeForHash(raw)).slice(0, 16);
+    try {
+      const result = this.skillCreate({
+        name: markdown.name,
+        slug,
+        summary: markdown.description,
+        trigger: markdown.trigger,
+        steps: markdown.steps,
+        checks: markdown.checks,
+        why: markdown.why,
+        antiPatterns: markdown.antiPatterns,
+        references: markdown.references,
+        tags: markdown.tags,
+        scope: parsed.scope,
+        ...(parsed.project !== undefined ? { project: parsed.project } : {}),
+        ...(parsed.cwd !== undefined ? { cwd: parsed.cwd } : {}),
+        ...(markdown.language !== undefined ? { language: markdown.language } : {}),
+        clientRequestId: parsed.clientRequestId ?? `skill-md:${slug}:${contentHash}`,
+      });
+      this.recordEvent({
+        eventType: 'save',
+        projectId: result.skill.project_id,
+        entityType: 'skill',
+        entityId: result.skill.id,
+        metadata: { action: 'skill_import_md', gate: 'draft', status: result.skill.status },
+      });
+      return {
+        outcome: 'created',
+        skill: result.skill,
+        conflict: null,
+        redaction: result.redaction,
+        next_actions: result.next_actions,
+      };
+    } catch (error) {
+      if (!(error instanceof MemoriumError) || error.code !== 'invalid_argument') throw error;
+      const details = (error.details ?? {}) as Record<string, unknown>;
+      const existingId = typeof details.existing_id === 'string' ? details.existing_id : null;
+      if (!existingId) throw error;
+      const conflict = {
+        slug: typeof details.slug === 'string' ? details.slug : slug,
+        existing_id: existingId,
+      };
+      if (parsed.onConflict === 'skip') {
+        const existing = this.repo.getSkill(this.workspace.id, existingId);
+        if (!existing) throw error;
+        return {
+          outcome: 'skipped',
+          skill: this.skillToView(existing, this.nowIso(), this.settings),
+          conflict,
+          redaction: { private_tags_removed: 0, secrets_redacted: 0, kinds: {} },
+          next_actions: [
+            'Ya existía una skill con ese slug; no se ha modificado (on_conflict=skip).',
+          ],
+        };
+      }
+      throw new MemoriumError(
+        'revision_conflict',
+        `Skill slug "${conflict.slug}" already exists in this workspace/project.`,
+        'Choose another slug, update the existing skill, or pass on_conflict=skip.',
+        { ...conflict, operation: 'skill_import_md' },
+      );
+    }
   }
 
   skillSearch(input: SkillSearchInput): SkillSearchResult {
@@ -3607,7 +3995,10 @@ export class MemoryService {
             m: item.outcome_summary.m,
             posterior: item.outcome_summary.posterior,
             positive_actors: item.outcome_summary.positive_actors,
+            positive_sessions: item.outcome_summary.positive_sessions,
+            positive_actor_days: item.outcome_summary.positive_actor_days,
             diversity: item.outcome_summary.diversity,
+            consensus: item.outcome_summary.consensus,
             recency: item.outcome_summary.recency,
             strength: item.outcome_summary.strength,
           },
@@ -5979,7 +6370,10 @@ export class MemoryService {
             m: skill.outcome_summary.m,
             posterior: skill.outcome_summary.posterior,
             positive_actors: skill.outcome_summary.positive_actors,
+            positive_sessions: skill.outcome_summary.positive_sessions,
+            positive_actor_days: skill.outcome_summary.positive_actor_days,
             diversity: skill.outcome_summary.diversity,
+            consensus: skill.outcome_summary.consensus,
             recency: skill.outcome_summary.recency,
             strength: skill.outcome_summary.strength,
           },

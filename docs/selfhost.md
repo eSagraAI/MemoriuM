@@ -75,7 +75,7 @@ memorium token list --workspace acme
 memorium token revoke --workspace acme --id <tok_id|prefix>
 ```
 
-Los mismos comandos existen como tools MCP **admin** (`approval_list`, `approval_decide`, `privacy_review`, `memory_forget_subject`, `memory_health`, `audit_log`, `team_metrics`, `workspace_create`, `workspace_list`, `workspace_update_settings`, `workspace_bootstrap_token`, `token_create`, `token_list`, `token_revoke`, `membership_add`, `membership_list`, `membership_remove`). `core` tiene 8 tools, `agent` 38 (incluye las 7 work tools `work_inbox`, `work_inspect`, `work_claim`, `work_release`, `work_resolve`, `work_status`, `work_automation_run`) y `admin` 64. La política de automatización se guarda en `workspaces.settings_json.automation` (versionada/auditada) y la bandeja/worker se detallan en [automation.md](automation.md).
+Los mismos comandos existen como tools MCP **admin** (`approval_list`, `approval_decide`, `privacy_review`, `memory_forget_subject`, `memory_health`, `audit_log`, `team_metrics`, `workspace_create`, `workspace_list`, `workspace_update_settings`, `workspace_bootstrap_token`, `token_create`, `token_list`, `token_revoke`, `membership_add`, `membership_list`, `membership_remove`). `core` tiene 8 tools, `agent` 42 (incluye las 7 work tools `work_inbox`, `work_inspect`, `work_claim`, `work_release`, `work_resolve`, `work_status`, `work_automation_run` y las de inteligencia de skills `skill_tree`, `skill_refresh`, `skill_export_md`, `skill_import_md`) y `admin` 68. La política de automatización se guarda en `workspaces.settings_json.automation` (versionada/auditada) y la bandeja/worker se detallan en [automation.md](automation.md).
 
 ## 4. Política de ámbito y privacidad
 

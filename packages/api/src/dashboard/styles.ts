@@ -322,6 +322,20 @@ a.row:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
 .columns { display: grid; grid-template-columns: minmax(0, 1.800fr) minmax(280px, 1fr); gap: 44px 72px; padding-top: 14px; }
 .columns-even { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 44px 56px; }
 .reading { max-width: 940px; padding-top: 14px; }
+.tree-summary { display: grid; gap: 10px; min-width: 0; }
+.tree { display: grid; gap: 28px; min-width: 0; }
+.tree-project { min-width: 0; }
+.tree-project > h2 { padding-bottom: 8px; border-bottom: 1px solid var(--line); font: 600 22px/1.3 var(--display); overflow-wrap: anywhere; }
+.tree-scopes { display: grid; gap: 18px; margin-top: 14px; min-width: 0; }
+.tree-scope { min-width: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-big); background: var(--sheet); }
+.tree-scope > h3 { display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: var(--sunken); color: var(--ink-2); font: 600 14px/1.3 var(--ui); }
+.tree-scope .rows { min-width: 0; }
+.tree-view .tree-scope .row { padding-left: 14px; padding-right: 14px; }
+.tree-detail { grid-column: 1 / -1; display: grid; gap: 6px; min-width: 0; margin-top: 6px; overflow-wrap: anywhere; }
+.tree-next { font-size: 14px; color: var(--ink-2); }
+.tree-detail .fold { margin-top: 2px; }
+.tree-reason { display: block; font-size: 12px; color: var(--ink-3); }
+.tree-detail .table-wrap { max-width: 100%; }
 .thirds { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 28px 40px; }
 .thirds > div { display: grid; gap: 12px; align-content: start; }
 .preset { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
@@ -535,6 +549,9 @@ dialog::backdrop { background: var(--veil); animation: fade 160ms ease; }
   .pair { grid-template-columns: minmax(0, 1fr); justify-items: start; }
   .reading div.row:has(.row-actions) { grid-template-columns: minmax(0, 1fr); }
   .reading div.row > .row-actions { grid-column: 1; grid-row: auto; margin-top: 8px; }
+  .tree-view .tree-scope .row { padding-left: 12px; padding-right: 12px; }
+  .tree-detail .table-wrap table { font-size: 13px; }
+  .tree-detail td, .tree-detail th { padding-right: 12px; }
   .log li { grid-template-columns: 76px minmax(0, 1fr); }
   .drawer, .drawer-wide { width: 100vw; height: auto; max-height: 92dvh; margin: auto 0 0; border-radius: var(--r-big) var(--r-big) 0 0; }
   .drawer[open] { animation-name: sheet; }

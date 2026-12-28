@@ -268,8 +268,8 @@ describe('CLI Fase 3 — skills, ledger y settings sin MCP', () => {
     expect(settingsData.skill_freshness_half_lives_days).toEqual({
       why: 365,
       trigger: 180,
-      steps: 90,
-      checks: 90,
+      steps: 60,
+      checks: 180,
       details: 30,
     });
     const updatedSettings = run(

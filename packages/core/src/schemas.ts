@@ -6,6 +6,7 @@ import {
   ORIGINS,
   SCOPES,
   SEARCH_MODES,
+  SKILL_BLOCKS,
   SKILL_CANDIDATE_STATUSES,
   SKILL_OUTCOME_SOURCES,
   SKILL_OUTCOMES,
@@ -267,6 +268,7 @@ export type LedgerInput = z.input<typeof LedgerInputSchema>;
 export const SkillStatusSchema = z.enum(SKILL_STATUSES);
 export const SkillOutcomeSchema = z.enum(SKILL_OUTCOMES);
 export const SkillOutcomeSourceSchema = z.enum(SKILL_OUTCOME_SOURCES);
+export const SkillBlockSchema = z.enum(SKILL_BLOCKS);
 
 const skillSlugSchema = z
   .string()
@@ -320,12 +322,59 @@ export const SkillUpdateInputSchema = z
     antiPatterns: skillOptionalItemsSchema('Anti-patterns', 50).optional(),
     references: skillOptionalItemsSchema('References', 50, 1_000).optional(),
     tags: z.array(TagSchema).max(200).optional(),
+    blocks: z.array(SkillBlockSchema).min(1).max(5).optional(),
     reason: z.string().max(500).optional(),
     expectedVersion: z.number().int().positive().optional(),
     clientRequestId: ClientRequestIdSchema.optional(),
   })
   .strict();
 export type SkillUpdateInput = z.input<typeof SkillUpdateInputSchema>;
+
+export const SkillRefreshInputSchema = z
+  .object({
+    id: z.string().min(1).max(120),
+    blocks: z.array(SkillBlockSchema).min(1).max(5).optional(),
+    trigger: nonEmptyString('Trigger', 4_000).optional(),
+    steps: skillItemsSchema('Steps', 50).optional(),
+    checks: skillItemsSchema('Checks', 50).optional(),
+    why: nonEmptyString('Why', 4_000).optional(),
+    antiPatterns: skillOptionalItemsSchema('Anti-patterns', 50).optional(),
+    references: skillOptionalItemsSchema('References', 50, 1_000).optional(),
+    reason: z.string().max(500).optional(),
+    expectedVersion: z.number().int().positive().optional(),
+    clientRequestId: ClientRequestIdSchema.optional(),
+  })
+  .strict();
+export type SkillRefreshInput = z.input<typeof SkillRefreshInputSchema>;
+
+export const SkillTreeInputSchema = z
+  .object({
+    project: z.string().min(1).max(200).optional(),
+    cwd: z.string().min(1).optional(),
+    allProjects: z.boolean().default(false),
+    scopes: z.array(ScopeSchema).min(1).max(4).optional(),
+    statuses: z.array(SkillStatusSchema).min(1).max(4).optional(),
+  })
+  .strict();
+export type SkillTreeInput = z.input<typeof SkillTreeInputSchema>;
+
+export const SkillExportMdOptionsSchema = z
+  .object({
+    includePrivate: z.boolean().default(false),
+  })
+  .strict();
+export type SkillExportMdOptions = z.input<typeof SkillExportMdOptionsSchema>;
+
+export const SkillImportMdInputSchema = z
+  .object({
+    project: z.string().min(1).max(200).optional(),
+    cwd: z.string().min(1).optional(),
+    scope: ScopeSchema.default('project'),
+    onConflict: z.enum(['error', 'skip']).default('error'),
+    clientRequestId: ClientRequestIdSchema.optional(),
+  })
+  .strict();
+export type SkillImportMdInput = z.input<typeof SkillImportMdInputSchema>;
 
 export const SkillGetOptionsSchema = z
   .object({

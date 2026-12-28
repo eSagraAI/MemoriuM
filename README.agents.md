@@ -118,7 +118,7 @@ node "$MEMORIUM_CLI" health --json
 
 ## 4. Connect an agent via MCP
 
-MCP is the primary interface and works with **any MCP-capable agent** using stdio. Profiles: `core` (8 tools, minimal), **`agent` (38 tools, default — use this)**, `admin` (64 tools, full administration).
+MCP is the primary interface and works with **any MCP-capable agent** using stdio. Profiles: `core` (8 tools, minimal), **`agent` (42 tools, default — use this)**, `admin` (68 tools, full administration).
 
 ### Automatic host configuration (recommended)
 
@@ -180,7 +180,7 @@ args = ["<absolute-path-to-cli>/dist/index.js", "mcp", "--profile", "agent", "--
 ### Verify the MCP connection
 
 1. Restart the host/client.
-2. Confirm `memorium` appears as an MCP server and its tools load (for `agent`, the list includes `memory_assist`, `memory_save`, `memory_search`, `memory_session_finalize`, `skill_create`, `work_inbox`; 38 tools total).
+2. Confirm `memorium` appears as an MCP server and its tools load (for `agent`, the list includes `memory_assist`, `memory_save`, `memory_search`, `memory_session_finalize`, `skill_create`, `skill_tree`, `work_inbox`; 42 tools total).
 3. From the agent, call `memory_assist` (with an `intent`/`project` when relevant) or `memory_search` and confirm a structured response. `memory_doctor` reports the active profile and version.
 4. If tools are missing, verify the profile, absolute paths, Node ≥ 22 LTS, and restart the host again. The host caches `tools/list`.
 
@@ -193,7 +193,7 @@ Follow these rules when MemoriuM MCP tools are available (hosts with hooks injec
 - **Recall:** `memory_context` → `memory_search` → `memory_get`. Never invent memories. If the result is `no_match`, say so and use its `suggested_queries` if useful.
 - **Save only verified, durable, expensive-to-reconstruct knowledge.** Never save secrets, real PII, speculation or raw dumps. Use `memory_save`; for evolving topics use a kebab-case `topic_key` (max 2 levels, e.g. `auth/token-rotation`): search, read with `memory_get`, then `memory_update` preserving the `topic_key`.
 - **Skills:** create reusable procedures with `skill_create` (accurate trigger, steps, checks, why, anti-patterns). Skills always start as `draft`; never present or share them as approved. Validate with `skill_test`; promote with `skill_promote` (evidence and human approval in shared scopes). Offer candidates via `skill_candidates` with a unique `dedupe_key`.
-- **Outcomes:** when you use a skill and verify its checks, call `skill_report_outcome` (`helped|not_helped|stale|passed|failed`) with provenance (`user_confirmed|agent_reported|inferred|ci`) and evidence. Do not report without evidence. If a skill requests refresh (`needs_refresh`/`stale`), tell the user and update only affected blocks with `skill_update` (creates a new version).
+- **Outcomes:** when you use a skill and verify its checks, call `skill_report_outcome` (`helped|not_helped|stale|passed|failed`) with provenance (`user_confirmed|agent_reported|inferred|ci`) and evidence. Do not report without evidence. If a skill requests refresh (`needs_refresh`/`stale`), tell the user and refresh only the affected blocks with `skill_refresh` (or `skill_update`; both create a new version). Use `skill_tree` for a read-only health overview and `skill_export_md`/`skill_import_md` for portable `SKILL.md` exchange (imports always start as drafts).
 - **Sessions/handoff:** close or hand off with `memory_session_finalize` using a structured summary (`goal`, `discoveries`, `accomplished`, `next_steps`, `relevant_files`). Retrying finalize is idempotent. `memory_session_start`/`memory_session_end`/`memory_session_summary` are available when explicit session tracking is needed.
 - **Project context and decisions:** read the approved bundle with `project_context_get`; save new versions with `project_context_save` (shared scopes remain drafts until approved). In ambiguous situations call `decision_evaluate`: `apply` suggests steps, `ask` stops and asks the user, `refresh` requires review first; every evaluation is journaled.
 - **Conflicts:** if `memory_save` returns `candidates`/`judgment_id`, judge with `memory_judge` or `memory_compare` (`related|compatible|scoped|conflicts_with|supersedes|not_conflict`) with confidence, reason and evidence; if confidence is below 0.7, ask the user. `not_conflict` suppresses future candidates. `memory_consolidate` is admin-only: preview with fingerprint first and write only with `confirm: true` and repeated arguments.

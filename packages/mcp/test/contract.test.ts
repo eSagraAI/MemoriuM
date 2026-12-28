@@ -67,6 +67,10 @@ describe('contrato MCP v0 y perfiles', () => {
       'skill_candidates',
       'skill_promote',
       'skill_deprecate',
+      'skill_tree',
+      'skill_refresh',
+      'skill_export_md',
+      'skill_import_md',
       'project_context_get',
       'project_context_save',
       'decision_evaluate',
@@ -75,9 +79,9 @@ describe('contrato MCP v0 y perfiles', () => {
     ]));
     expect(PROFILE_TOOLS.agent).not.toContain('memory_consolidate');
     expect(PROFILE_TOOLS.agent).not.toContain('obsidian_export');
-    expect(PROFILE_TOOLS.agent.length).toBe(38);
-    expect(PROFILE_TOOLS.agent).toHaveLength(38);
-    expect(PROFILE_TOOLS.admin.length).toBe(64);
+    expect(PROFILE_TOOLS.agent.length).toBe(42);
+    expect(PROFILE_TOOLS.agent).toHaveLength(42);
+    expect(PROFILE_TOOLS.admin.length).toBe(68);
     expect(PROFILE_TOOLS.admin).toEqual(expect.arrayContaining([
       'memory_delete',
       'memory_ledger',

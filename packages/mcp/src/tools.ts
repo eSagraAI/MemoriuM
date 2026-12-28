@@ -8,6 +8,7 @@ import {
   ORIGINS,
   SCOPES,
   SEARCH_MODES,
+  SKILL_BLOCKS,
   SKILL_CANDIDATE_STATUSES,
   SKILL_OUTCOME_SOURCES,
   SKILL_OUTCOMES,
@@ -26,9 +27,13 @@ import {
   type SkillCandidatesInput,
   type SkillCreateInput,
   type SkillDeprecateInput,
+  type SkillExportMdOptions,
+  type SkillImportMdInput,
   type SkillOutcomeInput,
   type SkillPromoteInput,
+  type SkillRefreshInput,
   type SkillSearchInput,
+  type SkillTreeInput,
   type SkillUpdateInput,
   type TimelineInput,
   type UpdateObservationInput,
@@ -457,6 +462,52 @@ const skillDeprecateInput = z
     id: z.string().min(1).max(120),
     reason: z.string().max(500).optional(),
     archive: z.boolean().default(false),
+    client_request_id: clientRequestIdSchema.optional(),
+  })
+  .strict();
+
+const skillBlockSchema = z.enum(SKILL_BLOCKS);
+
+const skillTreeInput = z
+  .object({
+    project: z.string().min(1).max(200).optional(),
+    cwd: z.string().min(1).optional(),
+    all_projects: z.boolean().default(false),
+    scopes: scopesSchema.optional(),
+    statuses: skillStatusesSchema.optional(),
+  })
+  .strict();
+
+const skillRefreshInput = z
+  .object({
+    id: z.string().min(1).max(120),
+    blocks: z.array(skillBlockSchema).min(1).max(5).optional(),
+    trigger: nonEmpty('trigger', 4_000).optional(),
+    steps: skillItemsSchema('steps', 50).optional(),
+    checks: skillItemsSchema('checks', 50).optional(),
+    why: nonEmpty('why', 4_000).optional(),
+    anti_patterns: skillOptionalItemsSchema('anti_patterns', 50).optional(),
+    references: skillOptionalItemsSchema('references', 50).optional(),
+    reason: z.string().max(500).optional(),
+    expected_version: z.number().int().positive().optional(),
+    client_request_id: clientRequestIdSchema.optional(),
+  })
+  .strict();
+
+const skillExportMdInput = z
+  .object({
+    id: z.string().min(1).max(120),
+    include_private: z.boolean().default(false),
+  })
+  .strict();
+
+const skillImportMdInput = z
+  .object({
+    markdown: z.string().min(1).max(100_000),
+    project: z.string().min(1).max(200).optional(),
+    cwd: z.string().min(1).optional(),
+    scope: scopeSchema.optional(),
+    on_conflict: z.enum(['error', 'skip']).default('error'),
     client_request_id: clientRequestIdSchema.optional(),
   })
   .strict();
@@ -1114,6 +1165,68 @@ export const TOOLS: readonly ToolDefinition[] = [
       if (args.reason !== undefined) input.reason = args.reason;
       if (args.client_request_id !== undefined) input.clientRequestId = args.client_request_id;
       return ctx.service.skillDeprecate(args.id, input);
+    },
+  }),
+  defineTool({
+    name: 'skill_tree',
+    description:
+      'Read-only skill tree grouped by project and scope with life health per skill: strength/band, freshness state, expired fields with reasons, outcome usage (distinct actors/sessions), explicit retirement review candidates (never auto-archived/deleted) and recommended next action. Respects scopes, projects and private policy.',
+    inputSchema: skillTreeInput,
+    handler: (args, ctx) => {
+      const input: SkillTreeInput = {
+        allProjects: args.all_projects,
+      };
+      if (args.project !== undefined) input.project = args.project;
+      if (args.cwd !== undefined) input.cwd = args.cwd;
+      if (args.scopes !== undefined) input.scopes = args.scopes;
+      if (args.statuses !== undefined) input.statuses = args.statuses;
+      return ctx.service.skillTree(input);
+    },
+  }),
+  defineTool({
+    name: 'skill_refresh',
+    description:
+      'Guided partial refresh of a skill: refreshes only the indicated or expired blocks/fields (why, trigger, steps, checks, details), creates a new version and resets approved skills to draft. Content for other blocks is preserved with its freshness. Never deletes; a fresh skill with no blocks requires explicit blocks.',
+    inputSchema: skillRefreshInput,
+    handler: (args, ctx) => {
+      const input: Omit<SkillRefreshInput, 'id'> = {};
+      if (args.blocks !== undefined) input.blocks = args.blocks;
+      if (args.trigger !== undefined) input.trigger = args.trigger;
+      if (args.steps !== undefined) input.steps = args.steps;
+      if (args.checks !== undefined) input.checks = args.checks;
+      if (args.why !== undefined) input.why = args.why;
+      if (args.anti_patterns !== undefined) input.antiPatterns = args.anti_patterns;
+      if (args.references !== undefined) input.references = args.references;
+      if (args.reason !== undefined) input.reason = args.reason;
+      if (args.expected_version !== undefined) input.expectedVersion = args.expected_version;
+      if (args.client_request_id !== undefined) input.clientRequestId = args.client_request_id;
+      return ctx.service.skillRefresh(args.id, input);
+    },
+  }),
+  defineTool({
+    name: 'skill_export_md',
+    description:
+      'Export one permitted skill as portable SKILL.md (YAML frontmatter name/description plus slug/tags/language extensions and Markdown sections for trigger, steps, checks, why, anti-patterns and references). Secrets and <private> are redacted first. Private skills require include_private=true explicitly.',
+    inputSchema: skillExportMdInput,
+    handler: (args, ctx) => {
+      const input: SkillExportMdOptions = { includePrivate: args.include_private };
+      return ctx.service.skillExportMd(args.id, input);
+    },
+  }),
+  defineTool({
+    name: 'skill_import_md',
+    description:
+      'Import a portable SKILL.md as a draft skill through the standard human gate (never auto-approved/published). Validates frontmatter and sections, redacts secrets, preserves trigger/steps/checks/why/anti-patterns/tags/language. Duplicate slug: same content is idempotent; different content returns revision_conflict unless on_conflict=skip.',
+    inputSchema: skillImportMdInput,
+    handler: (args, ctx) => {
+      const input: SkillImportMdInput = {
+        onConflict: args.on_conflict,
+      };
+      if (args.project !== undefined) input.project = args.project;
+      if (args.cwd !== undefined) input.cwd = args.cwd;
+      if (args.scope !== undefined) input.scope = args.scope;
+      if (args.client_request_id !== undefined) input.clientRequestId = args.client_request_id;
+      return ctx.service.skillImportMd(args.markdown, input);
     },
   }),
   defineTool({
