@@ -94,7 +94,7 @@ describe('Fase 4 — servidor Fastify, auth/RBAC, privacidad, sync policy y MCP 
     const healthBody = health.json();
     expect(healthBody.data.healthy).toBe(true);
     expect(healthBody.data.status).toBe('degraded');
-    expect(healthBody.data.version).toBe('1.0.1');
+    expect(healthBody.data.version).toBe('1.1.0');
     expect(healthBody.data.checks.some((check: { id: string; ok: boolean }) => check.id === 'ledger' && check.ok)).toBe(true);
     expect(healthBody.data.checks.some((check: { id: string; ok: boolean }) => check.id === 'backup')).toBe(true);
 

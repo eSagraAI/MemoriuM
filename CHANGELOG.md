@@ -2,6 +2,28 @@
 
 Todos los cambios relevantes se documentan aquí. Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); versionado semántico.
 
+## [1.1.0] - 2026-12-28
+
+### Añadido
+
+- **Recibo de valor (`memorium stats`, `memory_stats`, `GET /api/v1/value-receipt`, panel Sistema → Valor):** tokens inyectados por `memory_assist`, baseline de volcado del corpus aprobado, ahorro estimado con fórmula visible, hit rate de búsqueda/asistencia, `no_match`, uso y outcomes por skill y actor, y supresión de cifras de equipo si hay menos actores activos que `metrics_min_active_actors`; el rastro propio sigue visible. `never_content: true`, sin telemetría saliente. Guía: [docs/value-receipt.md](./docs/value-receipt.md).
+- **Break-even de skills (`computeSkillBreakEven`):** estimación explícita por skill (tokens de captura + revisión frente a ahorro por reutilización) con supuestos visibles (`measured: false`, `estimated: true`).
+- **Router de decisiones `memory_decision_for` (agent/admin), `POST /api/v1/decisions/for` y `memorium decision for`:** decisión vigente para una situación en lenguaje natural con cita de fuente, aplicabilidad/alternativas/descartadas si están guardadas, enlaces `supersedes`/`superseded_by` y `include_superseded`.
+- **`memory_ledger` en perfil `agent`:** rastro propio filtrado en servidor (solo actor autenticado, eventos no administrativos, sin entidades `private`, metadatos redactados; filtros `session_id`/`actor_id`). `admin` conserva la lectura completa.
+- **Inteligencia de skills:**
+  - `skill_tree` (MCP), `memorium skills tree` y vista de árbol en el dashboard: salud, frescura, candidatas a retirada, consenso y skills a refrescar.
+  - **Decaimiento por campo** (`why` 365 d, `trigger` 180 d, `steps` 60 d, `checks` 180 d, `details` 30 d) con `state` (`fresh`/`aging`/`expired`), `expired_fields`/`stale_blocks` por skill y `skill_refresh` para refrescar solo lo caducado; `skill_freshness_half_lives_days` configurable.
+  - **Consenso multi-agente** en el ranking (`skill_consensus_weight`, actores positivos distintos y sesiones extra) con fórmulas testeadas.
+  - **`SKILL.md` import/export** (`skill_export_md`, `skill_import_md`, `memorium skills export|import`): frontmatter YAML + secciones, round-trip, redacción, duplicados y compuerta de borrador. Guía: [docs/skills.md](./docs/skills.md) y `examples/skills/SKILL.md`.
+- **Priming proactivo en `memorium hook user-prompt`:** empareja skills aprobadas no privadas del proyecto sin persistir el prompt (solo `prompt_hash` y metadatos en ledger `skill_prime`), devuelve una tarjeta compacta con presupuesto en bytes (`hook_priming_enabled`, `hook_priming_max_skills`, `hook_priming_max_bytes`) y mantiene la captura opt-in independiente.
+- **Señal `goal_unmet`:** `memory_session_finalize` acepta `goal_outcome`/`goal_skill_ids`; hook `session-end` y CLI `memorium goal report`; registra `goal_unmet` (sin contenido) y aplica outcome `not_helped` a las skills implicadas derivadas de la sesión.
+- **`memorium eval`:** evaluación reproducible offline con fixture embebido y `--cases` (Recall@1/k, MRR, falsos positivos de abstención y tasa de fuga), sobre data-dir temporal. Guía: [docs/evaluation.md](./docs/evaluation.md).
+
+### Cambiado
+
+- **Perfiles MCP:** `core` 8, `agent` 44 y `admin` 69 tools; `docs/protocol/mcp-v0.json`, `mcp-v1.json` y `openapi-v1.json` regenerados.
+- **Docs:** READMEs (EN/ES/PT-BR/ZH-CN), `README.agents.md`, protocolo MCP/agentes, quickstart, selfhost, upgrade/rollback, dashboard, skills, value-receipt, evaluation y ejemplos actualizados.
+
 ## [1.0.1] - 2026-12-27
 
 ### Cambiado

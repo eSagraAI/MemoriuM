@@ -47,7 +47,7 @@ describe('Contrato OpenAPI v1 congelado (Fase 7)', () => {
     expect(spec.openapi).toBe(OPENAPI_SPEC_VERSION);
     expect(spec.openapi).toBe('3.1.0');
     expect(spec.info.title).toBe('Memorium REST API');
-    expect(spec.info.version).toBe('1.0.1');
+    expect(spec.info.version).toBe('1.1.0');
     expect(spec.components.securitySchemes.bearerAuth).toBeDefined();
     expect(spec.components.securitySchemes.cookieAuth).toBeDefined();
     expect(spec.components.securitySchemes.csrfHeader).toBeDefined();

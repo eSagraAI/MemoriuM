@@ -1,7 +1,7 @@
 # Contrato MCP `mcp-v0` / `mcp-v1`
 
 - **Fecha:** 2026-12-27
-- **Estado:** congelado para `mcp-v0` y **contrato congelado v1** (`contract_version: "mcp-v1"`, `memory_version: "1.0.1"`), retrocompatible con `mcp-v0` (mismas tools/esquemas/perfiles).
+- **Estado:** congelado para `mcp-v0` y **contrato congelado v1** (`contract_version: "mcp-v1"`, `memory_version: "1.1.0"`), retrocompatible con `mcp-v0` (mismas tools/esquemas/perfiles).
 - **Snapshot normativo:** [mcp-v0.json](mcp-v0.json) y [mcp-v1.json](mcp-v1.json). REST v1 congelado en [openapi-v1.json](openapi-v1.json).
 - **Pruebas de contrato:** `packages/mcp/test/contract.test.ts` (v0), `contract-v1.test.ts` (v1 exacto + retrocompatibilidad con v0: tools, esquemas, descripciones, perfiles y códigos) y `tests/contract-openapi.test.ts` (snapshot exacto + cobertura bidireccional Fastify↔OpenAPI). Tras un cambio intencionado: `pnpm contract:print` (v0), `pnpm contract:print:v1` y `pnpm contract:openapi:print`, revisando el diff. Un cambio incompatible exige nueva versión mayor de contrato (p. ej. `mcp-v2`) sin romper hosts existentes.
 
@@ -35,7 +35,7 @@ Respuesta correcta (`structuredContent`, además del mismo contenido en `content
   "data": {},
   "meta": {
     "profile": "agent",
-    "version": "1.0.1",
+    "version": "1.1.0",
     "tool": "memory_assist",
     "request_id": "req_01J...",
     "project": { "name": "memorium", "source": "git_remote" },
