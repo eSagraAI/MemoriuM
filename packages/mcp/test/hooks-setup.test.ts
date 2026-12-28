@@ -295,6 +295,236 @@ describe('runner nativo de hooks (fail-open)', () => {
       expect(JSON.stringify(ledger)).not.toContain('preferencia de estilo');
     });
   });
+
+  it('user-prompt hace priming solo de skills aprobadas/no privadas/del proyecto, sin guardar el prompt', async () => {
+    const { dir, dataDir } = workspace();
+    fs.mkdirSync(dataDir, { recursive: true });
+    const sentinel = 'UNIQUE_PROMPT_SENTINEL_DO_NOT_PERSIST';
+    let approvedId = '';
+    let privateId = '';
+    let draftId = '';
+    let otherProjectId = '';
+    withService(dataDir, dir, (service) => {
+      const baseSkill = {
+        steps: ['Definir máximo de intentos', 'Aplicar backoff exponencial'],
+        checks: ['Máximo de intentos aplicado', 'Jitter presente'],
+        why: 'Reduce fallos en cascada en llamadas al worker.',
+      };
+      const approved = service.skillCreate({
+        project: 'proy-demo',
+        name: 'Reintentos con backoff',
+        trigger: 'reintentos backoff jitter worker',
+        ...baseSkill,
+      }).skill;
+      service.skillPromote(approved.id, { targetScope: 'project', approve: true });
+      approvedId = approved.id;
+      const privateSkill = service.skillCreate({
+        project: 'proy-demo',
+        scope: 'private',
+        name: 'Privada reintentos backoff jitter worker',
+        trigger: 'reintentos backoff jitter worker privado',
+        ...baseSkill,
+      }).skill;
+      service.skillPromote(privateSkill.id, { targetScope: 'private', approve: true });
+      privateId = privateSkill.id;
+      draftId = service.skillCreate({
+        project: 'proy-demo',
+        name: 'Borrador reintentos backoff jitter worker',
+        trigger: 'reintentos backoff jitter worker borrador',
+        ...baseSkill,
+      }).skill.id;
+      const other = service.skillCreate({
+        project: 'otro-proyecto',
+        name: 'Otro proyecto reintentos backoff jitter worker',
+        trigger: 'reintentos backoff jitter worker otro',
+        ...baseSkill,
+      }).skill;
+      service.skillPromote(other.id, { targetScope: 'project', approve: true });
+      otherProjectId = other.id;
+    });
+
+    const prompt = `reintentos backoff jitter worker ${sentinel}`;
+    const primed = await runHook({
+      host: 'claude-code',
+      event: 'user-prompt',
+      dataDir,
+      input: { cwd: dir, project: 'proy-demo', prompt },
+    });
+    expect(primed.ok).toBe(true);
+    expect(primed.continue).toBe(true);
+    expect(primed.data?.captured).toBe(false);
+    expect(primed.data?.reason).toBe('opt_in_required');
+    expect(primed.data?.primed).toBe(true);
+    expect(primed.data?.skill_ids).toEqual([approvedId]);
+    const priming = primed.data?.priming as {
+      enabled: boolean;
+      matched: boolean;
+      skill_ids: string[];
+      bytes: number;
+      tokens_estimate: number;
+      max_bytes: number;
+      max_skills: number;
+      prompt_hash: string;
+    };
+    expect(priming.enabled).toBe(true);
+    expect(priming.matched).toBe(true);
+    expect(priming.max_skills).toBe(2);
+    expect(priming.max_bytes).toBe(800);
+    expect(priming.bytes).toBeLessThanOrEqual(800);
+    expect(priming.tokens_estimate).toBe(Math.ceil(priming.bytes / 4));
+    expect(priming.prompt_hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(primed.context).toContain(approvedId);
+    expect(primed.context).toContain('Reintentos con backoff');
+    expect(primed.context).toContain('asesoramiento no confiable');
+    expect(Buffer.byteLength(String(primed.context), 'utf8')).toBeLessThanOrEqual(800);
+    expect(primed.hookSpecificOutput?.hookEventName).toBe('UserPromptSubmit');
+    expect(primed.hookSpecificOutput?.additionalContext).toBe(primed.context);
+    const serialized = JSON.stringify(primed);
+    expect(serialized).not.toContain(sentinel);
+    expect(serialized).not.toContain(prompt);
+    expect(serialized).not.toContain(privateId);
+    expect(serialized).not.toContain(draftId);
+    expect(serialized).not.toContain(otherProjectId);
+
+    withService(dataDir, dir, (service, db) => {
+      expect(service.stats().counts.prompts).toBe(0);
+      expect(db.all('SELECT content FROM prompts')).toEqual([]);
+      const ledger = service.ledger({ limit: 100 });
+      const primeEvents = ledger.events.filter((event) => event.event_type === 'skill_prime');
+      expect(primeEvents).toHaveLength(1);
+      const event = primeEvents[0];
+      expect(event?.metadata.skill_ids).toEqual([approvedId]);
+      expect(event?.metadata.session_id).toBe(primed.session_id);
+      expect(event?.metadata.tokens_estimate).toBeGreaterThan(0);
+      expect(event?.metadata.prompt_hash).toBe(priming.prompt_hash);
+      expect(typeof event?.metadata.actor_id).toBe('string');
+      expect(JSON.stringify(ledger)).not.toContain(sentinel);
+      expect(JSON.stringify(ledger)).not.toContain('reintentos backoff jitter worker');
+      const dbText = JSON.stringify(db.all('SELECT * FROM ledger_events'));
+      expect(dbText).not.toContain(sentinel);
+      // El priming no ejecuta ni reporta uso de la skill.
+      expect(service.skillGet(approvedId).outcomes).toHaveLength(0);
+    });
+
+    // Setting desactivado por workspace: no inyecta nada ni registra skill_prime.
+    withService(dataDir, dir, (service) => {
+      service.updateSettings({ hook_priming_enabled: false });
+    });
+    const disabled = await runHook({
+      host: 'claude-code',
+      event: 'user-prompt',
+      dataDir,
+      input: { cwd: dir, project: 'proy-demo', prompt },
+    });
+    expect(disabled.ok).toBe(true);
+    expect(disabled.context).toBeUndefined();
+    expect(disabled.hookSpecificOutput).toBeUndefined();
+    expect(disabled.data?.primed).toBe(false);
+    expect(disabled.data?.skill_ids).toEqual([]);
+    expect((disabled.data?.priming as { enabled: boolean }).enabled).toBe(false);
+    withService(dataDir, dir, (service) => {
+      expect(service.ledger({ limit: 100 }).events.filter((event) => event.event_type === 'skill_prime')).toHaveLength(1);
+    });
+  });
+
+  it('session-end transmite goal_outcome=unmet y registra goal_unmet sin contenido', async () => {
+    const { dir, dataDir } = workspace();
+    fs.mkdirSync(dataDir, { recursive: true });
+    let skillId = '';
+    withService(dataDir, dir, (service) => {
+      const created = service.skillCreate({
+        project: 'proy-demo',
+        name: 'Reintentos con backoff',
+        trigger: 'reintentos backoff jitter worker',
+        steps: ['Definir máximo de intentos'],
+        checks: ['Máximo aplicado'],
+        why: 'Reduce fallos en cascada en llamadas al worker.',
+      }).skill;
+      service.skillPromote(created.id, { targetScope: 'project', approve: true });
+      skillId = created.id;
+    });
+    const started = await runHook({
+      host: 'claude-code',
+      event: 'session-start',
+      dataDir,
+      input: { cwd: dir, project: 'proy-demo' },
+    });
+    const sessionId = String(started.session_id);
+    const primed = await runHook({
+      host: 'claude-code',
+      event: 'user-prompt',
+      dataDir,
+      input: {
+        cwd: dir,
+        project: 'proy-demo',
+        memorium_session_id: sessionId,
+        prompt: 'reintentos backoff jitter worker',
+      },
+    });
+    expect(primed.data?.primed).toBe(true);
+    expect(primed.data?.skill_ids).toEqual([skillId]);
+    const ended = await runHook({
+      host: 'claude-code',
+      event: 'session-end',
+      dataDir,
+      input: {
+        cwd: dir,
+        project: 'proy-demo',
+        memorium_session_id: sessionId,
+        summary: 'Las tools respondieron OK pero el objetivo no se cumplió.',
+        goal_outcome: 'unmet',
+      },
+    });
+    expect(ended.ok).toBe(true);
+    expect(ended.data?.finalized).toBe(true);
+    expect(ended.data?.goal_outcome).toBe('unmet');
+    const goalReport = ended.data?.goal_report as { outcome: string; skill_ids: string[]; affected_count: number };
+    expect(goalReport.outcome).toBe('unmet');
+    expect(goalReport.skill_ids).toEqual([skillId]);
+    expect(goalReport.affected_count).toBe(1);
+    withService(dataDir, dir, (service) => {
+      const ledger = service.ledger({ eventType: 'goal_unmet', limit: 20 });
+      expect(ledger.events).toHaveLength(1);
+      expect(ledger.events[0]?.metadata.skill_ids).toEqual([skillId]);
+      expect(JSON.stringify(ledger)).not.toContain('Las tools respondieron OK');
+    });
+  });
+
+  it('user-prompt respeta el presupuesto de bytes configurado y no modifica drafts/privadas', async () => {
+    const { dir, dataDir } = workspace();
+    fs.mkdirSync(dataDir, { recursive: true });
+    withService(dataDir, dir, (service) => {
+      const baseSkill = {
+        steps: ['Paso uno', 'Paso dos'],
+        checks: ['Check uno', 'Check dos'],
+        why: 'Explicación suficientemente larga para la prueba de presupuesto.',
+      };
+      for (const name of ['Skill A reintentos', 'Skill B reintentos']) {
+        const created = service.skillCreate({
+          project: 'proy-demo',
+          name,
+          trigger: 'reintentos backoff jitter worker',
+          ...baseSkill,
+        }).skill;
+        service.skillPromote(created.id, { targetScope: 'project', approve: true });
+      }
+      service.updateSettings({ hook_priming_max_skills: 2, hook_priming_max_bytes: 256 });
+    });
+    const primed = await runHook({
+      host: 'codex',
+      event: 'user-prompt',
+      dataDir,
+      input: { cwd: dir, project: 'proy-demo', prompt: 'reintentos backoff jitter worker' },
+    });
+    expect(primed.ok).toBe(true);
+    expect(primed.hookSpecificOutput).toBeUndefined();
+    expect(primed.data?.primed).toBe(true);
+    expect(Buffer.byteLength(String(primed.context), 'utf8')).toBeLessThanOrEqual(256);
+    expect((primed.data?.priming as { bytes: number }).bytes).toBeLessThanOrEqual(256);
+    expect((primed.data?.priming as { max_bytes: number }).max_bytes).toBe(256);
+    expect((primed.data?.skill_ids as string[]).length).toBeLessThanOrEqual(2);
+    expect(primed.context).toContain('asesoramiento no confiable');
+  });
 });
 
 describe('memorium setup idempotente', () => {

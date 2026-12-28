@@ -135,6 +135,7 @@ import {
   SavePromptInputSchema,
   SearchInputSchema,
   SessionEndInputSchema,
+  GoalReportInputSchema,
   SessionFinalizeInputSchema,
   SessionStartInputSchema,
   SessionSummaryInputSchema,
@@ -143,6 +144,7 @@ import {
   SkillDeprecateInputSchema,
   SkillGetOptionsSchema,
   SkillOutcomeInputSchema,
+  SkillPrimeInputSchema,
   SkillPromoteInputSchema,
   SkillSearchInputSchema,
   SkillTestInputSchema,
@@ -191,6 +193,7 @@ import {
   type EmbeddingsReindexInput,
   type ExportInput,
   type GetObservationOptions,
+  type GoalReportInput,
   type JudgeInput,
   type LedgerInput,
   type ObsidianExportInput,
@@ -217,6 +220,7 @@ import {
   type SkillDeprecateInput,
   type SkillGetOptions,
   type SkillOutcomeInput,
+  type SkillPrimeInput,
   type SkillPromoteInput,
   type SkillSearchInput,
   type SkillTestInput,
@@ -249,6 +253,7 @@ import {
   sanitizeFtsTerm,
 } from './search.js';
 import {
+  buildSkillPrimeCard,
   concatRedactionReports,
   parseSkillArrays,
   redactSkillBlocks,
@@ -261,11 +266,13 @@ import {
   type SkillPrivacyScan,
   type SkillTestResult,
 } from './skills.js';
+import { goalSignalKey } from './stuck.js';
 import { MS_PER_DAY, parseIsoTimestamp } from './time.js';
 import type {
   ActorRow,
   DecisionJournalRow,
   DecisionRuleRow,
+  GoalOutcome,
   LedgerEventRow,
   MemoryConsolidationRow,
   ObservationFilter,
@@ -626,6 +633,7 @@ export interface SessionFinalizeResult {
   summary_mutation_id: string;
   finalized_at: string;
   summary: ObservationView | null;
+  goal_report: GoalReportResult | null;
 }
 
 export interface LedgerEventView {
@@ -766,6 +774,47 @@ export interface SkillSearchResult {
   reason: string | null;
   suggested_queries: string[];
   warnings: SearchWarning[];
+}
+
+export interface SkillPrimeItem {
+  id: string;
+  name: string;
+  trigger: string;
+  checks: string[];
+  why: string;
+  strength: number;
+  score: number;
+}
+
+export interface SkillPrimeResult {
+  enabled: boolean;
+  matched: boolean;
+  skill_ids: string[];
+  skills: SkillPrimeItem[];
+  context: string | null;
+  bytes: number;
+  tokens_estimate: number;
+  max_skills: number;
+  max_bytes: number;
+  prompt_hash: string;
+}
+
+export interface GoalReportSkill {
+  id: string;
+  name: string;
+  strength_before: number;
+  strength_after: number;
+  outcome_applied: 'not_helped';
+}
+
+export interface GoalReportResult {
+  outcome: GoalOutcome;
+  reported: boolean;
+  session_id: string | null;
+  skill_ids: string[];
+  affected_skills: GoalReportSkill[];
+  ledger_event_id: string | null;
+  signal_key: string | null;
 }
 
 export interface SkillTestServiceResult extends SkillTestResult {
@@ -1800,7 +1849,7 @@ export class MemoryService {
     latencyMs?: number | null;
     tokensEstimate?: number | null;
     metadata?: Record<string, unknown>;
-  }): void {
+  }): string {
     const row: LedgerEventRow = {
       id: newId('ledger'),
       ts: this.nowIso(),
@@ -1822,6 +1871,7 @@ export class MemoryService {
       metadata_json: JSON.stringify(event.metadata ?? {}),
     };
     this.repo.insertLedgerEvent(row);
+    return row.id;
   }
 
   private initialStatus(scope: Scope, settings: Settings): ObservationStatus {
@@ -3624,6 +3674,125 @@ export class MemoryService {
       reason: noMatchReason,
       suggested_queries: suggestions,
       warnings: [...ranked.warnings, ...warnings],
+    };
+  }
+
+  /**
+   * Priming proactivo local para hooks (user-prompt): empareja el prompt solo en memoria
+   * contra skills aprobadas no privadas del proyecto y devuelve una tarjeta acotada.
+   * Nunca persiste el prompt: solo `prompt_hash` y metadatos en el ledger (`skill_prime`).
+   */
+  skillPrime(input: SkillPrimeInput): SkillPrimeResult {
+    const parsed = parseWithSchema(SkillPrimeInputSchema, input, 'skill prime input');
+    const settings = this.settings;
+    const now = this.nowIso();
+    const query = parsed.query.trim();
+    const promptHash = sha256Hex(normalizeForHash(query));
+    const maxSkills = settings.hook_priming_max_skills;
+    const maxBytes = settings.hook_priming_max_bytes;
+    const empty = (enabled: boolean): SkillPrimeResult => ({
+      enabled,
+      matched: false,
+      skill_ids: [],
+      skills: [],
+      context: null,
+      bytes: 0,
+      tokens_estimate: 0,
+      max_skills: maxSkills,
+      max_bytes: maxBytes,
+      prompt_hash: promptHash,
+    });
+    if (!settings.hook_priming_enabled) return empty(false);
+    let projectId: string | null = null;
+    try {
+      const resolved = this.resolveProjectInternal({
+        project: parsed.project,
+        cwd: parsed.cwd,
+        envProject: this.env.MEMORIUM_PROJECT,
+      });
+      projectId = resolved.project?.id ?? null;
+    } catch (error) {
+      if (parsed.project) throw error;
+      projectId = null;
+    }
+    const rows = this.repo
+      .listSkills(this.workspace.id)
+      .filter((row) => {
+        if (row.status !== 'approved' || row.scope === 'private' || row.deleted_at !== null) return false;
+        if (this.sharedTransport && row.scope === 'global' && !settings.global_sharing_enabled) return false;
+        return true;
+      });
+    const ranked = this.rankSkillRows({
+      rows,
+      query,
+      mode: 'default',
+      projectId,
+      allProjects: false,
+      requestedScope: undefined,
+      statuses: ['approved'],
+      includeDrafts: false,
+      limit: maxSkills,
+      forceNoMatch: false,
+      now,
+      settings,
+    });
+    const candidates = ranked.items
+      .filter((item) => item.status === 'approved' && item.scope !== 'private')
+      .slice(0, maxSkills);
+    if (candidates.length === 0) return empty(true);
+    const card = buildSkillPrimeCard(
+      candidates.map((item) => ({
+        id: item.id,
+        name: item.name,
+        trigger: item.trigger,
+        checks: item.checks,
+        why: item.why,
+      })),
+      maxBytes,
+    );
+    if (!card.text || card.included_ids.length === 0) return empty(true);
+    const included = candidates.filter((item) => card.included_ids.includes(item.id));
+    const skillIds = included.map((item) => item.id);
+    const tokensEstimate = Math.ceil(card.bytes / 4);
+    this.recordEvent({
+      eventType: 'skill_prime',
+      projectId,
+      sessionId: parsed.sessionId ?? null,
+      queryHash: promptHash,
+      trigger: 'hook_user_prompt',
+      tokensEstimate,
+      metadata: {
+        skill_ids: skillIds,
+        tokens_estimate: tokensEstimate,
+        session_id: parsed.sessionId ?? null,
+        prompt_hash: promptHash,
+        actor_id: this.actor.id,
+        host: parsed.host ?? null,
+        matched_count: skillIds.length,
+        bytes: card.bytes,
+        max_skills: maxSkills,
+        max_bytes: maxBytes,
+      },
+    });
+    return {
+      enabled: true,
+      matched: true,
+      skill_ids: skillIds,
+      skills: included.map((item) => ({
+        id: item.id,
+        name: item.name,
+        trigger: item.trigger,
+        checks: [...item.checks],
+        why: item.why,
+        strength: item.strength,
+        score: item.score,
+      })),
+      context: card.text,
+      bytes: card.bytes,
+      tokens_estimate: tokensEstimate,
+      max_skills: maxSkills,
+      max_bytes: maxBytes,
+      prompt_hash: promptHash,
     };
   }
 
@@ -6425,6 +6594,176 @@ export class MemoryService {
     });
   }
 
+  private reportGoalInternal(input: {
+    outcome: GoalOutcome;
+    session?: SessionRecord | null | undefined;
+    skillIds?: readonly string[] | undefined;
+    host?: string | null | undefined;
+    trigger: string;
+    now: string;
+    settings: Settings;
+  }): GoalReportResult {
+    const sessionId = input.session?.id ?? null;
+    if (input.outcome === 'met') {
+      return {
+        outcome: 'met',
+        reported: false,
+        session_id: sessionId,
+        skill_ids: [],
+        affected_skills: [],
+        ledger_event_id: null,
+        signal_key: null,
+      };
+    }
+    const explicitSkills = input.skillIds !== undefined;
+    let rawSkillIds: string[] = input.skillIds ? [...input.skillIds] : [];
+    if (!explicitSkills && rawSkillIds.length === 0 && input.session) {
+      const fromOutcomes = this.repo
+        .listAllSkillOutcomes(this.workspace.id)
+        .filter((outcome) => outcome.session_id === input.session?.id)
+        .map((outcome) => outcome.skill_id);
+      const fromLedger: string[] = [];
+      for (const event of this.repo.listLedgerEventsBySession(
+        this.workspace.id,
+        input.session.id,
+        1_000,
+      )) {
+        if (event.event_type === 'skill_prime') {
+          try {
+            const metadata = JSON.parse(event.metadata_json) as unknown;
+            if (metadata && typeof metadata === 'object' && !Array.isArray(metadata)) {
+              const ids = (metadata as Record<string, unknown>).skill_ids;
+              if (Array.isArray(ids)) {
+                for (const id of ids) {
+                  if (typeof id === 'string' && id.length > 0) fromLedger.push(id);
+                }
+              }
+            }
+          } catch {
+            // Malformed metadata is ignored; it never carries content by design.
+          }
+        }
+        if (
+          event.entity_type === 'skill' &&
+          typeof event.entity_id === 'string' &&
+          event.entity_id.length > 0 &&
+          (event.event_type === 'skill_load' || event.event_type === 'skill_outcome')
+        ) {
+          fromLedger.push(event.entity_id);
+        }
+      }
+      rawSkillIds = [...fromOutcomes, ...fromLedger];
+    }
+    const rows: SkillRow[] = [];
+    const seen = new Set<string>();
+    for (const raw of rawSkillIds) {
+      const row = explicitSkills
+        ? this.findSkillForRead(raw)
+        : this.repo.getSkill(this.workspace.id, raw);
+      if (!row || row.deleted_at !== null || seen.has(row.id)) continue;
+      seen.add(row.id);
+      rows.push(row);
+    }
+    rows.sort((a, b) => a.id.localeCompare(b.id));
+    const skillIds = rows.map((row) => row.id);
+    const beforeById = new Map<string, number>();
+    for (const row of rows) {
+      beforeById.set(
+        row.id,
+        aggregateSkillOutcomes(
+          this.repo.listSkillOutcomes(this.workspace.id, row.id),
+          input.settings,
+          input.now,
+        ).strength,
+      );
+    }
+    const contribution = outcomeContribution('not_helped', 'agent_reported', input.settings);
+    const outcomeRows: SkillOutcomeRow[] = rows.map((row) => ({
+      id: newId('skill_outcome'),
+      workspace_id: this.workspace.id,
+      skill_id: row.id,
+      skill_version: row.version,
+      session_id: sessionId,
+      actor_id: this.actor.id,
+      host: input.host ?? null,
+      outcome: 'not_helped',
+      source: 'agent_reported',
+      evidence: null,
+      weight: contribution.weight,
+      created_at: input.now,
+    }));
+    for (const outcomeRow of outcomeRows) this.repo.insertSkillOutcome(outcomeRow);
+    const affected: GoalReportSkill[] = rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      strength_before: beforeById.get(row.id) ?? 0,
+      strength_after: aggregateSkillOutcomes(
+        this.repo.listSkillOutcomes(this.workspace.id, row.id),
+        input.settings,
+        input.now,
+      ).strength,
+      outcome_applied: 'not_helped',
+    }));
+    const signalKey = goalSignalKey({
+      sessionId,
+      skillIds,
+      outcome: 'unmet',
+      day: input.now.slice(0, 10),
+    });
+    const ledgerEventId = this.recordEvent({
+      eventType: 'goal_unmet',
+      projectId: input.session?.project_id ?? null,
+      sessionId,
+      trigger: input.trigger,
+      metadata: {
+        outcome: 'unmet',
+        skill_ids: skillIds,
+        session_id: sessionId,
+        actor_id: this.actor.id,
+        source: 'agent_reported',
+        outcome_applied: 'not_helped',
+        skill_outcome_ids: outcomeRows.map((outcome) => outcome.id),
+        signal_key: signalKey,
+        host: input.host ?? null,
+      },
+    });
+    return {
+      outcome: 'unmet',
+      reported: true,
+      session_id: sessionId,
+      skill_ids: skillIds,
+      affected_skills: affected,
+      ledger_event_id: ledgerEventId,
+      signal_key: signalKey,
+    };
+  }
+
+  goalReport(input: GoalReportInput): GoalReportResult {
+    const parsed = parseWithSchema(GoalReportInputSchema, input, 'goal report input');
+    return this.withIdempotency('goal_report', parsed.clientRequestId, () => {
+      const settings = this.settings;
+      const now = this.nowIso();
+      let session: SessionRecord | null = null;
+      if (parsed.sessionId !== undefined) {
+        session = this.repo.getSession(this.workspace.id, parsed.sessionId);
+        if (!session) {
+          throw new MemoriumError('not_found', 'Session not found.', 'Check session_id.');
+        }
+      }
+      return this.repo.transaction(() =>
+        this.reportGoalInternal({
+          outcome: parsed.outcome,
+          session,
+          ...(parsed.skillIds !== undefined ? { skillIds: parsed.skillIds } : {}),
+          ...(parsed.host !== undefined ? { host: parsed.host } : {}),
+          trigger: 'goal_report',
+          now,
+          settings,
+        }),
+      );
+    });
+  }
+
   sessionFinalize(input: SessionFinalizeInput): SessionFinalizeResult {
     const parsed = parseWithSchema(SessionFinalizeInputSchema, input, 'session finalize input');
     const now = this.nowIso();
@@ -6445,6 +6784,7 @@ export class MemoryService {
           finalized_at: journal.finalized_at,
           summary:
             existing && existing.deleted_at === null ? this.toView(existing, now) : null,
+          goal_report: null,
         };
       }
       if (session.status === 'ended') {
@@ -6495,6 +6835,17 @@ export class MemoryService {
           summary_mutation_id: mutationId,
         },
       });
+      const goalReport =
+        parsed.goalOutcome === 'unmet'
+          ? this.reportGoalInternal({
+              outcome: 'unmet',
+              session: ended,
+              ...(parsed.goalSkillIds !== undefined ? { skillIds: parsed.goalSkillIds } : {}),
+              trigger: 'session_finalize',
+              now,
+              settings: this.settings,
+            })
+          : null;
       return {
         outcome: 'finalized' as const,
         already_finalized: false,
@@ -6503,6 +6854,7 @@ export class MemoryService {
         summary_mutation_id: mutationId,
         finalized_at: now,
         summary: this.toView(written.observation, now),
+        goal_report: goalReport,
       };
     });
   }

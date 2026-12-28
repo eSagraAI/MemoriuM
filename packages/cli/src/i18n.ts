@@ -232,7 +232,9 @@ After upgrading Memorium and changing the tool list, restart the MCP host.`,
 
 Native hook runner: reads a JSON object from stdin and writes JSON to stdout.
 Events: __HOOK_EVENTS__. No jq/curl/shell; fail-open (always exit code 0,
-continue=true) and never writes content to logs. user-prompt only captures when
+continue=true) and never writes content to logs. user-prompt primes approved
+non-private project skills (setting hook_priming_enabled, default true) without
+persisting the prompt, and only captures prompts when
 MEMORIUM_HOOK_CAPTURE_PROMPTS=1 (explicit opt-in).`,
   skill: `Usage: memorium skill <subcommand> [options]
   create --name <n> --trigger <t> --steps "a|b" --checks "c|d" --why <w> [--summary <s>] [--scope project|private|team|global] [--project <n>] [--tags a,b]
@@ -373,6 +375,17 @@ Local opt-in provider via settings: embedding_provider=none|ollama|openai-compat
 Writes only inside {vault}/memorium/; never touches files outside the namespace and never exports private/prompts/secrets.`,
   stuck: `Usage: memorium stuck [status|reset] [--data-dir path] [--json]
 Shows or clears the local state of hook stuck-signal signals. No remote telemetry.`,
+  goal: `Usage: memorium goal report [--outcome unmet|met] [--session <ses_id>] [--skill <id,id>] [--host <host>] [--data-dir path] [--json]
+
+Records a local goal signal separate from tool-call success. unmet writes a
+goal_unmet ledger event (no content) and applies a negative not_helped outcome
+to the affected skills (explicit --skill or skills primed/used in the session).`,
+  eval: `Usage: memorium eval [--cases <file.json>] [--k N] [--json]
+
+Deterministic offline evaluation on an ephemeral temp database (never touches
+your real data directory). Runs the integrated versioned fixture or a custom
+fixture file and reports Recall@1, Recall@k (default 5), MRR, abstention
+false-positive rate and leak rate for private/secret/draft probes.`,
   setup: `Usage: memorium setup [host] [--profile core|agent|admin] [--data-dir path]
        [--target-dir path] [--print] [--json]
 
@@ -474,7 +487,9 @@ Tras actualizar Memorium y cambiar la lista de tools, reinicia el host MCP.`,
 
 Runner nativo de hooks: lee un objeto JSON por stdin y escribe JSON por stdout.
 Eventos: __HOOK_EVENTS__. Sin jq/curl/shell; fail-open (código 0 siempre,
-continue=true) y nunca escribe contenido en logs. user-prompt solo captura si
+continue=true) y nunca escribe contenido en logs. user-prompt hace priming de
+skills aprobadas no privadas del proyecto (setting hook_priming_enabled, true
+por defecto) sin persistir el prompt, y solo captura prompts si
 MEMORIUM_HOOK_CAPTURE_PROMPTS=1 (opt-in explícito).`,
   skill: `Uso: memorium skill <subcomando> [opciones]
   create --name <n> --trigger <t> --steps "a|b" --checks "c|d" --why <w> [--summary <s>] [--scope project|private|team|global] [--project <n>] [--tags a,b]
@@ -615,6 +630,18 @@ Proveedor local opt-in por ajustes: embedding_provider=none|ollama|openai-compat
 Solo escribe dentro de {vault}/memorium/; nunca toca archivos fuera del namespace ni exporta private/prompts/secretos.`,
   stuck: `Uso: memorium stuck [status|reset] [--data-dir ruta] [--json]
 Muestra o limpia el estado local de señales de atascado del hook stuck-signal. Sin telemetría remota.`,
+  goal: `Uso: memorium goal report [--outcome unmet|met] [--session <ses_id>] [--skill <id,id>] [--host <host>] [--data-dir ruta] [--json]
+
+Registra una señal local de objetivo separada del éxito de la llamada a tools.
+unmet escribe un evento goal_unmet en el ledger (sin contenido) y aplica un
+outcome negativo not_helped a las skills afectadas (--skill o las primed/usadas
+en la sesión). met se registra como reconocimiento sin penalización.`,
+  eval: `Uso: memorium eval [--cases <archivo.json>] [--k N] [--json]
+
+Evaluación determinista y offline sobre una base temporal efímera (nunca toca
+tu directorio de datos real). Ejecuta el fixture versionado integrado o uno
+personalizado e informa Recall@1, Recall@k (5 por defecto), MRR, tasa de falsos
+positivos de abstención y tasa de fuga de sondas private/secreto/borrador.`,
   setup: `Uso: memorium setup [host] [--profile core|agent|admin] [--data-dir ruta]
        [--target-dir ruta] [--print] [--json]
 
@@ -705,6 +732,8 @@ Commands:
   embeddings Local opt-in embeddings status/reindex (off by default)
   obsidian   Obsidian mirror: export|index|search|writeback|status --vault <path>
   stuck      Local state of hook stuck signals (no telemetry)
+  goal       Records a local goal_unmet signal and penalizes affected skills (no content)
+  eval       Deterministic offline retrieval evaluation (Recall@k, MRR, abstention, leaks)
   sync       Git chunk sync and server replication: init|export|import|pull|status|conflicts|resolve|queue|push|server-pull
   migrate    Engram migrator from the official JSON export: engram|rollback|batches
   repair     Preview/apply safe sync repairs (no content loss)
@@ -777,6 +806,8 @@ Comandos:
   embeddings Estado/reindexado de embeddings locales opt-in (off por defecto)
   obsidian   Espejo Obsidian: export|index|search|writeback|status --vault <ruta>
   stuck      Estado local de señales de atascado de hooks (sin telemetría)
+  goal       Registra una señal local goal_unmet y penaliza skills afectadas (sin contenido)
+  eval       Evaluación determinista offline de recuperación (Recall@k, MRR, abstención, fugas)
   sync       Sync Git por chunks y replicación servidor: init|export|import|pull|status|conflicts|resolve|queue|push|server-pull
   migrate    Migrador Engram desde export JSON oficial: engram|rollback|batches
   repair     Previsualización/aplicación de reparaciones seguras de sync (sin pérdida de contenido)

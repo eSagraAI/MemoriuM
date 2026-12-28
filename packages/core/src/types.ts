@@ -65,6 +65,9 @@ export type SkillOutcomeKind = (typeof SKILL_OUTCOMES)[number];
 export const SKILL_OUTCOME_SOURCES = ['user_confirmed', 'agent_reported', 'inferred', 'ci'] as const;
 export type SkillOutcomeSource = (typeof SKILL_OUTCOME_SOURCES)[number];
 
+export const GOAL_OUTCOMES = ['met', 'unmet'] as const;
+export type GoalOutcome = (typeof GOAL_OUTCOMES)[number];
+
 export const SKILL_BLOCKS = ['why', 'trigger', 'steps', 'checks', 'details'] as const;
 export type SkillBlockName = (typeof SKILL_BLOCKS)[number];
 
