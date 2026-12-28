@@ -9,7 +9,7 @@ const state = {
   me: null, overview: null, projects: [], inbox: null, countsAt: 0,
   route: { name: 'overview', id: '', query: new URLSearchParams() },
   seq: 0, painted: 0, force: false, sectionKey: '',
-  recent: { key: '', at: 0, rows: [] }, paletteSkills: [], leases: {},
+  recent: { key: '', at: 0, rows: [] }, paletteSkills: [], paletteLoad: 0, leases: {},
   paletteItems: [], paletteIndex: 0, chord: 0, spectrumSeen: false
 };
 
@@ -110,6 +110,7 @@ function fmtBytes(value) {
 function fmtDays(days) {
   const n = Number(days);
   if (!Number.isFinite(n) || n < 0) return '—';
+  if (n < 1 / 1440) return t('menos de 1 min');
   const minutes = Math.round(n * 1440);
   if (minutes < 1) return t('menos de 1 min');
   if (minutes < 60) return t('{n} min', { n: fmtNumber(minutes) });

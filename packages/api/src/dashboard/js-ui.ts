@@ -361,10 +361,9 @@ async function loadRecent(force) {
   return state.recent.rows;
 }
 async function loadPaletteSkills() {
-  if (!canRead()) { state.paletteSkills = []; return []; }
+  if (!canRead()) return [];
   const result = await api('/api/v1/skills' + buildQuery(scoped({ include_drafts: 'true', limit: 50, mode: 'default' })));
-  state.paletteSkills = result.results || [];
-  return state.paletteSkills;
+  return result.results || [];
 }
 function searchHint() { return el('span', { class: 'search-hint', id: 'search-hint', text: t('Enter para buscar') }); }
 function historyLabel(count) {
@@ -439,7 +438,13 @@ function openPalette() {
   renderPalette();
   dialog.showModal();
   byId('palette-input').focus();
-  Promise.all([settle(loadRecent()), settle(loadPaletteSkills())]).then(function () { if (dialog.open) renderPalette(); });
+  const load = (state.paletteLoad || 0) + 1;
+  state.paletteLoad = load;
+  Promise.all([settle(loadRecent()), settle(loadPaletteSkills())]).then(function (loaded) {
+    if (!dialog.open || state.paletteLoad !== load) return;
+    state.paletteSkills = loaded[1].ok ? loaded[1].value : [];
+    renderPalette();
+  });
 }
 
 const FENCE = String.fromCharCode(96, 96, 96);

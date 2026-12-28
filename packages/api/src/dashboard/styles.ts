@@ -511,7 +511,7 @@ dialog::backdrop { background: var(--veil); animation: fade 160ms ease; }
 }
 @media (max-width: 640px) {
   .brand span { display: none; }
-  .bar .select { max-width: min(240px, calc(100vw - 188px)); }
+  .bar .select { max-width: clamp(96px, calc(100vw - 188px), 240px); }
   .hero { flex-direction: column; align-items: stretch; padding: 28px 0 24px; }
   .hero .page-actions > * { flex: 1; }
   .form { grid-template-columns: minmax(0, 1fr); }
