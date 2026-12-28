@@ -7,7 +7,7 @@
   "license": "MIT",
   "packageManager": "pnpm@11.7.0",
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=22.0.0"
   },
   "scripts": {
     "build": "pnpm --filter @memorium/core build && pnpm --filter @memorium/mcp build && pnpm --filter @memorium/api build && pnpm --filter @memorium/cli build",
