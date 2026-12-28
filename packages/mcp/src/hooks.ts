@@ -13,6 +13,7 @@ import {
   sha256Hex,
   SqliteDatabase,
   SqliteRepository,
+  truncateUtf8,
   extractPassiveHandback,
   hashToolArgs,
   recordStuckSignal,
@@ -96,6 +97,8 @@ const HookInputSchema = z
       .union([z.string().max(4_000_000), z.array(z.string().max(5_000)).max(100)])
       .optional(),
     subagent_id: z.string().max(200).optional(),
+    goal_outcome: z.enum(['met', 'unmet']).optional(),
+    goal_skill_ids: z.array(z.string().min(1).max(120)).max(50).optional(),
   })
   .passthrough();
 
@@ -252,8 +255,17 @@ export async function runHook(options: RunHookOptions): Promise<HookOutput> {
         context,
       );
 
-    if (rawEvent === 'user-prompt' && !promptCaptureEnabled(env)) {
-      return base({ captured: false, reason: 'opt_in_required' });
+    if (rawEvent === 'user-prompt') {
+      const prompt = input.prompt;
+      if (typeof prompt !== 'string' || prompt.trim().length === 0) {
+        return base({ captured: false, primed: false, reason: 'no_prompt' });
+      }
+      const captureEnabled = promptCaptureEnabled(env);
+      const dbPath = databasePathForDataDir(options.dataDir);
+      if (!captureEnabled && !fs.existsSync(dbPath)) {
+        // Sin base local no hay skills que emparejar; no se crea la DB solo por un prompt.
+        return base({ captured: false, primed: false, reason: 'opt_in_required' });
+      }
     }
 
     assertLocalDataDir(options.dataDir);
@@ -446,6 +458,8 @@ export async function runHook(options: RunHookOptions): Promise<HookOutput> {
           const finalized = service.sessionFinalize({
             sessionId: session.id,
             ...summaryFieldsFromInput(input),
+            ...(input.goal_outcome !== undefined ? { goalOutcome: input.goal_outcome } : {}),
+            ...(input.goal_skill_ids !== undefined ? { goalSkillIds: input.goal_skill_ids } : {}),
           });
           return base(
             {
@@ -453,6 +467,16 @@ export async function runHook(options: RunHookOptions): Promise<HookOutput> {
               already_finalized: finalized.already_finalized,
               summary_observation_id: finalized.summary_observation_id,
               finalized_at: finalized.finalized_at,
+              ...(input.goal_outcome !== undefined ? { goal_outcome: input.goal_outcome } : {}),
+              ...(finalized.goal_report
+                ? {
+                    goal_report: {
+                      outcome: finalized.goal_report.outcome,
+                      skill_ids: finalized.goal_report.skill_ids,
+                      affected_count: finalized.goal_report.affected_skills.length,
+                    },
+                  }
+                : {}),
             },
             undefined,
             finalized.session.id,
@@ -586,29 +610,95 @@ export async function runHook(options: RunHookOptions): Promise<HookOutput> {
         );
       }
 
-      // user-prompt (opt-in enabled)
+      // user-prompt: priming proactivo local + captura opt-in independiente.
       const prompt = input.prompt;
       if (typeof prompt !== 'string' || prompt.trim().length === 0) {
-        return base({ captured: false, reason: 'no_prompt' });
+        return base({ captured: false, primed: false, reason: 'no_prompt' });
       }
-      const sourceInboxId =
-        input.inbox_key ??
-        `hook:${sha256Hex(`${host}:${input.session_id ?? ''}:${prompt}`)}`;
-      const saved = service.savePrompt({
-        content: prompt,
-        cwd: cwd ?? undefined,
-        ...(input.project !== undefined ? { project: input.project } : {}),
-        sourceInboxId,
-        optIn: true,
-      });
-      return base({
-        captured: saved.outcome === 'created',
-        outcome: saved.outcome,
-        prompt_id: saved.prompt.id,
-        source_inbox_id: sourceInboxId,
-        redaction: saved.redaction,
-        truncation: saved.truncation,
-      });
+      let sessionId: string | null = input.memorium_session_id ?? null;
+      if (sessionId === null) {
+        try {
+          const active = service.lookupSession({
+            ...(input.project !== undefined ? { project: input.project } : {}),
+            cwd: cwd ?? undefined,
+            host,
+            activeOnly: true,
+          });
+          sessionId = active?.id ?? null;
+        } catch {
+          sessionId = null;
+        }
+      }
+      const warnings: string[] = [];
+      let primedData = {
+        enabled: false,
+        matched: false,
+        skill_ids: [] as string[],
+        bytes: 0,
+        tokens_estimate: 0,
+        max_skills: 0,
+        max_bytes: 0,
+        prompt_hash: null as string | null,
+      };
+      let primingContext: string | undefined;
+      try {
+        const primed = service.skillPrime({
+          query: truncateUtf8(prompt, 4_000).value,
+          cwd: cwd ?? undefined,
+          ...(input.project !== undefined ? { project: input.project } : {}),
+          ...(sessionId !== null ? { sessionId } : {}),
+          host,
+        });
+        primedData = {
+          enabled: primed.enabled,
+          matched: primed.matched,
+          skill_ids: primed.skill_ids,
+          bytes: primed.bytes,
+          tokens_estimate: primed.tokens_estimate,
+          max_skills: primed.max_skills,
+          max_bytes: primed.max_bytes,
+          prompt_hash: primed.prompt_hash,
+        };
+        if (primed.matched && primed.context) primingContext = primed.context;
+      } catch (error) {
+        warnings.push(error instanceof MemoriumError ? error.code : 'priming_unavailable');
+      }
+      const captureData: Record<string, unknown> = {
+        captured: false,
+        reason: 'opt_in_required',
+      };
+      if (promptCaptureEnabled(env)) {
+        const sourceInboxId =
+          input.inbox_key ??
+          `hook:${sha256Hex(`${host}:${input.session_id ?? ''}:${prompt}`)}`;
+        const saved = service.savePrompt({
+          content: prompt,
+          cwd: cwd ?? undefined,
+          ...(input.project !== undefined ? { project: input.project } : {}),
+          sourceInboxId,
+          optIn: true,
+        });
+        delete captureData.reason;
+        Object.assign(captureData, {
+          captured: saved.outcome === 'created',
+          outcome: saved.outcome,
+          prompt_id: saved.prompt.id,
+          source_inbox_id: sourceInboxId,
+          redaction: saved.redaction,
+          truncation: saved.truncation,
+        });
+      }
+      return base(
+        {
+          ...captureData,
+          primed: primedData.matched,
+          skill_ids: primedData.skill_ids,
+          priming: primedData,
+          ...(warnings.length > 0 ? { warnings } : {}),
+        },
+        primingContext,
+        sessionId,
+      );
     } finally {
       db.close();
     }

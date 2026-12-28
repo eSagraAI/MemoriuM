@@ -82,6 +82,7 @@ import {
   SETUP_HOSTS,
 } from '@memorium/mcp';
 import { createProcessIO, type CliIO } from './io.js';
+import { formatEvalHuman, runMemoriumEval } from './eval.js';
 import {
   commandHelp,
   getCliLang,
@@ -3796,6 +3797,91 @@ function cmdObsidian(args: string[], io: CliIO): number {
   });
 }
 
+function cmdGoal(args: string[], io: CliIO): number {
+  const { values, positionals } = parseCliArgs(args, {
+    outcome: { type: 'string' },
+    session: { type: 'string' },
+    skill: { type: 'string' },
+    host: { type: 'string' },
+    'client-request-id': { type: 'string' },
+  });
+  if (boolValue(values, 'help')) return showHelp(io, 'goal');
+  const sub = positionals[0] ?? 'report';
+  if (sub !== 'report' || positionals.length > 1) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'Unknown goal subcommand.',
+      'Use "memorium goal report --outcome unmet [--session <id>] [--skill <id>]".',
+    );
+  }
+  const outcomeRaw = stringValue(values, 'outcome') ?? 'unmet';
+  if (outcomeRaw !== 'met' && outcomeRaw !== 'unmet') {
+    throw new MemoriumError(
+      'invalid_argument',
+      'Invalid goal outcome.',
+      'Use --outcome met or --outcome unmet.',
+    );
+  }
+  const session = stringValue(values, 'session');
+  const skillIds = listValue(stringValue(values, 'skill'));
+  const host = stringValue(values, 'host');
+  const clientRequestId = stringValue(values, 'client-request-id');
+  const json = boolValue(values, 'json');
+  return withCliService(values, io, (service) => {
+    const result = service.goalReport({
+      outcome: outcomeRaw,
+      ...(session !== undefined ? { sessionId: session } : {}),
+      ...(skillIds !== undefined ? { skillIds } : {}),
+      ...(host !== undefined ? { host } : {}),
+      ...(clientRequestId !== undefined ? { clientRequestId } : {}),
+    });
+    if (json) {
+      io.stdout(okOutput(result, { outcome: result.outcome }));
+    } else if (!result.reported) {
+      io.stdout(`Objetivo "${result.outcome}" registrado sin penalización de skills.\n`);
+    } else {
+      const lines = [
+        `Señal local goal_unmet registrada (sin contenido).`,
+        `  sesión: ${result.session_id ?? '-'} · skills afectadas: ${result.skill_ids.length} · ledger: ${result.ledger_event_id ?? '-'}`,
+        ...result.affected_skills.map(
+          (skill) =>
+            `  - ${skill.id} ${skill.name}: fuerza ${skill.strength_before.toFixed(3)} → ${skill.strength_after.toFixed(3)} (${skill.outcome_applied})`,
+        ),
+        '',
+      ];
+      io.stdout(lines.join('\n'));
+    }
+    return 0;
+  });
+}
+
+function cmdEval(args: string[], io: CliIO): number {
+  const { values, positionals } = parseCliArgs(args, {
+    cases: { type: 'string' },
+    k: { type: 'string' },
+  });
+  if (boolValue(values, 'help')) return showHelp(io, 'eval');
+  if (positionals.length > 0) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'eval does not accept positional arguments.',
+      'Run "memorium eval --help".',
+    );
+  }
+  const casesPath = stringValue(values, 'cases');
+  const k = intValue(values, 'k');
+  const result = runMemoriumEval({
+    ...(casesPath !== undefined ? { casesPath } : {}),
+    ...(k !== undefined ? { k } : {}),
+  });
+  if (boolValue(values, 'json')) {
+    io.stdout(okOutput(result, { fixture_version: result.fixture_version, k: result.sample.k }));
+  } else {
+    io.stdout(formatEvalHuman(result));
+  }
+  return 0;
+}
+
 function cmdStuck(args: string[], io: CliIO): number {
   const { values, positionals } = parseCliArgs(args, {});
   if (boolValue(values, 'help')) return showHelp(io, 'stuck');
@@ -4531,6 +4617,10 @@ export async function main(rawArgv: string[], io: CliIO = createProcessIO()): Pr
         return cmdObsidian(rest, io);
       case 'stuck':
         return cmdStuck(rest, io);
+      case 'goal':
+        return cmdGoal(rest, io);
+      case 'eval':
+        return cmdEval(rest, io);
       case 'sync':
         return await cmdSync(rest, io);
       case 'migrate':

@@ -209,6 +209,10 @@ export interface Settings {
   stuck_repeat_threshold: number;
   stuck_failure_threshold: number;
   passive_capture_max_bytes: number;
+  /** Priming proactivo en hook user-prompt (local, solo skills aprobadas no privadas). */
+  hook_priming_enabled: boolean;
+  hook_priming_max_skills: number;
+  hook_priming_max_bytes: number;
   /** Política de automatización y bandeja de trabajo del workspace. */
   automation: AutomationSettings;
 }
@@ -284,6 +288,9 @@ export const DEFAULT_SETTINGS: Settings = {
   stuck_repeat_threshold: 3,
   stuck_failure_threshold: 5,
   passive_capture_max_bytes: 2_048,
+  hook_priming_enabled: true,
+  hook_priming_max_skills: 2,
+  hook_priming_max_bytes: 800,
   automation: automationPreset('conservative'),
 };
 
@@ -388,6 +395,9 @@ const SettingsOverrideSchema = z
     stuck_repeat_threshold: z.number().int().min(2).max(50).optional(),
     stuck_failure_threshold: z.number().int().min(2).max(100).optional(),
     passive_capture_max_bytes: z.number().int().min(64).max(65_536).optional(),
+    hook_priming_enabled: z.boolean().optional(),
+    hook_priming_max_skills: z.number().int().min(1).max(5).optional(),
+    hook_priming_max_bytes: z.number().int().min(256).max(8_192).optional(),
     review_windows_days: z
       .record(z.string(), z.number().int().positive().nullable())
       .optional(),
@@ -560,6 +570,9 @@ function applyOverride(
   if (override.stuck_repeat_threshold !== undefined) merged.stuck_repeat_threshold = override.stuck_repeat_threshold;
   if (override.stuck_failure_threshold !== undefined) merged.stuck_failure_threshold = override.stuck_failure_threshold;
   if (override.passive_capture_max_bytes !== undefined) merged.passive_capture_max_bytes = override.passive_capture_max_bytes;
+  if (override.hook_priming_enabled !== undefined) merged.hook_priming_enabled = override.hook_priming_enabled;
+  if (override.hook_priming_max_skills !== undefined) merged.hook_priming_max_skills = override.hook_priming_max_skills;
+  if (override.hook_priming_max_bytes !== undefined) merged.hook_priming_max_bytes = override.hook_priming_max_bytes;
 
   if (override.skill_freshness_half_lives_days) {
     for (const [key, days] of Object.entries(override.skill_freshness_half_lives_days)) {

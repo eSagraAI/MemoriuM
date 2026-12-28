@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { MemoriumError } from './errors.js';
 import {
+  GOAL_OUTCOMES,
   OBSERVATION_STATUSES,
   OBSERVATION_TYPES,
   ORIGINS,
@@ -267,6 +268,7 @@ export type LedgerInput = z.input<typeof LedgerInputSchema>;
 export const SkillStatusSchema = z.enum(SKILL_STATUSES);
 export const SkillOutcomeSchema = z.enum(SKILL_OUTCOMES);
 export const SkillOutcomeSourceSchema = z.enum(SKILL_OUTCOME_SOURCES);
+export const GoalOutcomeSchema = z.enum(GOAL_OUTCOMES);
 
 const skillSlugSchema = z
   .string()
@@ -488,10 +490,34 @@ export const SessionFinalizeInputSchema = z
   .object({
     sessionId: sessionIdSchema,
     ...SessionSummaryFields,
+    goalOutcome: GoalOutcomeSchema.optional(),
+    goalSkillIds: z.array(z.string().min(1).max(120)).max(50).optional(),
     clientRequestId: ClientRequestIdSchema.optional(),
   })
   .strict();
 export type SessionFinalizeInput = z.input<typeof SessionFinalizeInputSchema>;
+
+export const SkillPrimeInputSchema = z
+  .object({
+    query: nonEmptyString('query', 4_000),
+    project: z.string().min(1).max(200).optional(),
+    cwd: z.string().min(1).optional(),
+    sessionId: sessionIdSchema.optional(),
+    host: z.string().min(1).max(100).optional(),
+  })
+  .strict();
+export type SkillPrimeInput = z.input<typeof SkillPrimeInputSchema>;
+
+export const GoalReportInputSchema = z
+  .object({
+    outcome: GoalOutcomeSchema,
+    sessionId: sessionIdSchema.optional(),
+    skillIds: z.array(z.string().min(1).max(120)).max(50).optional(),
+    host: z.string().min(1).max(100).optional(),
+    clientRequestId: ClientRequestIdSchema.optional(),
+  })
+  .strict();
+export type GoalReportInput = z.input<typeof GoalReportInputSchema>;
 
 export const ExportInputSchema = z
   .object({

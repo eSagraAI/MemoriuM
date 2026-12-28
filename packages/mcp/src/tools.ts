@@ -285,6 +285,8 @@ const sessionFinalizeInput = z
   .object({
     session_id: z.string().min(1).max(100),
     ...summaryFields,
+    goal_outcome: z.enum(['met', 'unmet']).optional(),
+    goal_skill_ids: z.array(z.string().min(1).max(120)).max(50).optional(),
     client_request_id: clientRequestIdSchema.optional(),
   })
   .strict();
@@ -841,12 +843,14 @@ export const TOOLS: readonly ToolDefinition[] = [
   defineTool({
     name: 'memory_session_finalize',
     description:
-      'Atomically write/update the session summary observation, close the session and record a local finalization journal entry. Retrying the same session returns already_finalized=true without duplicates or reopening.',
+      'Atomically write/update the session summary observation, close the session and record a local finalization journal entry. Optional goal_outcome="unmet" records a local goal_unmet signal (no content) and applies a negative outcome to skills used/primed in the session. Retrying the same session returns already_finalized=true without duplicates or reopening.',
     inputSchema: sessionFinalizeInput,
     handler: (args, ctx) =>
       ctx.service.sessionFinalize({
         sessionId: args.session_id,
         ...mapSummaryFields(args),
+        ...(args.goal_outcome !== undefined ? { goalOutcome: args.goal_outcome } : {}),
+        ...(args.goal_skill_ids !== undefined ? { goalSkillIds: args.goal_skill_ids } : {}),
         ...(args.client_request_id !== undefined ? { clientRequestId: args.client_request_id } : {}),
       }),
   }),

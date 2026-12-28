@@ -94,7 +94,7 @@ Respuesta correcta (`structuredContent`, además del mismo contenido en `content
 - `memory_save_prompt`: **off por defecto**; exige `opt_in: true` (si falta → `privacy_blocked`). `source_inbox_id` actúa como clave de dedupe (`inbox_key` en el almacén). Los prompts son locales y quedan fuera de `memory_export` salvo `include_prompts: true`.
 - Sesiones: `memory_session_start` resuelve proyecto y crea `ses_<ULID>` con lease local (`lease_minutes`, 30 por defecto). `resume: true` crea una sesión nueva (`parent_session_id`, `root_session_id`) sin reabrir ni modificar la raíz; `parent_session_id` exige `resume: true` y mismo proyecto.
 - `memory_session_summary` crea/actualiza la observación `session_summary` (scope `project`, `topic_key` `session/<ulid>`); repetir contenido idéntico no versiona.
-- `memory_session_finalize`: en una transacción escribe/actualiza el resumen, cierra la sesión y crea el journal `session_finalizations` (`summary_observation_id`, `summary_mutation_id`, `summary_hash`). Si el resumen no se envía, reutiliza el existente o crea `"Session closed without an explicit summary."`. Cualquier reintento con el mismo `session_id` devuelve `already_finalized: true` con el mismo resumen y no duplica ni reabre. Una sesión cerrada con `memory_session_end` sin journal no se rellena (`session_already_ended`).
+- `memory_session_finalize`: en una transacción escribe/actualiza el resumen, cierra la sesión y crea el journal `session_finalizations` (`summary_observation_id`, `summary_mutation_id`, `summary_hash`). Si el resumen no se envía, reutiliza el existente o crea `"Session closed without an explicit summary."`. Acepta `goal_outcome?: met|unmet` y `goal_skill_ids?`: `unmet` registra un evento local `goal_unmet` (sin contenido) y aplica `not_helped` a las skills usadas/primed en la sesión o a `goal_skill_ids`; `met` no penaliza. Cualquier reintento con el mismo `session_id` devuelve `already_finalized: true` con el mismo resumen y no duplica ni reabre. Una sesión cerrada con `memory_session_end` sin journal no se rellena (`session_already_ended`).
 - `memory_delete` (admin): soft delete por defecto, `hard: true` permanente; ambos auditados en ledger.
 
 ## Skills: ciclo de vida, test, outcomes, candidates, promoción
@@ -130,7 +130,7 @@ Respuesta correcta (`structuredContent`, además del mismo contenido en `content
 - `memory_session_start`: `{host?, agent?, directory?, project?, cwd?, resume?, parent_session_id?, lease_minutes?, client_request_id?}`.
 - `memory_session_end`: `{session_id, client_request_id?}`.
 - `memory_session_summary`: `{session_id, title?, summary?, goal?, instructions?, discoveries?, accomplished?, next_steps?, relevant_files?, client_request_id?}` (requiere `summary` o alguna sección).
-- `memory_session_finalize`: igual que `memory_session_summary` (el resumen es opcional).
+- `memory_session_finalize`: igual que `memory_session_summary` (el resumen es opcional), más `goal_outcome?: met|unmet` y `goal_skill_ids?: string[]`. Devuelve además `goal_report` en finalizaciones nuevas con `goal_outcome="unmet"`. El hook `user-prompt` no usa tools: hace priming local (`skill_prime`, sin persistir el prompt).
 - `memory_current_project`: `{project?, cwd?}`. Devuelve `project`, `project_id`, `source`, `existed`; nunca rutas absolutas.
 - `memory_list_projects`: `{}`.
 - `memory_stats`: `{}`. `memory_doctor`: `{}` (incluye check `mcp` con perfil/versión).
