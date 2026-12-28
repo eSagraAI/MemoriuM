@@ -4,7 +4,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Memorium REST API",
-    "version": "1.0.1",
+    "version": "1.1.0",
     "description": "Contrato REST /api/v1 congelado para v1. Autenticación Bearer (mrm_...) o cookie de sesión + CSRF. El workspace se deriva del token/sesión; nunca del payload.",
     "license": {
       "name": "MIT"
