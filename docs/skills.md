@@ -44,7 +44,7 @@ La frescura usa `freshness_json` existente (sin migración) y semividas configur
 Fórmula por campo: `freshness_campo = 2^(-dias / semivida)` acotado a `[0,1]`. Cada campo expone:
 
 - `needs_refresh`: `freshness < skill_needs_refresh_threshold` (0.5 por defecto).
-- `state`: `fresh` (`>= 0.75`), `aging` (`< 0.75` pero por encima del umbral) o `expired` (`< umbral`).
+- `state`: `fresh` (`>= 0.75`), `aging` (`>= umbral` pero `< 0.75`) o `expired` (`< umbral`).
 - `reason`: explicación determinista del estado (por ejemplo `expired: freshness 0.489 below threshold 0.50 ...`).
 - La skill añade `expired_fields` con los campos caducados en orden canónico.
 
