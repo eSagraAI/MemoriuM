@@ -171,7 +171,8 @@ The interface has five sections. Each one groups its views in tabs, and every ea
 
 | View | Route | What you can do |
 | --- | --- | --- |
-| Skills | `#/skills`, `#/skills/skl_…` | Search, create drafts, read trigger, steps, checks and why, test, report outcomes, promote with gate feedback, retire, and triage skill candidates. |
+| Skills | `#/skills`, `#/skills/skl_…` | Search, create drafts, read trigger, steps, checks and why, test, report outcomes, promote with gate feedback, retire, and triage skill candidates. The detail shows freshness state/reason per field, expired fields and the consensus component. |
+| Tree | `#/skill-tree` | Read-only skill tree grouped by project and scope: strength/band, freshness per field, outcome usage (distinct actors/sessions), explicit retirement review candidates (flagged only, never auto-archived/deleted) and recommended next action. Basic filters (text, scope, status, refresh/retirement), accessible states, ES/EN, light/dark and 390px layout. |
 | Contexts | `#/contexts` | Versioned project contexts with history, optimistic version and soft delete with reason. |
 | Rules | `#/decisions` | IF/THEN rules (`apply|ask|refresh`), approve or retire, evaluate a situation, decision journal (hashes only). |
 
@@ -209,6 +210,10 @@ All `/api/v1` routes return `{ ok: true, data }` or `{ ok: false, error: { code,
 | `GET /api/v1/dashboard/prompts` | `owner`, `approver` | Lists redacted prompts only when policy allows (local mode or `shared_transport_allow_prompts`); otherwise `{allowed:false, reason, policy:'disabled'}` and no records. |
 | `DELETE /api/v1/dashboard/prompts/:id` | `owner` | Hard-deletes a prompt when policy allows; audited as `prompt.delete` with content hash (never content). |
 | `POST /api/v1/dashboard/backup` | `owner` | Creates a verified encrypted local backup from `{ passphrase }` in the body; audited as `backup.create`. |
+| `GET /api/v1/skills/tree` | Any authenticated role | Read-only skill tree grouped by project and scope with life health, `expired_fields`, outcome usage/consensus, retirement review candidates (never mutated) and recommended action. Query: `project`, `all_projects`, `scopes`, `statuses`. |
+| `GET /api/v1/skills/:id/export-md` | Any authenticated role (private needs explicit flag + author/approver) | Exports one permitted skill as redacted portable `SKILL.md` (`?include_private=true`). |
+| `POST /api/v1/skills/import-md` | `owner`, `approver`, `member` | Validates a portable `SKILL.md` and creates a draft (never approves/publishes); duplicate slug conflict is explicit (`revision_conflict`, or `on_conflict=skip`). |
+| `POST /api/v1/skills/:id/refresh` | `owner`, `approver`, `member` | Guided partial refresh of selected or expired fields (`blocks`), creating a new version while preserving the rest of the skill and its freshness. |
 | `POST /api/v1/observations/:id/pin` | `owner`, `approver`, `member` | Pins/unpins an observation locally (`{ pinned: boolean }`), incrementing its revision. |
 | `GET /api/v1/work/items/:queue/:id/context` | `owner`, `approver`, `member`, `reader` | Read-only, redacted context of an open inbox item (item, policy, context), the same data as the MCP tool `work_inspect`. Returns `404` when the item is closed or outside the caller's queues, scopes or projects. |
 

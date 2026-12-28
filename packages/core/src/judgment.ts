@@ -15,6 +15,8 @@ import {
  * Cualquier cambio aquí exige actualizar los tests que congelan los valores.
  */
 
+export type FreshnessBlockState = 'fresh' | 'aging' | 'expired';
+
 export interface FreshnessBlockView {
   block: SkillBlockName;
   verified_at: string;
@@ -22,6 +24,9 @@ export interface FreshnessBlockView {
   half_life_days: number;
   freshness: number;
   needs_refresh: boolean;
+  state: FreshnessBlockState;
+  /** Explicación determinista del estado del campo (supera o no el umbral de refresco). */
+  reason: string;
 }
 
 export interface SkillFreshnessView {
@@ -33,6 +38,8 @@ export interface SkillFreshnessView {
   needs_refresh: boolean;
   stale_reported: boolean;
   stale_at: string | null;
+  /** Bloques/campos por debajo del umbral de refresco, en orden canónico. */
+  expired_fields: SkillBlockName[];
   blocks: FreshnessBlockView[];
 }
 
@@ -43,7 +50,13 @@ export interface SkillOutcomeSummary {
   weighted_success: number;
   raw_success_rate: number;
   positive_actors: number;
+  /** Sesiones distintas con outcome positivo (canal de independencia adicional al actor). */
+  positive_sessions: number;
+  /** Días-actor distintos con outcome positivo (máximo uno por actor y día UTC). */
+  positive_actor_days: number;
   diversity: number;
+  /** Componente de consenso por agentes/sesiones independientes: `1 + w * ln(1 + unidades_independientes)`. */
+  consensus: number;
   recency: number;
   strength: number;
   last_outcome_at: string | null;
@@ -99,14 +112,22 @@ export function outcomeWeight(
  * h = Σ pesos positivos, m = Σ pesos negativos.
  * Cada actor cuenta como máximo una vez por skill y día (UTC) para h y para m:
  * se toma el peso máximo del actor/día en cada signo para evitar inflado.
+ *
+ * Consenso: los actores distintos cuentan una unidad independiente cada uno; las
+ * sesiones adicionales del mismo actor suman 0.5 cada una (repetir en la misma
+ * sesión o el mismo día no añade independencia). `consensus = 1 + w * ln(1 + unidades)`.
+ * `strength = posterior * diversity * consensus * recency`.
  */
 export function aggregateSkillOutcomes(
-  outcomes: readonly Pick<SkillOutcomeRow, 'actor_id' | 'outcome' | 'source' | 'created_at'>[],
+  outcomes: readonly (Pick<SkillOutcomeRow, 'actor_id' | 'outcome' | 'source' | 'created_at'> &
+    Partial<Pick<SkillOutcomeRow, 'session_id'>>)[],
   settings: Settings,
   nowIso: string,
 ): SkillOutcomeSummary {
   const perActorDay = new Map<string, { positive: number; negative: number }>();
   const positiveActors = new Set<string>();
+  const positiveSessions = new Set<string>();
+  const actorSessions = new Map<string, Set<string>>();
   let lastOutcomeAt: string | null = null;
   let positiveCount = 0;
   let negativeCount = 0;
@@ -119,6 +140,13 @@ export function aggregateSkillOutcomes(
     if (contribution.sign === 'positive') {
       bucket.positive = Math.max(bucket.positive, contribution.weight);
       positiveActors.add(outcome.actor_id);
+      const sessionId = typeof outcome.session_id === 'string' && outcome.session_id.length > 0 ? outcome.session_id : null;
+      if (sessionId !== null) {
+        positiveSessions.add(sessionId);
+        const sessions = actorSessions.get(outcome.actor_id) ?? new Set<string>();
+        sessions.add(sessionId);
+        actorSessions.set(outcome.actor_id, sessions);
+      }
       positiveCount += 1;
     } else {
       bucket.negative = Math.max(bucket.negative, contribution.weight);
@@ -132,18 +160,27 @@ export function aggregateSkillOutcomes(
 
   let h = 0;
   let m = 0;
+  let positiveActorDays = 0;
   for (const bucket of perActorDay.values()) {
     h += bucket.positive;
     m += bucket.negative;
+    if (bucket.positive > 0) positiveActorDays += 1;
   }
 
+  let extraSessions = 0;
+  for (const sessions of actorSessions.values()) {
+    extraSessions += Math.max(0, sessions.size - 1);
+  }
+  const independentUnits = positiveActors.size + 0.5 * extraSessions;
   const posterior = (h + 1) / (h + m + 2);
   const diversity = 1 + Math.log(1 + positiveActors.size);
+  const consensus =
+    1 + settings.skill_consensus_weight * Math.log(1 + independentUnits);
   const recency =
     lastOutcomeAt === null
       ? 1
       : 0.5 + 0.5 * 2 ** (-daysBetweenClamped(lastOutcomeAt, nowIso) / settings.skill_recency_half_life_days);
-  const strength = posterior * diversity * recency;
+  const strength = posterior * diversity * consensus * recency;
 
   return {
     h,
@@ -152,7 +189,10 @@ export function aggregateSkillOutcomes(
     weighted_success: posterior,
     raw_success_rate: h + m > 0 ? h / (h + m) : 0,
     positive_actors: positiveActors.size,
+    positive_sessions: positiveSessions.size,
+    positive_actor_days: positiveActorDays,
     diversity,
+    consensus,
     recency,
     strength,
     last_outcome_at: lastOutcomeAt,
@@ -189,13 +229,27 @@ export function computeSkillFreshness(
     const verifiedAt = freshness[block] ?? fallbackVerifiedAt;
     const halfLife = settings.skill_freshness_half_lives_days[block];
     const value = blockFreshness(verifiedAt, nowIso, halfLife);
+    const days = daysBetweenClamped(verifiedAt, nowIso);
+    const blockNeedsRefresh = value < settings.skill_needs_refresh_threshold;
+    const state: FreshnessBlockState = blockNeedsRefresh
+      ? 'expired'
+      : value < 0.75
+        ? 'aging'
+        : 'fresh';
+    const reason = blockNeedsRefresh
+      ? `expired: freshness ${value.toFixed(3)} below threshold ${settings.skill_needs_refresh_threshold.toFixed(2)} after ${days.toFixed(1)}d (half-life ${halfLife}d)`
+      : state === 'aging'
+        ? `aging: freshness ${value.toFixed(3)} after ${days.toFixed(1)}d (half-life ${halfLife}d)`
+        : `fresh: freshness ${value.toFixed(3)} (half-life ${halfLife}d)`;
     blocks.push({
       block,
       verified_at: verifiedAt,
-      days: daysBetweenClamped(verifiedAt, nowIso),
+      days,
       half_life_days: halfLife,
       freshness: value,
-      needs_refresh: value < settings.skill_needs_refresh_threshold,
+      needs_refresh: blockNeedsRefresh,
+      state,
+      reason,
     });
     if (value < minFresh) {
       minFresh = value;
@@ -217,6 +271,7 @@ export function computeSkillFreshness(
     needs_refresh: needsRefresh,
     stale_reported: staleReported,
     stale_at: staleAt ?? null,
+    expired_fields: blocks.filter((block) => block.needs_refresh).map((block) => block.block),
     blocks,
   };
 }

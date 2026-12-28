@@ -274,14 +274,15 @@ describe('Fase 3 — ciclo de vida de skills, frescura y ranking', () => {
       t.service.skillPromote(id, { targetScope: 'project', approve: true });
       expect(created.skill.freshness.oldest_block).toBe('why');
 
-      // +40 días: details (30d) cae por debajo de 0.5; steps/checks (90d) aún no.
+      // +40 días: details (30d) cae por debajo de 0.5; steps (60d) aún no.
       clock.advanceDays(40);
       const old = t.service.skillGet(id).skill;
       expect(old.freshness.needs_refresh).toBe(true);
       expect(old.freshness.oldest_block).toBe('details');
+      expect(old.freshness.expired_fields).toEqual(['details']);
       const blocks = Object.fromEntries(old.freshness.blocks.map((block) => [block.block, block.freshness]));
       expect(blocks.details).toBeCloseTo(2 ** (-40 / 30), 10);
-      expect(blocks.steps).toBeCloseTo(2 ** (-40 / 90), 10);
+      expect(blocks.steps).toBeCloseTo(2 ** (-40 / 60), 10);
       expect(blocks.why).toBeCloseTo(2 ** (-40 / 365), 10);
       expect(old.needs_refresh).toBe(true);
 

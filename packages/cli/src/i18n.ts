@@ -258,14 +258,19 @@ MEMORIUM_HOOK_CAPTURE_PROMPTS=1 (explicit opt-in).`,
   create --name <n> --trigger <t> --steps "a|b" --checks "c|d" --why <w> [--summary <s>] [--scope project|private|team|global] [--project <n>] [--tags a,b]
   import <pack.json> [--project <n>] [--scope <scope>]
   update <id|prefix> [--name] [--summary] [--trigger] [--steps] [--checks] [--why] [--anti-patterns] [--references] [--tags] [--reason] [--expected-version N]
+  refresh <id> [--blocks why|trigger|steps|checks|details] [--trigger] [--steps] [--checks] [--why] [--anti-patterns] [--references] [--reason] [--expected-version N]
   get <id|slug> [--history [--history-limit N]]
+  tree [--project <n> | --all-projects] [--scope <scope>] [--status <status>]
   search [query] [--project <n> | --all-projects] [--scope <scope>] [--status <status>] [--include-drafts] [--mode default|any|all] [--limit N] [--force-no-match]
   test <id> [--query <q>] [--queries "a|b"]
   outcome <id> <helped|not_helped|stale|passed|failed> --source <user_confirmed|agent_reported|inferred|ci> [--evidence <text>] [--session <id>] [--host <host>] [--actor-key <k>]
   candidates [--dedupe-key <k> --evidence <text>] [--decision drafted|dismissed] [--status offered|drafted|dismissed] [--project <n>]
   promote <id> [--scope project|team|global|private] [--approve] [--reason <reason>]
   deprecate <id> [--reason <reason>] [--archive]
+  export-md <id|slug> [--out SKILL.md] [--include-private]
+  import-md <SKILL.md> [--project <n>] [--scope <scope>] [--on-conflict error|skip]
   Skills start as drafts; they never appear in assist/search until explicitly approved.
+  SKILL.md import always creates a draft; export redacts secrets and private fields first.
   --steps/--checks/--anti-patterns/--references accept a JSON array or a list separated by | or newlines.`,
   ledger: `Usage: memorium ledger [--event-type <type>] [--entity-type <type>] [--entity-id <id>]
        [--skill <skl_id>] [--query-hash <sha256>] [--session <id>] [--actor <id>] [--limit N] [--data-dir path] [--json]
@@ -524,14 +529,19 @@ MEMORIUM_HOOK_CAPTURE_PROMPTS=1 (opt-in explícito).`,
   create --name <n> --trigger <t> --steps "a|b" --checks "c|d" --why <w> [--summary <s>] [--scope project|private|team|global] [--project <n>] [--tags a,b]
   import <pack.json> [--project <n>] [--scope <ámbito>]
   update <id|prefijo> [--name] [--summary] [--trigger] [--steps] [--checks] [--why] [--anti-patterns] [--references] [--tags] [--reason] [--expected-version N]
+  refresh <id> [--blocks why|trigger|steps|checks|details] [--trigger] [--steps] [--checks] [--why] [--anti-patterns] [--references] [--reason] [--expected-version N]
   get <id|slug> [--history [--history-limit N]]
+  tree [--project <n> | --all-projects] [--scope <ámbito>] [--status <estado>]
   search [consulta] [--project <n> | --all-projects] [--scope <ámbito>] [--status <estado>] [--include-drafts] [--mode default|any|all] [--limit N] [--force-no-match]
   test <id> [--query <q>] [--queries "a|b"]
   outcome <id> <helped|not_helped|stale|passed|failed> --source <user_confirmed|agent_reported|inferred|ci> [--evidence <texto>] [--session <id>] [--host <host>] [--actor-key <k>]
   candidates [--dedupe-key <k> --evidence <texto>] [--decision drafted|dismissed] [--status offered|drafted|dismissed] [--project <n>]
   promote <id> [--scope project|team|global|private] [--approve] [--reason <motivo>]
   deprecate <id> [--reason <motivo>] [--archive]
+  export-md <id|slug> [--out SKILL.md] [--include-private]
+  import-md <SKILL.md> [--project <n>] [--scope <ámbito>] [--on-conflict error|skip]
   Las skills nacen en borrador; nunca aparecen en assist/search hasta aprobación explícita.
+  import-md siempre crea un borrador; export-md redacta secretos y datos privados antes de escribir.
   Argumentos --steps/--checks/--anti-patterns/--references aceptan JSON array o lista separada por | o saltos de línea.`,
   ledger: `Uso: memorium ledger [--event-type <tipo>] [--entity-type <tipo>] [--entity-id <id>]
        [--skill <skl_id>] [--query-hash <sha256>] [--session <id>] [--actor <id>] [--limit N] [--data-dir ruta] [--json]
@@ -747,7 +757,7 @@ Commands:
   mcp        Serves MCP stdio (core|agent|admin profiles)
   hook       Native hook runner: memorium hook <host> <event> (JSON on stdin/stdout)
   setup      Idempotent MCP configuration (claude-code, generic, codex, opencode, ...)
-  skill      Skills: create|update|get|search|test|outcome|candidates|promote|deprecate
+  skill      Skills: create|update|refresh|get|tree|search|test|outcome|candidates|promote|deprecate|import-md|export-md
   ledger     Queries the append-only ledger (activations, no_match, outcomes, approvals)
   stats      Value receipt: estimated token savings, hit/no-match rates, skills, break-even
   settings   Shows or updates versioned settings (formulas, thresholds, budgets)
@@ -822,7 +832,7 @@ Comandos:
   mcp        Sirve MCP stdio (perfiles core|agent|admin)
   hook       Runner de hooks nativo: memorium hook <host> <evento> (JSON por stdin/stdout)
   setup      Configuración MCP idempotente (claude-code, generic, codex, opencode, ...)
-  skill      Skills: create|update|get|search|test|outcome|candidates|promote|deprecate
+  skill      Skills: create|update|refresh|get|tree|search|test|outcome|candidates|promote|deprecate|import-md|export-md
   ledger     Consulta el ledger append-only (activaciones, no_match, outcomes, aprobaciones)
   stats      Recibo de valor: ahorro estimado, hit/no_match, skills, punto de equilibrio
   settings   Muestra o actualiza ajustes versionados (fórmulas, umbrales, presupuestos)

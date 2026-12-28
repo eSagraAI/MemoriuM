@@ -45,7 +45,7 @@ pnpm memorium context --project demo --older-history
 
 ## 3. Conectar cualquier agente-CLI por MCP (vía principal)
 
-MemoriuM es agnóstico de host: cualquier cliente MCP (stdio o Streamable HTTP) puede usarlo. Perfiles: `core` 8 tools, `agent` 40, `admin` 65 (ver [mcp-v1.json](protocol/mcp-v1.json)).
+MemoriuM es agnóstico de host: cualquier cliente MCP (stdio o Streamable HTTP) puede usarlo. Perfiles: `core` 8 tools, `agent` 44, `admin` 69 (ver [mcp-v1.json](protocol/mcp-v1.json)).
 
 ```bash
 # Servidor MCP stdio (perfil agent por defecto)

@@ -6,6 +6,8 @@ export * from './config.js';
 export * from './redact.js';
 export * from './security.js';
 export * from './skill-pack.js';
+export * from './skill-markdown.js';
+export * from './skill-tree.js';
 export * from './project.js';
 export * from './search.js';
 export * from './context.js';

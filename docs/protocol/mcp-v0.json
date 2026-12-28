@@ -17,7 +17,7 @@
       ]
     },
     "agent": {
-      "tool_count": 40,
+      "tool_count": 44,
       "tools": [
         "memory_assist",
         "memory_search",
@@ -46,6 +46,10 @@
         "skill_candidates",
         "skill_promote",
         "skill_deprecate",
+        "skill_tree",
+        "skill_refresh",
+        "skill_export_md",
+        "skill_import_md",
         "project_context_get",
         "project_context_save",
         "decision_evaluate",
@@ -62,7 +66,7 @@
       ]
     },
     "admin": {
-      "tool_count": 65,
+      "tool_count": 69,
       "tools": [
         "memory_assist",
         "memory_search",
@@ -94,6 +98,10 @@
         "skill_candidates",
         "skill_promote",
         "skill_deprecate",
+        "skill_tree",
+        "skill_refresh",
+        "skill_export_md",
+        "skill_import_md",
         "project_context_get",
         "project_context_save",
         "decision_evaluate",
@@ -1804,6 +1812,219 @@
         },
         "required": [
           "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "skill_tree": {
+      "description": "Read-only skill tree grouped by project and scope with life health per skill: strength/band, freshness state, expired fields with reasons, outcome usage (distinct actors/sessions), explicit retirement review candidates (never auto-archived/deleted) and recommended next action. Respects scopes, projects and private policy.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "cwd": {
+            "type": "string",
+            "minLength": 1
+          },
+          "all_projects": {
+            "default": false,
+            "type": "boolean"
+          },
+          "scopes": {
+            "minItems": 1,
+            "maxItems": 4,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "private",
+                "project",
+                "team",
+                "global"
+              ]
+            }
+          },
+          "statuses": {
+            "minItems": 1,
+            "maxItems": 4,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "draft",
+                "approved",
+                "deprecated",
+                "archived"
+              ]
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "skill_refresh": {
+      "description": "Guided partial refresh of a skill: refreshes only the indicated or expired blocks/fields (why, trigger, steps, checks, details), creates a new version and resets approved skills to draft. Content for other blocks is preserved with its freshness. Never deletes; a fresh skill with no blocks requires explicit blocks.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "blocks": {
+            "minItems": 1,
+            "maxItems": 5,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "why",
+                "trigger",
+                "steps",
+                "checks",
+                "details"
+              ]
+            }
+          },
+          "trigger": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "steps": {
+            "minItems": 1,
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 2000
+            }
+          },
+          "checks": {
+            "minItems": 1,
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 2000
+            }
+          },
+          "why": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "anti_patterns": {
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 2000
+            }
+          },
+          "references": {
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 2000
+            }
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "expected_version": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "client_request_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "skill_export_md": {
+      "description": "Export one permitted skill as portable SKILL.md (YAML frontmatter name/description plus slug/tags/language extensions and Markdown sections for trigger, steps, checks, why, anti-patterns and references). Secrets and <private> are redacted first. Private skills require include_private=true explicitly.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "include_private": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "skill_import_md": {
+      "description": "Import a portable SKILL.md as a draft skill through the standard human gate (never auto-approved/published). Validates frontmatter and sections, redacts secrets, preserves trigger/steps/checks/why/anti-patterns/tags/language. Duplicate slug: same content is idempotent; different content returns revision_conflict unless on_conflict=skip.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "markdown": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100000
+          },
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "cwd": {
+            "type": "string",
+            "minLength": 1
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "private",
+              "project",
+              "team",
+              "global"
+            ]
+          },
+          "on_conflict": {
+            "default": "error",
+            "type": "string",
+            "enum": [
+              "error",
+              "skip"
+            ]
+          },
+          "client_request_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          }
+        },
+        "required": [
+          "markdown"
         ],
         "additionalProperties": false
       }

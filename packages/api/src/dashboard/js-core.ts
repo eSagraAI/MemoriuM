@@ -220,6 +220,7 @@ const SECTIONS = [
   ] },
   { key: 'skills', label: msg('Skills y reglas'), short: msg('Skills'), route: 'skills', allow: canRead, tabs: [
     { route: 'skills', label: msg('Skills') },
+    { route: 'skill-tree', label: msg('Árbol') },
     { route: 'contexts', label: msg('Contextos') },
     { route: 'decisions', label: msg('Reglas') }
   ] },
@@ -244,6 +245,7 @@ const VIEWS = {
   overview: viewToday, inbox: viewInbox, automation: viewAutomation, approvals: viewApprovals, privacy: viewPrivacy,
   conflicts: viewConflicts, review: viewReview, observations: viewObservations, sessions: viewSessions,
   projects: viewProjects, graph: viewGraph, prompts: viewPrompts, assist: viewAssist, skills: viewSkills,
+  'skill-tree': viewSkillTree,
   contexts: viewContexts, decisions: viewDecisions, system: viewSystem, sync: viewSync, ledger: viewLedger,
   value: viewValue, audit: viewAudit, access: viewAccess, data: viewData, settings: viewSettings
 };

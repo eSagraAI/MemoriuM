@@ -17,8 +17,8 @@ e resolver problemas do MemoriuM.
   handoffs) e skills (procedimentos com trigger, passos, checks e porquê).
   Skills nascem como rascunho e precisam de aprovação explícita.
 - **MCP para qualquer agente** — stdio (`memorium mcp`) e Streamable HTTP
-  (`/mcp`) com o SDK oficial. Perfis: `core` (8 tools), `agent` (38),
-  `admin` (64). Setup de host em um comando para Claude Code, Codex,
+  (`/mcp`) com o SDK oficial. Perfis: `core` (8 tools), `agent` (44),
+  `admin` (69). Setup de host em um comando para Claude Code, Codex,
   OpenCode, Cursor, Gemini e Windsurf.
 - **Painel local** — `memorium dashboard` serve um painel autocontido
   (Hoje, Caixa de entrada, Memória, Skills e regras, Sistema) com tema

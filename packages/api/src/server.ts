@@ -246,10 +246,12 @@ const MUTATING_TOOLS = new Set([
   'memory_forget_subject',
   'skill_create',
   'skill_update',
+  'skill_refresh',
   'skill_report_outcome',
   'skill_candidates',
   'skill_promote',
   'skill_deprecate',
+  'skill_import_md',
   'approval_decide',
   'workspace_create',
   'workspace_update_settings',
@@ -1615,6 +1617,38 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
     return { ok: true, data: makeServiceForAuth(auth).skillCreate(skillCreateFromBody(body)) };
   });
 
+  app.get('/api/v1/skills/tree', async (request) => {
+    const auth = resolveAuth(request, false);
+    const query = request.query as Record<string, string | undefined>;
+    assertProjectScope(auth, query.project, query.all_projects === 'true');
+    return {
+      ok: true,
+      data: makeServiceForAuth(auth).skillTree({
+        ...(query.project ? { project: query.project } : {}),
+        ...(query.cwd ? { cwd: query.cwd } : {}),
+        allProjects: query.all_projects === 'true',
+        ...(query.scopes ? { scopes: query.scopes.split(',') as never } : {}),
+        ...(query.statuses ? { statuses: query.statuses.split(',') as never } : {}),
+      }),
+    };
+  });
+
+  app.post('/api/v1/skills/import-md', async (request) => {
+    const auth = resolveAuth(request, true);
+    assertHttpRole(['owner', 'approver', 'member'], auth, 'import skills');
+    const body = withoutWorkspaceId(request.body);
+    return {
+      ok: true,
+      data: makeServiceForAuth(auth).skillImportMd(str(body.markdown) ?? '', {
+        ...(str(body.project) !== undefined ? { project: str(body.project) } : {}),
+        ...(str(body.cwd) !== undefined ? { cwd: str(body.cwd) } : {}),
+        ...(str(body.scope) !== undefined ? { scope: str(body.scope) as never } : {}),
+        ...(str(body.on_conflict) !== undefined ? { onConflict: str(body.on_conflict) as never } : {}),
+        ...(str(body.client_request_id) !== undefined ? { clientRequestId: str(body.client_request_id) } : {}),
+      }),
+    };
+  });
+
   app.get('/api/v1/skills', async (request) => {
     const auth = resolveAuth(request, false);
     const query = request.query as Record<string, string | undefined>;
@@ -1632,6 +1666,40 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
         ...(query.mode ? { mode: query.mode as never } : {}),
         ...(query.limit ? { limit: Number(query.limit) } : {}),
         forceNoMatch: query.force_no_match === 'true',
+      }),
+    };
+  });
+
+  app.get('/api/v1/skills/:id/export-md', async (request) => {
+    const auth = resolveAuth(request, false);
+    const params = request.params as { id: string };
+    const query = request.query as Record<string, string | undefined>;
+    return {
+      ok: true,
+      data: makeServiceForAuth(auth).skillExportMd(params.id, {
+        includePrivate: query.include_private === 'true',
+      }),
+    };
+  });
+
+  app.post('/api/v1/skills/:id/refresh', async (request) => {
+    const auth = resolveAuth(request, true);
+    assertHttpRole(['owner', 'approver', 'member'], auth, 'refresh skills');
+    const params = request.params as { id: string };
+    const body = withoutWorkspaceId(request.body);
+    return {
+      ok: true,
+      data: makeServiceForAuth(auth).skillRefresh(params.id, {
+        ...(strArray(body.blocks) !== undefined ? { blocks: strArray(body.blocks) as never } : {}),
+        ...(str(body.trigger) !== undefined ? { trigger: str(body.trigger) } : {}),
+        ...(strArray(body.steps) !== undefined ? { steps: strArray(body.steps) } : {}),
+        ...(strArray(body.checks) !== undefined ? { checks: strArray(body.checks) } : {}),
+        ...(str(body.why) !== undefined ? { why: str(body.why) } : {}),
+        ...(strArray(body.anti_patterns) !== undefined ? { antiPatterns: strArray(body.anti_patterns) } : {}),
+        ...(strArray(body.references) !== undefined ? { references: strArray(body.references) } : {}),
+        ...(str(body.reason) !== undefined ? { reason: str(body.reason) } : {}),
+        ...(num(body.expected_version) !== undefined ? { expectedVersion: num(body.expected_version) } : {}),
+        ...(str(body.client_request_id) !== undefined ? { clientRequestId: str(body.client_request_id) } : {}),
       }),
     };
   });
