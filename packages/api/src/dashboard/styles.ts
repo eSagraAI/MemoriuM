@@ -215,7 +215,7 @@ a.row:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
 [role="search"] .input { padding-left: 36px; padding-right: 12px; }
 [role="search"] .input:placeholder-shown:not(:focus) { padding-right: 132px; }
 .search-hint { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); font-size: 12px; color: var(--ink-3); white-space: nowrap; pointer-events: none; }
-[role="search"]:focus-within .search-hint, [role="search"]:has(.input:not(:placeholder-shown)) .search-hint { display: none; }
+[role="search"]:focus-within .search-hint, [role="search"] .input:not(:placeholder-shown) ~ .search-hint { display: none; }
 .list-tools { display: grid; gap: 10px; margin-bottom: 14px; }
 .reading > .list-tools { display: flex; flex-wrap: wrap; margin-bottom: -16px; }
 .reading > .list-tools > .select, .reading > .list-tools > .input { width: auto; flex: 0 1 240px; }
