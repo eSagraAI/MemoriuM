@@ -37,7 +37,7 @@ self-hosted 记忆，通过 **MCP** 暴露：可验证的观察与已批准的 s
 
 ## 快速开始
 
-需要 **Node.js ≥ 24** 与 **pnpm 11.x**。
+需要 **Node.js ≥ 22 LTS** 与 **pnpm 11.x**。
 
 ```bash
 git clone https://github.com/eSagraAI/MemoriuM.git
@@ -58,7 +58,12 @@ pnpm memorium save --project demo --title "Retry policy" \
   --content "Exponential backoff with jitter, max 5 attempts." \
   --type decision --scope project
 pnpm memorium search "backoff retries" --project demo
+
+# 单行快速保存：标题自动从内容派生
+pnpm memorium save "Retry policy: exponential backoff with jitter, max 5 attempts."
 ```
+
+CLI 输出默认使用英文，除非系统 locale 为西班牙语。可通过全局参数 `--lang en|es` 或环境变量 `MEMORIUM_LANG` 确定性地选择语言（`--help`、`doctor`、`search`、`save`、`init` 已本地化；JSON 输出不变）。
 
 完整指南：[docs/quickstart.md](docs/quickstart.md)。最新 release：
 [github.com/eSagraAI/MemoriuM/releases](https://github.com/eSagraAI/MemoriuM/releases)

@@ -44,7 +44,7 @@ MemoriuM.
 
 ## Quickstart
 
-Needs **Node.js ≥ 24** and **pnpm 11.x**.
+Needs **Node.js ≥ 22 LTS** and **pnpm 11.x**.
 
 ```bash
 git clone https://github.com/eSagraAI/MemoriuM.git
@@ -65,7 +65,12 @@ pnpm memorium save --project demo --title "Retry policy" \
   --content "Exponential backoff with jitter, max 5 attempts." \
   --type decision --scope project
 pnpm memorium search "backoff retries" --project demo
+
+# Quick one-line save: the title is derived from the text
+pnpm memorium save "Retry policy: exponential backoff with jitter, max 5 attempts."
 ```
+
+CLI output defaults to English unless your system locale is Spanish. Choose the language deterministically with the global flag `--lang en|es` or the `MEMORIUM_LANG` environment variable (`--help`, `doctor`, `search`, `save` and `init` are localized; JSON output is unchanged).
 
 Full walkthrough: [docs/quickstart.md](docs/quickstart.md). Latest release:
 [github.com/eSagraAI/MemoriuM/releases](https://github.com/eSagraAI/MemoriuM/releases)

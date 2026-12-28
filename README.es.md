@@ -46,7 +46,7 @@ y resolver problemas de MemoriuM.
 
 ## Inicio rápido
 
-Necesitas **Node.js ≥ 24** y **pnpm 11.x**.
+Necesitas **Node.js ≥ 22 LTS** y **pnpm 11.x**.
 
 ```bash
 git clone https://github.com/eSagraAI/MemoriuM.git
@@ -67,7 +67,12 @@ pnpm memorium save --project demo --title "Retry policy" \
   --content "Exponential backoff with jitter, max 5 attempts." \
   --type decision --scope project
 pnpm memorium search "backoff retries" --project demo
+
+# Guardado rápido de una línea: el título se deriva del texto
+pnpm memorium save "Política de reintentos: backoff exponencial con jitter, máx 5 intentos."
 ```
+
+La salida de la CLI usa inglés por defecto salvo que el locale del sistema sea español. Elige el idioma de forma determinista con el flag global `--lang en|es` o la variable `MEMORIUM_LANG` (`--help`, `doctor`, `search`, `save` e `init` están localizados; la salida JSON no cambia).
 
 Guía completa: [docs/quickstart.md](docs/quickstart.md). Última release:
 [github.com/eSagraAI/MemoriuM/releases](https://github.com/eSagraAI/MemoriuM/releases)
