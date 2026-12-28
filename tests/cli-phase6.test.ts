@@ -37,7 +37,7 @@ function run(args: string[], options: { cwd?: string; dir?: string; input?: stri
     cwd: options.cwd,
     input: options.input,
     encoding: 'utf8',
-    env: { ...process.env, ...(options.env ?? {}) },
+    env: { ...process.env, MEMORIUM_LANG: 'es', ...(options.env ?? {}) },
     timeout: 60_000,
   });
   return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
@@ -48,7 +48,7 @@ function runAsync(args: string[], options: { cwd?: string; dir?: string; env?: R
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [CLI_PATH, ...fullArgs], {
       cwd: options.cwd,
-      env: { ...process.env, ...(options.env ?? {}) },
+      env: { ...process.env, MEMORIUM_LANG: 'es', ...(options.env ?? {}) },
     });
     let stdout = '';
     let stderr = '';

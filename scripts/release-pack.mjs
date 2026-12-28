@@ -63,7 +63,7 @@ fs.writeFileSync(
   [
     `Memorium ${version} (node package)`,
     '',
-    'Requisitos: Node.js >= 24 (node:sqlite con FTS5).',
+    'Requisitos: Node.js >= 22 LTS (node:sqlite con FTS5).',
     'Uso (desde el directorio extraído):',
     '  node dist/index.js --help',
     '  node dist/index.js setup generic --target-dir <proyecto>',
@@ -71,7 +71,7 @@ fs.writeFileSync(
     '  node dist/index.js serve',
     '  node dist/index.js dashboard',
     '',
-    'Verificado con Node 24.22.3; Windows/Linux/macOS.',
+    'Verificado con Node 22.23.2 y 24.22.3; Windows/Linux/macOS.',
     '',
   ].join('\n'),
   'utf8',

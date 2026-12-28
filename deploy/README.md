@@ -8,7 +8,7 @@
 
 | Archivo | Uso |
 |---|---|
-| `Dockerfile` | Imagen multi-stage `node:24-bookworm-slim` (Node 24 con `node:sqlite` + FTS5). Instala con `--frozen-lockfile --ignore-scripts`, compila `packages/core`, `packages/mcp`, `packages/api` y `packages/cli`, empaqueta con `pnpm deploy --prod --legacy` y ejecuta `memorium serve`. Construible para `linux/amd64` y `linux/arm64` con BuildKit (`pnpm docker:multiarch`). |
+| `Dockerfile` | Imagen multi-stage `node:24-bookworm-slim` (Node 24 con `node:sqlite` + FTS5; el paquete local/MCP requiere Node ≥ 22 LTS). Instala con `--frozen-lockfile --ignore-scripts`, compila `packages/core`, `packages/mcp`, `packages/api` y `packages/cli`, empaqueta con `pnpm deploy --prod --legacy` y ejecuta `memorium serve`. Construible para `linux/amd64` y `linux/arm64` con BuildKit (`pnpm docker:multiarch`). |
 | `docker-compose.yml` | Servicio `memorium` con volumen `memorium-data` montado en `/data`, bind en `127.0.0.1:8787` y healthcheck `/health` (solo `status=ok` cuenta como sano; `degraded` sin backup reciente verificado marca el contenedor `unhealthy`). Servicio `caddy` opcional bajo `--profile tls`. |
 | `Caddyfile` | Reverse proxy de ejemplo con TLS automático; MemoriuM escucha HTTP en la red interna. |
 

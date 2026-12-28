@@ -183,7 +183,7 @@ function runCli(
     cwd: options.cwd ?? process.cwd(),
     input: options.input,
     encoding: 'utf8',
-    env: { ...process.env, ...options.env },
+    env: { ...process.env, MEMORIUM_LANG: 'es', ...options.env },
     maxBuffer: 64 * 1024 * 1024,
   });
   if (result.error) throw result.error;

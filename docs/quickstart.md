@@ -1,12 +1,12 @@
 # Quickstart — MemoriuM en local
 
 - **Fecha:** 2026-12-27
-- **Alcance:** puesta en marcha local-first en Windows, Linux o macOS con Node.js ≥ 24 y pnpm 11. Todo funciona sin red, sin SaaS y sin servicios de pago.
+- **Alcance:** puesta en marcha local-first en Windows, Linux o macOS con Node.js ≥ 22 LTS y pnpm 11. Todo funciona sin red, sin SaaS y sin servicios de pago.
 - **Referencias:** [README](../README.md) · [contrato MCP](protocol/mcp-contract.md) · [hosts MCP](protocol/hosts.md) · [selfhost](selfhost.md) · [seguridad y hardening](security-hardening.md) · [roadmap](../ROADMAP.md).
 
 ## 1. Requisitos
 
-- Node.js **≥ 24** (probado con 24.22.3; incluye `node:sqlite` con FTS5).
+- Node.js **≥ 22 LTS** (probado con 22.23.2 y 24.22.3; incluye `node:sqlite` con FTS5).
 - pnpm **11.x** (`corepack enable` o instalación local).
 - `git` en `PATH` si quieres detección automática de proyecto por repositorio/worktree (opcional).
 
@@ -30,13 +30,18 @@ pnpm memorium save --project demo \
   --content "Reintenta con 2s·2^n hasta 300s; tras 8 intentos queda failed y repair la reencola." \
   --type architecture --tags sync,colas
 
+# O guardado rápido de una línea: el título se deriva del contenido (~80 caracteres)
+pnpm memorium save "La cola de sync usa backoff exponencial con jitter" --project demo
+
 # Busca, lee y consulta contexto
 pnpm memorium search "backoff cola" --project demo
 pnpm memorium get <obs_id> --history
 pnpm memorium context --project demo --older-history
 ```
 
-`pnpm memorium` equivale a `node packages/cli/dist/index.js`; tras `pnpm build` puedes enlazarlo o llamarlo directamente. Variables útiles: `MEMORIUM_DATA_DIR` (directorio de datos), `MEMORIUM_PROJECT` (proyecto por defecto), `MEMORIUM_ACTOR_KEY`/`MEMORIUM_ACTOR_NAME` (atribución local multi-actor).
+`pnpm memorium` equivale a `node packages/cli/dist/index.js`; tras `pnpm build` puedes enlazarlo o llamarlo directamente. Variables útiles: `MEMORIUM_DATA_DIR` (directorio de datos), `MEMORIUM_PROJECT` (proyecto por defecto), `MEMORIUM_ACTOR_KEY`/`MEMORIUM_ACTOR_NAME` (atribución local multi-actor), `MEMORIUM_LANG` (`en|es`, idioma de la salida CLI; por defecto inglés salvo locale del sistema `es*`).
+
+- **Idioma de la CLI:** `--lang <en|es>` (flag global, p. ej. `memorium --help --lang en` o `memorium search "x" --lang es`) tiene prioridad sobre `MEMORIUM_LANG` y sobre el locale del sistema (`Intl.DateTimeFormat().resolvedOptions().locale`, `LC_ALL`/`LANG`). Si el locale no empieza por `es`, la salida humana es inglés. Los envelopes `--json` no cambian.
 
 ## 3. Conectar cualquier agente-CLI por MCP (vía principal)
 

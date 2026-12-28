@@ -23,7 +23,8 @@ memorium sync status --verify
 | `notInitializedError` / base no existe | `memorium init` no ejecutado en ese `--data-dir` | `memorium init --data-dir <ruta>` |
 | `WAL mode could not be enabled` / rechazo UNC | Directorio en NFS/SMB/red | Usa disco local; `assertLocalDataDir` rechaza UNC |
 | `memorium: command not found` | No está instalado como binario o no hay build | `pnpm build`, usa `pnpm memorium` o enlaza `packages/cli/dist/index.js` |
-| Error Node `node:sqlite` | Node < 24 | Usa Node ≥ 24 (probado 24.22.3) |
+| Error Node `node:sqlite` | Node < 22 | Usa Node ≥ 22 LTS (probado 22.23.2 y 24.22.3) |
+| Salida CLI en inglés sin sistema en inglés | Locale no `es*` o `MEMORIUM_LANG`/`--lang` | Usa `--lang es` o `MEMORIUM_LANG=es`; `--lang en` fuerza inglés |
 | `project_ambiguous` | Varios alias/repositorios resuelven al mismo nombre | Pasa `--project <nombre>` explícito o revisa `memorium project aliases` |
 | `project_required` | Operación con ámbito `project` sin proyecto resoluble | Pasa `--project` o ejecuta desde el repo/config `.memorium/config.json` |
 | `ambiguous_id` | Prefijo corto coincide con varios IDs | Usa un prefijo más largo o el ID completo |

@@ -23,7 +23,7 @@ node --version
 node -e "const {DatabaseSync}=require('node:sqlite'); const db=new DatabaseSync(':memory:'); db.exec('CREATE VIRTUAL TABLE t USING fts5(x)'); console.log('node:sqlite+FTS5 OK')"
 ```
 
-- **Node.js ≥ 24** is required (verified with 24.22.3); both commands must pass. If Node is missing or older, install Node 24 first (for example via `nvm`, `fnm`, Homebrew, or the official installer) or ask the user.
+- **Node.js ≥ 22 LTS** is required (verified with 22.23.2 and 24.22.3); both commands must pass. If Node is missing or older, install Node 22 LTS first (for example via `nvm`, `fnm`, Homebrew, or the official installer) or ask the user.
 - Data directories must be on a **local disk**, not NFS/SMB/UNC shares (WAL requires local storage).
 - `git` is optional (automatic project detection). `pnpm 11.x` is needed only for installing from source.
 - Windows: PowerShell 5+ and the built-in `tar` command (Windows 10 1803+) are enough.
@@ -36,7 +36,7 @@ Use **Option A** unless the user wants to modify or build from source. Both opti
 
 ### Option A — Release tarball (recommended)
 
-The Node package includes the compiled CLI and production dependencies; only Node.js ≥ 24 is required.
+The Node package includes the compiled CLI and production dependencies; only Node.js ≥ 22 LTS is required.
 
 **Linux / macOS (bash/zsh):**
 
@@ -87,7 +87,7 @@ chmod +x "$HOME/.local/bin/memorium"
 
 ### Option B — From source
 
-Requires Node.js ≥ 24 and pnpm 11.x (the repo pins `pnpm@11.7.0`).
+Requires Node.js ≥ 22 LTS and pnpm 11.x (the repo pins `pnpm@11.7.0`).
 
 ```bash
 git clone --branch v1.0.1 --depth 1 https://github.com/eSagraAI/MemoriuM.git
@@ -113,7 +113,7 @@ node "$MEMORIUM_CLI" health --json
 - `init` creates the data directory, applies SQLite migrations and ensures the local workspace/actor. It is idempotent.
 - `doctor --json` and `health --json` must report a healthy database, schema, integrity and audit state. A `healthy: false` or `ok: false` is a failure; stop and report it.
 - `status: "degraded"` with `healthy: true` normally means there is no recent verified backup (`memorium backup` fixes it; see section 8).
-- Useful environment variables: `MEMORIUM_DATA_DIR`, `MEMORIUM_PROJECT` (default project), `MEMORIUM_PROFILE` (`core|agent|admin`), `MEMORIUM_ACTOR_KEY`, `MEMORIUM_ACTOR_NAME`.
+- Useful environment variables: `MEMORIUM_DATA_DIR`, `MEMORIUM_PROJECT` (default project), `MEMORIUM_PROFILE` (`core|agent|admin`), `MEMORIUM_ACTOR_KEY`, `MEMORIUM_ACTOR_NAME`, `MEMORIUM_LANG` (`en|es`, CLI output language; default is `en` unless the system locale starts with `es`).
 - Data directory rules: local disk only (no NFS/SMB/UNC), writable by the user running the CLI/MCP server.
 
 ## 4. Connect an agent via MCP
@@ -182,7 +182,7 @@ args = ["<absolute-path-to-cli>/dist/index.js", "mcp", "--profile", "agent", "--
 1. Restart the host/client.
 2. Confirm `memorium` appears as an MCP server and its tools load (for `agent`, the list includes `memory_assist`, `memory_save`, `memory_search`, `memory_session_finalize`, `skill_create`, `work_inbox`; 38 tools total).
 3. From the agent, call `memory_assist` (with an `intent`/`project` when relevant) or `memory_search` and confirm a structured response. `memory_doctor` reports the active profile and version.
-4. If tools are missing, verify the profile, absolute paths, Node ≥ 24, and restart the host again. The host caches `tools/list`.
+4. If tools are missing, verify the profile, absolute paths, Node ≥ 22 LTS, and restart the host again. The host caches `tools/list`.
 
 ## 5. Agent operating protocol
 
@@ -203,7 +203,7 @@ Follow these rules when MemoriuM MCP tools are available (hosts with hooks injec
 
 ## 6. CLI quick reference
 
-All commands below accept `--json` (structured `{ok, data, meta}` envelope) and `--help`. Use `--project <name>` when project detection is ambiguous; `--data-dir` overrides `MEMORIUM_DATA_DIR` for one call.
+All commands below accept `--json` (structured `{ok, data, meta}` envelope), `--help` and the global language flag `--lang en|es` (default: `MEMORIUM_LANG`, then system locale; any non-`es` locale uses English). Use `--project <name>` when project detection is ambiguous; `--data-dir` overrides `MEMORIUM_DATA_DIR` for one call.
 
 ```bash
 # Save / recall
@@ -211,6 +211,8 @@ node "$MEMORIUM_CLI" save --project demo \
   --title "Retry policy" \
   --content "Exponential backoff with jitter, max 5 attempts." \
   --type decision --scope project --topic-key auth/retry-policy --tags auth,retries --json
+# Quick one-line save: title is derived from the positional text (~80 chars)
+node "$MEMORIUM_CLI" save "Retry policy: exponential backoff with jitter, max 5 attempts." --project demo --json
 node "$MEMORIUM_CLI" search "backoff retries" --project demo --json
 node "$MEMORIUM_CLI" get <obs_id> --history --json
 node "$MEMORIUM_CLI" context --project demo --budget-bytes 8192 --json
@@ -235,7 +237,7 @@ node "$MEMORIUM_CLI" audit --json          # verifies the audit chain by default
 
 - `delete` is soft delete by default (recoverable with `get --include-deleted`); `delete --hard` and `forget-subject` are permanent and require explicit user approval.
 - `export --out export.json` creates logical JSON v2 (excludes `private`, prompts and drafts by default); `import <file> --data-dir <clean-dir>` is transactional.
-- Run `node "$MEMORIUM_CLI" --help` or `node "$MEMORIUM_CLI" <command> --help` for exact flags. Useful env vars: `MEMORIUM_DATA_DIR`, `MEMORIUM_PROJECT`, `MEMORIUM_PROFILE`.
+- Run `node "$MEMORIUM_CLI" --help` or `node "$MEMORIUM_CLI" <command> --help` for exact flags. Useful env vars: `MEMORIUM_DATA_DIR`, `MEMORIUM_PROJECT`, `MEMORIUM_PROFILE`, `MEMORIUM_LANG` (`en|es`). CLI help, `doctor`, `search`, `init` and `save` messages honor `--lang en|es` / `MEMORIUM_LANG`; JSON envelopes never change.
 
 ## 7. Integrated dashboard (optional)
 
@@ -356,7 +358,7 @@ Never expose plain HTTP `/api/v1` or `/mcp` publicly. Put TLS in front with Cadd
 
 | Symptom | Cause / fix |
 | --- | --- |
-| `node:sqlite` error or CLI won't start | Node < 24. Install Node ≥ 24 and rerun the prerequisites check. |
+| `node:sqlite` error or CLI won't start | Node < 22. Install Node ≥ 22 LTS and rerun the prerequisites check. |
 | `notInitializedError` / database missing | Run `init` with the same `--data-dir`/`MEMORIUM_DATA_DIR`. |
 | `WAL mode could not be enabled` / UNC path rejected | Data dir on NFS/SMB/network share. Move to local disk. |
 | Port already in use | Use `--port 0` or another port; verify what's listening via `/health` before changing anything. Do not kill unrelated processes. |
@@ -375,7 +377,7 @@ Never expose plain HTTP `/api/v1` or `/mcp` publicly. Put TLS in front with Cadd
 
 ## 12. Final acceptance checklist
 
-- [ ] `node --version` is ≥ 24 and the `node:sqlite` + FTS5 check passes.
+- [ ] `node --version` is ≥ 22 and the `node:sqlite` + FTS5 check passes.
 - [ ] `node "$MEMORIUM_CLI" --version` prints `memorium 1.0.1`.
 - [ ] `init`, `doctor --json` and `health --json` succeed for the intended local data directory.
 - [ ] MCP config exists for the target agent host (generated by `setup` or manual) with absolute paths; host was restarted.

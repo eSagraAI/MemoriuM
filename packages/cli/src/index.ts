@@ -1,4 +1,14 @@
 #!/usr/bin/env node
-import { main } from './cli.js';
+import { installSqliteExperimentalWarningFilter } from './warnings.js';
 
-process.exitCode = await main(process.argv.slice(2));
+installSqliteExperimentalWarningFilter();
+
+async function bootstrap(): Promise<void> {
+  const { main } = await import('./cli.js');
+  process.exitCode = await main(process.argv.slice(2));
+}
+
+bootstrap().catch((error: unknown) => {
+  console.error(error);
+  process.exitCode = 1;
+});

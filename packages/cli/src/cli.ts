@@ -82,6 +82,15 @@ import {
   SETUP_HOSTS,
 } from '@memorium/mcp';
 import { createProcessIO, type CliIO } from './io.js';
+import {
+  commandHelp,
+  getCliLang,
+  mainHelp,
+  resolveCliLang,
+  setCliLang,
+  t,
+  type HelpContext,
+} from './i18n.js';
 
 const CLI_ENTRY = fileURLToPath(new URL('./index.js', import.meta.url));
 
@@ -95,318 +104,20 @@ type OptionMap = Record<string, CliOption>;
 
 const GLOBAL_OPTIONS: OptionMap = {
   'data-dir': { type: 'string' },
+  lang: { type: 'string' },
   json: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 };
 
-const MAIN_HELP = `Memorium ${MEMORIUM_VERSION} — memoria operativa local-first para agentes
-
-Uso: memorium <comando> [opciones]
-
-Comandos:
-  init       Inicializa la base local, workspace y ajustes
-  doctor     Comprueba integridad, migraciones, FTS y PRAGMAs
-  save       Guarda una observación (redacta y trunca antes de almacenar)
-  search     Busca observaciones (FTS5 con acentos y modo mejores-completas-primero)
-  get        Obtiene una observación; --history muestra versiones paginadas
-  timeline   Lista observaciones recientes con filtros
-  context    Construye contexto acotado por presupuesto de bytes
-  update     Actualiza una observación (snapshot de versión previa)
-  delete     Soft delete por defecto; --hard borra definitivamente
-  pin        Fija localmente una observación
-  unpin      Desfija localmente una observación
-  review     Lista revisiones/borradores; --confirm/--approve/--archive actúan
-  export     Exporta JSON versionado (excluye private y prompts por defecto)
-  import     Importa un export JSON versionado de forma transaccional
-  project    Lista proyectos o añade alias (project alias <alias> --project <nombre>)
-  mcp        Sirve MCP stdio (perfiles core|agent|admin)
-  hook       Runner de hooks nativo: memorium hook <host> <evento> (JSON por stdin/stdout)
-  setup      Configuración MCP idempotente (claude-code, generic, codex, opencode, ...)
-  skill      Skills: create|update|get|search|test|outcome|candidates|promote|deprecate
-  ledger     Consulta el ledger append-only (activaciones, no_match, outcomes, aprobaciones)
-  settings   Muestra o actualiza ajustes versionados (fórmulas, umbrales, presupuestos)
-  serve      Servidor selfhost Fastify: REST /api/v1, MCP Streamable HTTP /mcp, UI y /health
-  dashboard  Dashboard local integrado en loopback (o invocable como --dashboard); abre /dashboard
-  backup     Snapshot consistente SQLite + archivo cifrado AES-256-GCM + manifest/checksum
-  restore    Valida y restaura un backup cifrado; aplica migraciones pendientes
-  workspace  Workspaces: create|list|bootstrap|settings
-  membership Memberships/RBAC: add|list|remove
-  token      Tokens API: create|list|revoke
-  approval   Cola de aprobaciones: list|decide
-  privacy    Revisiones de privacidad: list|scan|decide
-  automation Bandeja de trabajo y automatización: status|inbox|run|policy (run --loop como worker local)
-  forget-subject  Purga entidades relacionadas por identificador (hash en audit)
-  audit      Consulta/verifica la cadena de audit_log
-  health     Salud real: DB, migraciones, integridad, ledger, audit, backup
-  metrics    Métricas agregadas de equipo con supresión de días con <3 activos
-  project-context  Contextos de proyecto versionados: get|list|save|delete
-  decision   Reglas de decisión IF/THEN: create|update|rules|decide|evaluate|journal
-  judge      Juzga relaciones (related|compatible|scoped|conflicts_with|supersedes|not_conflict)
-  compare    Compara dos observaciones y registra una relación juzgada
-  conflicts  Lista candidatos y conflictos juzgados (not_conflict excluido)
-  consolidate  Consolida con previsualización + fingerprint + --confirm
-  embeddings Estado/reindexado de embeddings locales opt-in (off por defecto)
-  obsidian   Espejo Obsidian: export|index|search|writeback|status --vault <ruta>
-  stuck      Estado local de señales de atascado de hooks (sin telemetría)
-  sync       Sync Git por chunks y replicación servidor: init|export|import|pull|status|conflicts|resolve|queue|push|server-pull
-  migrate    Migrador Engram desde export JSON oficial: engram|rollback|batches
-  repair     Previsualización/aplicación de reparaciones seguras de sync (sin pérdida de contenido)
-
-Opciones globales:
-  --data-dir <ruta>   Directorio de datos (por defecto MEMORIUM_DATA_DIR o ~/.memorium)
-  --json              Salida JSON estructurada {ok,data,meta} / {ok:false,error}
-  -h, --help          Ayuda (también: memorium help [comando])
-  --version           Muestra la versión
-
-Ejemplos:
-  memorium init
-  memorium dashboard --open
-  memorium dashboard --port 8788 --no-open --json
-  memorium save --title "Política de reintentos" --content "..." --type decision --topic-key auth/retries --tags auth,retries
-  memorium search "reintentos" --project mi-proyecto
-  memorium get obs_... --history
-  memorium context --older-history --budget-bytes 8192
-  memorium export --project mi-proyecto --out export.json
-`;
-
-const COMMAND_HELP: Record<string, string> = {
-  init: `Uso: memorium init [--review-days tipo=dias,...] [--auto-approve true|false] [--data-dir ruta] [--json]
-
-Crea el directorio de datos, aplica migraciones y garantiza workspace/actor local.
-También actualiza ajustes si se pasan --review-days o --auto-approve.
-Tipos de revisión: ${OBSERVATION_TYPES.join(', ')}.
-Ejemplo: memorium init --review-days config=30,decision=90`,
-  doctor: `Uso: memorium doctor [--data-dir ruta] [--json]
-
-Comprueba esquema/migraciones (con checksum), integridad, claves foráneas, FTS5 y PRAGMAs.`,
-  save: `Uso: memorium save --title <título> --content <texto|-> [--type <tipo>] [--scope <ámbito>]
-       [--project <nombre>] [--topic-key familia/tema] [--tags a,b] [--origin <origen>]
-       [--language <código>] [--data-dir ruta] [--json]
-
-Valores por defecto: type=discovery, scope=project, origin=agent.
-El contenido se redacta (<private>, secretos de alta confianza) antes de truncar en UTF-8.`,
-  search: `Uso: memorium search <consulta> [--project <nombre> | --all-projects] [--scope <ámbito|all>]
-       [--type <tipo>] [--status <estado|all>] [--mode default|any|all] [--limit N]
-       [--data-dir ruta] [--json]`,
-  get: `Uso: memorium get <obs_id|prefijo> [--history [--limit N] [--cursor C]] [--include-deleted]
-       [--data-dir ruta] [--json]`,
-  timeline: `Uso: memorium timeline [--project <nombre> | --all-projects] [--scope <ámbito|all>] [--type <tipo>]
-       [--status <estado|all>] [--since <ISO>] [--until <ISO>] [--limit N] [--offset N]
-       [--data-dir ruta] [--json]`,
-  context: `Uso: memorium context [--project <nombre> | --all-projects] [--scope <ámbito|all>] [--type <tipo>]
-       [--budget-bytes N] [--compact] [--older-history] [--limit N] [--data-dir ruta] [--json]`,
-  update: `Uso: memorium update <obs_id|prefijo> [--title <título>] [--content <texto|->] [--type <tipo>]
-       [--scope <ámbito>] [--topic-key familia/tema | --clear-topic-key] [--tags a,b] [--reason <motivo>]
-       [--expected-revision N] [--data-dir ruta] [--json]`,
-  delete: `Uso: memorium delete <obs_id|prefijo> [--hard] [--data-dir ruta] [--json]`,
-  pin: `Uso: memorium pin <obs_id|prefijo> [--data-dir ruta] [--json]`,
-  unpin: `Uso: memorium unpin <obs_id|prefijo> [--data-dir ruta] [--json]`,
-  review: `Uso: memorium review [--project <nombre> | --all-projects] [--scope <ámbito|all>] [--limit N]
-       [--confirm <obs_id|prefijo>] [--approve <obs_id|prefijo>] [--archive <obs_id|prefijo>]
-       [--data-dir ruta] [--json]
-
-Sin acción lista observaciones vencidas (review_after) y borradores pendientes.
---confirm reinicia review_after; --approve aprueba un borrador; --archive archiva. Nunca borra.`,
-  export: `Uso: memorium export [--out <archivo|->] [--project <nombre>] [--scope project|team|global|all]
-       [--include-prompts] [--include-drafts] [--include-archived] [--data-dir ruta] [--json]
-
-Por defecto excluye ámbito private, prompts, borradores y archivados. El JSON lleva schema_version y checksum.`,
-  import: `Uso: memorium import <archivo.json> [--data-dir ruta] [--json]
-
-Valida versión, checksum, esquema y referencias; escribe en una única transacción.`,
-  project: `Uso: memorium project [list] [--json]
-       memorium project alias <alias> --project <nombre> [--json]`,
-  mcp: `Uso: memorium mcp [--profile core|agent|admin] [--data-dir ruta]
-
-Servidor MCP stdio (JSON-RPC por stdin/stdout). El perfil se elige con --profile
-o MEMORIUM_PROFILE (por defecto agent). Perfiles: ${PROFILE_NAMES.join(', ')}.
-No escribe logs ni contenido en stdout; errores estructurados con code/message/remediation.
-Tras actualizar Memorium y cambiar la lista de tools, reinicia el host MCP.`,
-  hook: `Uso: memorium hook <host> <evento> [--data-dir ruta]
-
-Runner nativo de hooks: lee un objeto JSON por stdin y escribe JSON por stdout.
-Eventos: ${HOOK_EVENTS.join(', ')}. Sin jq/curl/shell; fail-open (código 0 siempre,
-continue=true) y nunca escribe contenido en logs. user-prompt solo captura si
-MEMORIUM_HOOK_CAPTURE_PROMPTS=1 (opt-in explícito).`,
-  skill: `Uso: memorium skill <subcomando> [opciones]
-  create --name <n> --trigger <t> --steps "a|b" --checks "c|d" --why <w> [--summary <s>] [--scope project|private|team|global] [--project <n>] [--tags a,b]
-  import <pack.json> [--project <n>] [--scope <ámbito>]
-  update <id|prefijo> [--name] [--summary] [--trigger] [--steps] [--checks] [--why] [--anti-patterns] [--references] [--tags] [--reason] [--expected-version N]
-  get <id|slug> [--history [--history-limit N]]
-  search [consulta] [--project <n> | --all-projects] [--scope <ámbito>] [--status <estado>] [--include-drafts] [--mode default|any|all] [--limit N] [--force-no-match]
-  test <id> [--query <q>] [--queries "a|b"]
-  outcome <id> <helped|not_helped|stale|passed|failed> --source <user_confirmed|agent_reported|inferred|ci> [--evidence <texto>] [--session <id>] [--host <host>] [--actor-key <k>]
-  candidates [--dedupe-key <k> --evidence <texto>] [--decision drafted|dismissed] [--status offered|drafted|dismissed] [--project <n>]
-  promote <id> [--scope project|team|global|private] [--approve] [--reason <motivo>]
-  deprecate <id> [--reason <motivo>] [--archive]
-  Las skills nacen en borrador; nunca aparecen en assist/search hasta aprobación explícita.
-  Argumentos --steps/--checks/--anti-patterns/--references aceptan JSON array o lista separada por | o saltos de línea.`,
-  ledger: `Uso: memorium ledger [--event-type <tipo>] [--entity-type <tipo>] [--entity-id <id>]
-       [--skill <skl_id>] [--query-hash <sha256>] [--limit N] [--data-dir ruta] [--json]
-
-Explica activaciones (skill_load), búsquedas/no_match, outcomes y aprobaciones sin contenido en claro.`,
-  settings: `Uso: memorium settings [--set '<json>'] [--data-dir ruta] [--json]
-
-Muestra los ajustes versionados o aplica un override validado (fórmulas, semividas, umbrales de no_match, promoción).`,
-  serve: `Uso: memorium serve [--host 127.0.0.1] [--port 8787] [--data-dir ruta] [--json]
-
-Inicia el servidor selfhost Fastify con REST /api/v1, MCP Streamable HTTP /mcp,
-UI mínima de login/sesión y /health. Variables: MEMORIUM_HOST, MEMORIUM_PORT,
-MEMORIUM_DATA_DIR, MEMORIUM_CORS_ORIGINS, MEMORIUM_BODY_LIMIT_BYTES,
-MEMORIUM_RATE_LIMIT_PER_MINUTE, MEMORIUM_COOKIE_SECURE (detrás de TLS),
-MEMORIUM_AUTO_BOOTSTRAP=0 para desactivar el bootstrap automático en primer arranque.
-En el primer arranque sin workspaces crea "default" (team) y escribe un token de
-bootstrap de un solo uso en <data-dir>/bootstrap-token (0600, nunca en logs).
-TLS: usa un reverse proxy (Caddy/Cloudflare Tunnel/Tailscale) delante; el bind
-por defecto es loopback 127.0.0.1.`,
-  dashboard: `Uso: memorium dashboard [--port 8788] [--host 127.0.0.1] [--open|--no-open]
-       [--project <nombre>] [--workspace <slug>] [--no-auth] [--data-dir ruta] [--json]
-       (también: memorium --dashboard [opciones])
-
-Abre el dashboard integrado servido por el propio Fastify de MemoriuM con los
-servicios reales de @memorium/core (RBAC, privacidad, aprobaciones, auditoría).
-En loopback (127.0.0.1, localhost, ::1) emite automáticamente una sesión de UI
-local con rol owner del workspace personal; --no-auth lo desactiva y exige
-token de API o bootstrap. En un host no-loopback la autenticación local queda
-desactivada siempre (se crea "default" con bootstrap-token si hace falta).
---open abre el navegador (por defecto en TTY interactivo); --no-open lo evita.
---json imprime {ok,data:{url,dashboard_url,host,port,local_auth,...}} y no abre
-navegador. Ctrl+C detiene el servidor limpiamente. Puerto en uso devuelve error
-estructurado con remediación (usa --port 0 para puerto efímero).
-`,
-  backup: `Uso: memorium backup [--out <archivo>] [--passphrase-file <fichero>] [--passphrase-stdin] [--data-dir ruta] [--json]
-
-Snapshot consistente con la API de backup de SQLite (WAL) y lo cifra con AES-256-GCM
-(clave derivada con scrypt) en un archivo .mrmbk + <archivo>.manifest.json (checksums).
-La passphrase se toma de MEMORIUM_BACKUP_PASSPHRASE, MEMORIUM_BACKUP_PASSPHRASE_FILE,
---passphrase-file o --passphrase-stdin; JAMÁS por argv. Permisos 0700/0600.`,
-  restore: `Uso: memorium restore <archivo.mrmbk> [--passphrase-file <fichero>] [--passphrase-stdin] [--data-dir ruta] [--json]
-
-Verifica checksum del archivo y manifest, descifra, valida integridad/migraciones,
-guarda la base actual como memorium.db.pre-restore-<ts> y restaura atómicamente.
-La passphrase se toma de env/fichero/stdin, nunca por argv.`,
-  workspace: `Uso: memorium workspace <create|list|bootstrap|settings> [opciones]
-  create --slug <slug> --name <nombre> [--kind personal|team|org] [--owner-key <k>] [--owner-name <n>] [--no-bootstrap]
-  list
-  bootstrap [--workspace <slug>] [--actor-key <k>] [--expires-minutes N]
-  settings --workspace <slug> --set '<json>'
-Crea workspaces, emite tokens de bootstrap de un solo uso o actualiza settings (owner).`,
-  membership: `Uso: memorium membership <add|list|remove> [opciones]
-  add --workspace <slug> --actor-key <k> --role owner|approver|member|reader|metrics [--actor-name <n>] [--actor-kind user|agent|service]
-  list [--workspace <slug>]
-  remove --workspace <slug> --actor-key <k> | --actor-id <id>`,
-  token: `Uso: memorium token <create|list|revoke> [opciones]
-  create --workspace <slug> --actor-key <k> --role <rol> [--actor-name <n>] [--label <l>] [--expires-days N] [--expires-at ISO] [--scopes '<json>']
-  list [--workspace <slug>]
-  revoke [--workspace <slug>] --id <tok_id|prefix> | --prefix <prefijo>
-El secreto mrm_<prefix>_<secret> se muestra UNA vez; en la base solo queda scrypt+sal.`,
-  approval: `Uso: memorium approval list [--workspace <slug>] [--status pending|approved|rejected|cancelled] [--entity-type observation|skill] [--entity-id <id>] [--limit N]
-       memorium approval decide <approval_id> --decision approve|reject [--reason <texto>] [--workspace <slug>]
-Toda decisión queda en audit_log; aprobar una skill re-evalúa sus gates.`,
-  privacy: `Uso: memorium privacy list [--workspace <slug>] [--status pending|redacted|kept|suppressed]
-       memorium privacy scan <observation|skill> <entity_id> [--workspace <slug>]
-       memorium privacy decide <review_id> --decision redact|keep|suppress [--reason <texto>] [--workspace <slug>]
-Previsualización siempre redactada ítem por ítem; secretos bloquean duro (keep prohibido).`,
-  automation: `Uso: memorium automation <status|inbox|run|policy> [opciones]
-  status [--workspace <slug>] [--json]
-  inbox [--workspace <slug>] [--queue q1,q2] [--project <n>] [--limit N] [--json]
-  run [--workspace <slug>] [--queue q1,q2] [--dry-run] [--max-items N] [--loop] [--interval S] [--json]
-  policy [--workspace <slug>] [--set '<json>'] [--json]
-Política por workspace (workspaces.settings_json.automation), versionada y auditada. Modos por
-categoría: auto|agent|human|off. Preajustes: personal (auto para rutinas seguras locales) y
-conservative (equipo/selfhost: agente/humano para decisión). "run" ejecuta una pasada
-determinista según la política; --dry-run previsualiza; --loop actúa como worker local hasta
-SIGINT/SIGTERM con --interval segundos (por defecto 60). El servidor selfhost ejecuta
-mantenimiento periódico con MEMORIUM_AUTOMATION_INTERVAL_SECONDS (60 por defecto; 0 desactiva).`,
-  'forget-subject': `Uso: memorium forget-subject <subject> [--dry-run] [--workspace <slug>] [--data-dir ruta] [--json]
-
-Purga observaciones, skills, prompts y evidencia de outcomes que contengan el sujeto.
-El sujeto nunca se guarda en audit/ledger (solo su hash).`,
-  audit: `Uso: memorium audit [--workspace <slug>] [--limit N] [--after-seq N] [--no-verify] [--data-dir ruta] [--json]
-
-Lista el audit_log del workspace y verifica la cadena prev_hash/hash/payload_hash/seq.`,
-  health: `Uso: memorium health [--workspace <slug>] [--data-dir ruta] [--json]
-
-Salud real: DB accesible, migraciones, esquema, integridad, FKs, FTS5, cadena de audit,
-sonda persistente de escritura en ledger y estado del backup reciente (degradado si falta).`,
-  metrics: `Uso: memorium metrics [--days N] [--workspace <slug>] [--data-dir ruta] [--json]
-
-Métricas agregadas de equipo: días UTC con <3 actores activos se suprimen sin cifras;
-si hay días suprimidos se anulan totales y temas débiles. Nunca devuelve contenido.`,
-  'project-context': `Uso: memorium project-context <get|list|save|import|delete> [opciones]
-  import <plantilla.json> --project <n> [--name <n>] [--scope <ámbito>]
-  get [--project <n>] [--scope project|team|global|private] [--history] [--history-limit N]
-  list [--project <n>] [--all-projects]
-  save --project <n> [--name <n>] [--scope ...] [--goals "a|b"] [--conventions ...] [--constraints ...] [--references ...] [--reason <r>] [--expected-version N]
-  delete <ctx_id> [--reason <r>]
-Presupuesto por defecto 4 KiB (project_context_max_bytes). En ámbito compartido nace draft hasta aprobación.`,
-  decision: `Uso: memorium decision <subcomando> [opciones]
-  create --if <situación> --then <acción> --action apply|ask|refresh [--priority N] [--if-tags a,b] [--project <n>] [--skill <id>] [--reason <r>]
-  update <rul_id> [--if] [--then] [--action] [--priority] [--if-tags] [--skill] [--reason]
-  rules [--project <n> | --all-projects] [--status draft|approved|deprecated] [--limit N]
-  decide <rul_id> approve|deprecate [--reason <r>]  (o approve/deprecate como subcomando)
-  evaluate <situación> [--tags a,b] [--project <n>]
-  journal [--rule <id>] [--limit N]
-Solo se evalúan reglas aprobadas; primera por prioridad gana, empate -> ask; cada evaluación queda en decision_journal.`,
-  judge: `Uso: memorium judge [<judgment_id>] --relation <tipo> --confidence 0..1 [--relation-id <rel_id>] [--source <obs_id> --target <obs_id>] [--reason <r>] [--evidence <e>]
-       memorium judge compare <source> <target> --relation <tipo> --confidence 0..1 [--reason] [--evidence]
-Tipos: related, compatible, scoped, conflicts_with, supersedes, not_conflict.
-Confianza < 0.7 devuelve must_confirm; not_conflict suprime futuros candidatos.`,
-  compare: `Uso: memorium compare <source_id> <target_id> --relation <tipo> --confidence 0..1 [--reason <r>] [--evidence <e>]`,
-  conflicts: `Uso: memorium conflicts [--project <n> | --all-projects] [--include-not-conflict] [--limit N]`,
-  consolidate: `Uso: memorium consolidate <source_id> <target_id> [--title <t>] [--content <texto|->] [--tags a,b] [--reason <r>] [--json]
-       memorium consolidate <source_id> <target_id> ... --confirm --fingerprint <fp>
-Sin --confirm solo previsualiza (no escribe). Confirmar exige repetir argumentos y fingerprint; si cambia el fingerprint, owner o revisión, devuelve nueva previsualización y no escribe. auditado.`,
-  embeddings: `Uso: memorium embeddings <status|reindex> [--project <n> | --all-projects] [--force] [--json]
-Proveedor local opt-in por ajustes: embedding_provider=none|ollama|openai-compatible, embedding_base_url, embedding_model. Desactivado por defecto; fallback léxico siempre operativo.`,
-  obsidian: `Uso: memorium obsidian export --vault <ruta> [--project <n>] [--graph-config preserve|force|skip] [--on-human-edit preserve|force] [--include-archived]
-       memorium obsidian index --vault <ruta> [--include-globs ...] [--exclude-globs ...] [--max-file-bytes N] [--max-files N] [--include-private]
-       memorium obsidian search <consulta> [--limit N]
-       memorium obsidian writeback --vault <ruta> --note <ruta_nota> [--reason <r>]
-       memorium obsidian status [--vault <ruta>]
-Solo escribe dentro de {vault}/memorium/; nunca toca archivos fuera del namespace ni exporta private/prompts/secretos.`,
-  stuck: `Uso: memorium stuck [status|reset] [--data-dir ruta] [--json]
-Muestra o limpia el estado local de señales de atascado del hook stuck-signal. Sin telemetría remota.`,
-  setup: `Uso: memorium setup [host] [--profile core|agent|admin] [--data-dir ruta]
-       [--target-dir ruta] [--print] [--json]
-
-Hosts: ${SETUP_HOSTS.join(', ')}. Escribe la configuración MCP nativa del host de forma
-idempotente en --target-dir (por defecto cwd): .mcp.json (generic/claude-code), .codex/config.toml
-(TOML), opencode.json, .cursor/mcp.json, .gemini/settings.json o .windsurf/mcp_config.json.
-"claude-code" añade además hooks SessionStart/PreCompact/SessionEnd/UserPromptSubmit/PostToolUse/SubagentStop.
-Muestra plan/diff de cambios; si hay conflictos no modifica ningún archivo y lo reporta.
---print muestra el plan y el snippet sin escribir.`,
-  sync: `Uso: memorium sync init [--dir .memorium-sync] [--data-dir ruta] [--json]
-       memorium sync export [--dir .memorium-sync] [--include-prompts] [--json]
-       memorium sync import [--dir .memorium-sync] [--json]      (alias: pull)
-       memorium sync status [--dir .memorium-sync] [--verify] [--json]
-       memorium sync conflicts [--status open] [--json]
-       memorium sync resolve <conflict-id> --keep-local|--take-remote|--dismiss [--json]
-       memorium sync queue [list|enqueue] [--target server] [--status pending] [--json]
-       memorium sync push --url <url> [--token-file <f>] [--include-prompts] [--json]
-       memorium sync server-pull --url <url> [--token-file <f>] [--since N] [--limit N] [--json]
-
-Git: chunks inmutables chunks/<hash>.jsonl.gz + manifest.json append-only. Exporta solo
-project/team aprobados no privados; --include-prompts exige política de workspace y audita.
-Import valida hash/gzip/esquema, aplica por seq, es idempotente y registra conflictos.
-Servidor: la cola offline persiste mutaciones (reintentos con backoff, orden por entidad)
-y push/pull usan POST /api/v1/sync/push y GET /api/v1/sync/pull con server_seq y tombstones.
-El token se lee de MEMORIUM_HTTP_TOKEN o --token-file, jamás de argv.`,
-  migrate: `Uso: memorium migrate engram <engram-export.json> [--shadow] [--apply --confirm]
-       [--shadow-dir <dir>] [--include-prompts] [--include-private] [--workspace <slug>] [--data-dir ruta] [--json]
-       memorium migrate rollback <batch-id> [--data-dir ruta] [--json]
-       memorium migrate batches [--workspace <slug>] [--limit N] [--data-dir ruta] [--json]
-
-Consume solo el export JSON oficial de Engram (versiones 0.1.0/0.2.0), nunca su SQLite interno.
-Por defecto ejecuta en sombra sobre una base temporal y no toca la instalación real. --apply
-exige --confirm; prompts y privados se excluyen por defecto (opt-in auditado). Rollback elimina
-las entidades insertadas por el batch conservando Engram y los proyectos/actores previos intactos.`,
-  repair: `Uso: memorium repair [--dry-run|--confirm] [--data-dir ruta] [--json]
-
-Previsualiza (por defecto) o aplica (--confirm) reparaciones seguras de sync: reencolar filas
-offline fallidas/retry sin borrar contenido y limpiar estado rejected de chunks inmutables para
-reimportar. No resuelve conflictos ni borra observaciones; queda auditado.`,
-};
+function helpContext(): HelpContext {
+  return {
+    version: MEMORIUM_VERSION,
+    observationTypes: OBSERVATION_TYPES,
+    profileNames: PROFILE_NAMES,
+    hookEvents: HOOK_EVENTS,
+    setupHosts: SETUP_HOSTS,
+  };
+}
 
 function parseCliArgs(args: string[], options: OptionMap = {}): { values: Values; positionals: string[] } {
   try {
@@ -423,8 +134,8 @@ function parseCliArgs(args: string[], options: OptionMap = {}): { values: Values
   } catch {
     throw new MemoriumError(
       'invalid_argument',
-      'Invalid CLI arguments.',
-      'Run "memorium --help" or "memorium <comando> --help" to see valid options.',
+      t().errors.invalidCliArgs,
+      t().errors.runHelp,
     );
   }
 }
@@ -435,8 +146,8 @@ function stringValue(values: Values, name: string): string | undefined {
   if (typeof value !== 'string') {
     throw new MemoriumError(
       'invalid_argument',
-      `Option --${name} requires a string value.`,
-      'Run "memorium <comando> --help" to see valid options.',
+      t().errors.optionRequiresString(name),
+      t().errors.runHelp,
     );
   }
   return value;
@@ -452,8 +163,8 @@ function intValue(values: Values, name: string): number | undefined {
   if (!/^-?\d+$/.test(raw)) {
     throw new MemoriumError(
       'invalid_argument',
-      `Option --${name} must be an integer.`,
-      'Provide a whole number.',
+      t().errors.optionRequiresInteger(name),
+      t().errors.provideWholeNumber,
     );
   }
   return Number(raw);
@@ -472,8 +183,8 @@ function scopeFromOption(raw: string | undefined): Scope | undefined {
   if (!(SCOPES as readonly string[]).includes(raw)) {
     throw new MemoriumError(
       'invalid_argument',
-      'Invalid scope option.',
-      'Use one of: private, project, team, global.',
+      t().errors.invalidScope,
+      t().errors.useScopes,
     );
   }
   return raw as Scope;
@@ -496,8 +207,8 @@ function statusesFromOption(raw: string | undefined): ObservationStatus[] | unde
   if (!(OBSERVATION_STATUSES as readonly string[]).includes(raw)) {
     throw new MemoriumError(
       'invalid_argument',
-      'Invalid status option.',
-      'Use one of: draft, approved, archived, all.',
+      t().errors.invalidStatus,
+      t().errors.useStatuses,
     );
   }
   return [raw as ObservationStatus];
@@ -508,8 +219,8 @@ function typeFromOption(raw: string | undefined): ObservationType | undefined {
   if (!(OBSERVATION_TYPES as readonly string[]).includes(raw)) {
     throw new MemoriumError(
       'invalid_argument',
-      'Invalid observation type option.',
-      `Use one of: ${OBSERVATION_TYPES.join(', ')}.`,
+      t().errors.invalidType,
+      t().errors.useTypes(OBSERVATION_TYPES),
     );
   }
   return raw as ObservationType;
@@ -520,8 +231,8 @@ function originFromOption(raw: string | undefined): ObservationOrigin | undefine
   if (!(ORIGINS as readonly string[]).includes(raw)) {
     throw new MemoriumError(
       'invalid_argument',
-      'Invalid origin option.',
-      `Use one of: ${ORIGINS.join(', ')}.`,
+      t().errors.invalidOrigin,
+      t().errors.useOrigins(ORIGINS),
     );
   }
   return raw as ObservationOrigin;
@@ -532,8 +243,8 @@ function modeFromOption(raw: string | undefined): SearchMode | undefined {
   if (!(SEARCH_MODES as readonly string[]).includes(raw)) {
     throw new MemoriumError(
       'invalid_argument',
-      'Invalid search mode option.',
-      'Use one of: default, any, all.',
+      t().errors.invalidMode,
+      t().errors.useModes,
     );
   }
   return raw as SearchMode;
@@ -550,27 +261,29 @@ function dataDirFrom(values: Values, io: CliIO): string {
 
 function showHelp(io: CliIO, command?: string): number {
   if (command === '--dashboard') command = 'dashboard';
+  const lang = getCliLang();
+  const context = helpContext();
   if (command) {
-    const text = COMMAND_HELP[command];
+    const text = commandHelp(lang, command, context);
     if (!text) {
       throw new MemoriumError(
         'invalid_argument',
-        'Unknown command.',
-        'Run "memorium --help" to list available commands.',
+        t().errors.unknownHelpCommand,
+        t().errors.runHelpList,
       );
     }
     io.stdout(`${text}\n`);
     return 0;
   }
-  io.stdout(MAIN_HELP);
+  io.stdout(mainHelp(lang, context));
   return 0;
 }
 
 function notInitializedError(): MemoriumError {
   return new MemoriumError(
     'not_found',
-    'Database has not been initialized.',
-    'Run "memorium init" first.',
+    t().errors.notInitialized,
+    t().errors.notInitializedRemediation,
     { database: DATABASE_FILENAME },
   );
 }
@@ -579,52 +292,33 @@ function okOutput(data: unknown, meta: Record<string, unknown> = {}): string {
   return `${JSON.stringify({ ok: true, data, meta }, null, 2)}\n`;
 }
 
-const OUTCOME_LABEL: Record<string, string> = {
-  created: 'creada',
-  updated: 'actualizada',
-  deduplicated: 'duplicada (sin insertar)',
-};
+function statusLabel(value: string): string {
+  return t().labels.status(value);
+}
 
-const STATUS_LABEL: Record<ObservationStatus, string> = {
-  draft: 'borrador',
-  approved: 'aprobada',
-  archived: 'archivada',
-};
+function scopeLabel(value: string): string {
+  return t().labels.scope(value);
+}
 
-const SCOPE_LABEL: Record<Scope, string> = {
-  private: 'privado',
-  project: 'proyecto',
-  team: 'equipo',
-  global: 'global',
-};
-
-const FRESHNESS_LABEL: Record<string, string> = {
-  fresh: 'fresca',
-  needs_review: 'necesita revisión',
-};
-
-const DOCTOR_CHECK_LABEL: Record<string, string> = {
-  migrations: 'migraciones',
-  schema: 'esquema',
-  integrity: 'integridad',
-  foreign_keys: 'claves foráneas',
-  fts: 'FTS5',
-  pragmas: 'PRAGMAs',
-  workspace: 'workspace/actor',
-};
+function freshnessLabel(value: string): string {
+  return t().labels.freshness(value);
+}
 
 function formatDoctor(report: DoctorReport): string {
+  const messages = t();
   const lines: string[] = [];
-  lines.push(`sano: ${report.healthy ? 'sí' : 'no'}`);
-  lines.push(`esquema: v${report.schema_version}`);
+  lines.push(messages.doctor.healthy(report.healthy));
+  lines.push(messages.doctor.schema(report.schema_version));
   for (const check of report.checks) {
-    const label = DOCTOR_CHECK_LABEL[check.id] ?? check.id;
-    lines.push(`[${check.ok ? 'ok' : 'fallo'}] ${label}: ${check.detail}`);
+    lines.push(
+      messages.doctor.check(
+        check.ok,
+        messages.labels.doctorCheck(check.id),
+        check.detail,
+      ),
+    );
   }
-  const counts = report.counts;
-  lines.push(
-    `recuentos: observaciones=${counts.observations ?? 0} versiones=${counts.observation_versions ?? 0} proyectos=${counts.projects ?? 0} etiquetas=${counts.tags ?? 0} prompts=${counts.prompts ?? 0} ledger=${counts.ledger_events ?? 0}`,
-  );
+  lines.push(messages.doctor.counts(report.counts));
   return `${lines.join('\n')}\n`;
 }
 
@@ -739,12 +433,12 @@ function cmdInit(args: string[], io: CliIO): number {
     } else {
       io.stdout(
         [
-          `Memorium inicializado en ${dataDir}`,
-          `  workspace: ${result.workspace_slug} (${result.workspace_id})`,
-          `  actor: ${result.actor_id}`,
-          `  esquema: v${result.schema_version}`,
-          `  auto_approve_local: ${result.settings.auto_approve_local}`,
-          `  ventanas de revisión (días): ${JSON.stringify(result.settings.review_windows_days)}`,
+          t().init.initialized(dataDir),
+          t().init.workspace(result.workspace_slug, result.workspace_id),
+          t().init.actor(result.actor_id),
+          t().init.schema(result.schema_version),
+          t().init.autoApprove(result.settings.auto_approve_local),
+          t().init.reviewWindows(JSON.stringify(result.settings.review_windows_days)),
           '',
         ].join('\n'),
       );
@@ -761,7 +455,7 @@ function cmdDoctor(args: string[], io: CliIO): number {
   if (positionals.length > 0) {
     throw new MemoriumError(
       'invalid_argument',
-      'Unexpected positional argument for doctor.',
+      t().errors.unexpectedPositional('doctor'),
       'Run "memorium doctor --help".',
     );
   }
@@ -789,6 +483,23 @@ function cmdDoctor(args: string[], io: CliIO): number {
   return report.healthy ? 0 : 1;
 }
 
+function deriveTitleFromContent(content: string, maxChars = 80): string {
+  const collapsed = content.replace(/\s+/gu, ' ').trim();
+  if (!collapsed) return '';
+  const chars = Array.from(collapsed);
+  if (chars.length <= maxChars) return collapsed;
+  const limit = maxChars - 1;
+  const slice = chars.slice(0, limit);
+  let cut = slice.length;
+  for (let index = slice.length - 1; index >= Math.floor(limit * 0.5); index -= 1) {
+    if (/\s/u.test(slice[index] ?? '')) {
+      cut = index;
+      break;
+    }
+  }
+  return `${slice.slice(0, cut).join('').trimEnd()}…`;
+}
+
 async function cmdSave(args: string[], io: CliIO): Promise<number> {
   const { values, positionals } = parseCliArgs(args, {
     title: { type: 'string' },
@@ -802,31 +513,61 @@ async function cmdSave(args: string[], io: CliIO): Promise<number> {
     language: { type: 'string' },
   });
   if (boolValue(values, 'help')) return showHelp(io, 'save');
-  if (positionals.length > 0) {
+  if (positionals.length > 1) {
     throw new MemoriumError(
       'invalid_argument',
-      'Unexpected positional argument for save.',
-      'Use --title and --content; run "memorium save --help".',
+      t().errors.saveTooManyPositionals,
+      'Run "memorium save --help".',
     );
   }
   const json = boolValue(values, 'json');
-  const title = stringValue(values, 'title');
-  if (title === undefined) {
-    throw new MemoriumError(
-      'invalid_argument',
-      'Missing --title.',
-      'Run "memorium save --title <título> --content <texto|->".',
-    );
-  }
   const contentRaw = stringValue(values, 'content');
-  if (contentRaw === undefined) {
+  const positional = positionals[0];
+  if (positional !== undefined && contentRaw !== undefined) {
     throw new MemoriumError(
       'invalid_argument',
-      'Missing --content.',
-      'Pass --content "<texto>" or --content - to read from stdin.',
+      t().errors.savePositionalConflict,
+      'Run "memorium save --help".',
     );
   }
-  const content = contentRaw === '-' ? io.readStdin() : contentRaw;
+  let content: string;
+  let title: string;
+  if (positional !== undefined) {
+    content = positional;
+    if (content.trim().length === 0) {
+      throw new MemoriumError(
+        'invalid_argument',
+        t().errors.emptyContent,
+        t().errors.missingContentRemediation,
+      );
+    }
+    title = stringValue(values, 'title') ?? deriveTitleFromContent(content);
+  } else {
+    const titleFlag = stringValue(values, 'title');
+    if (titleFlag === undefined) {
+      throw new MemoriumError(
+        'invalid_argument',
+        t().errors.missingTitle,
+        t().errors.missingTitleRemediation,
+      );
+    }
+    if (contentRaw === undefined) {
+      throw new MemoriumError(
+        'invalid_argument',
+        t().errors.missingContent,
+        t().errors.missingContentRemediation,
+      );
+    }
+    title = titleFlag;
+    content = contentRaw === '-' ? io.readStdin() : contentRaw;
+    if (content.trim().length === 0) {
+      throw new MemoriumError(
+        'invalid_argument',
+        t().errors.emptyContent,
+        t().errors.missingContentRemediation,
+      );
+    }
+  }
   const scopeRaw = stringValue(values, 'scope');
   const scope = scopeFromOption(scopeRaw);
   const typeOption = typeFromOption(stringValue(values, 'type'));
@@ -854,31 +595,46 @@ async function cmdSave(args: string[], io: CliIO): Promise<number> {
     if (json) {
       io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
     } else {
+      const messages = t();
       const lines: string[] = [];
       lines.push(
-        `Observación ${result.observation.id} ${OUTCOME_LABEL[result.outcome] ?? result.outcome} en proyecto "${result.observation.project}".`,
+        messages.save.observation(
+          result.observation.id,
+          messages.labels.outcome(result.outcome),
+          result.observation.project,
+        ),
       );
       lines.push(
-        `  tipo: ${result.observation.type} · ámbito: ${SCOPE_LABEL[result.observation.scope]} · estado: ${STATUS_LABEL[result.observation.status]}`,
+        messages.save.meta(
+          result.observation.type,
+          messages.labels.scope(result.observation.scope),
+          messages.labels.status(result.observation.status),
+        ),
       );
       lines.push(
-        `  revisiones de contenido: ${result.observation.revision_count} · duplicados: ${result.observation.duplicate_count}`,
+        messages.save.revisions(
+          result.observation.revision_count,
+          result.observation.duplicate_count,
+        ),
       );
       if (result.previous_revision !== null) {
-        lines.push(`  versión previa guardada: revisión ${result.previous_revision}`);
+        lines.push(messages.save.previous(result.previous_revision));
       }
       if (result.duplicate_of !== null) {
-        lines.push(`  duplicada de: ${result.duplicate_of}`);
+        lines.push(messages.save.duplicateOf(result.duplicate_of));
       }
       const redactions = result.capture.redaction;
       if (redactions.private_tags_removed > 0 || redactions.secrets_redacted > 0) {
         lines.push(
-          `  redacción: ${redactions.private_tags_removed} etiqueta(s) privada(s), ${redactions.secrets_redacted} secreto(s)`,
+          messages.save.redaction(
+            redactions.private_tags_removed,
+            redactions.secrets_redacted,
+          ),
         );
       }
       const truncation = result.capture.truncation;
       if (truncation.title.truncated || truncation.content.truncated) {
-        lines.push('  truncado seguro UTF-8 aplicado (metadatos guardados)');
+        lines.push(messages.save.truncation);
       }
       lines.push('');
       io.stdout(lines.join('\n'));
@@ -905,8 +661,8 @@ async function cmdSearch(args: string[], io: CliIO): Promise<number> {
   if (!query) {
     throw new MemoriumError(
       'invalid_argument',
-      'Missing search query.',
-      'Run "memorium search \\"términos\\" --project <nombre>".',
+      t().errors.missingQuery,
+      t().errors.missingQueryRemediation,
     );
   }
   const dataDir = dataDirFrom(values, io);
@@ -936,24 +692,32 @@ async function cmdSearch(args: string[], io: CliIO): Promise<number> {
     if (json) {
       io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
     } else {
+      const messages = t();
       const lines: string[] = [];
       lines.push(
-        `Resultados: ${result.count} (modo: ${result.mode}, proyecto: ${result.project ?? 'todos'})`,
+        messages.search.results(
+          result.count,
+          result.mode,
+          result.project ?? messages.search.allProjects,
+        ),
       );
       if (result.no_match) {
-        lines.push('Sin resultados (no_match).');
+        lines.push(messages.search.noResults);
       } else {
         for (const item of result.results) {
+          const match =
+            item.match === 'complete' ? messages.search.complete : messages.search.partial;
+          const pinned = item.pinned ? `, ${messages.search.pinned}` : '';
           lines.push(
-            `- [${item.id}] [${item.match === 'complete' ? 'completa' : 'parcial'}] (${item.type}/${SCOPE_LABEL[item.scope]}/${STATUS_LABEL[item.status]}, ${FRESHNESS_LABEL[item.freshness_state] ?? item.freshness_state}${item.pinned ? ', fijada' : ''}) ${item.title} — ${item.snippet}`,
+            `- [${item.id}] [${match}] (${item.type}/${messages.labels.scope(item.scope)}/${messages.labels.status(item.status)}, ${messages.labels.freshness(item.freshness_state)}${pinned}) ${item.title} — ${item.snippet}`,
           );
         }
       }
       for (const warning of result.warnings) {
         if (warning.code === 'partial_matches') {
-          lines.push('Aviso: algunas coincidencias son parciales; usa --mode all para exigir todos los términos.');
+          lines.push(messages.search.warningPartial);
         } else if (warning.code === 'no_searchable_terms') {
-          lines.push('Aviso: la consulta no contiene letras ni números.');
+          lines.push(messages.search.warningNoTerms);
         }
       }
       lines.push('');
@@ -1004,12 +768,12 @@ function cmdGet(args: string[], io: CliIO): number {
       const obs = result.observation;
       const lines: string[] = [];
       lines.push(`Observación ${obs.id}`);
-      lines.push(`Proyecto: ${obs.project} · Tipo: ${obs.type} · Ámbito: ${SCOPE_LABEL[obs.scope]} · Estado: ${STATUS_LABEL[obs.status]}`);
+      lines.push(`Proyecto: ${obs.project} · Tipo: ${obs.type} · Ámbito: ${scopeLabel(obs.scope)} · Estado: ${statusLabel(obs.status)}`);
       lines.push(`Título: ${obs.title}`);
       if (obs.topic_key) lines.push(`topic_key: ${obs.topic_key}`);
       if (obs.tags.length > 0) lines.push(`Etiquetas: ${obs.tags.join(', ')}`);
       lines.push(
-        `Frescura: ${FRESHNESS_LABEL[obs.freshness_state] ?? obs.freshness_state} · Revisar después: ${obs.review_after ?? 'sin ventana'} · Confirmada: ${obs.last_confirmed_at}`,
+        `Frescura: ${freshnessLabel(obs.freshness_state)} · Revisar después: ${obs.review_after ?? 'sin ventana'} · Confirmada: ${obs.last_confirmed_at}`,
       );
       lines.push(
         `Creada: ${obs.created_at} · Actualizada: ${obs.updated_at} · Revisiones de contenido: ${obs.revision_count} · Duplicados: ${obs.duplicate_count} · Fijada: ${obs.pinned ? 'sí' : 'no'}`,
@@ -1095,7 +859,7 @@ function cmdTimeline(args: string[], io: CliIO): number {
       if (result.observations.length === 0) lines.push('Sin observaciones.');
       for (const item of result.observations) {
         lines.push(
-          `- ${item.updated_at} [${item.id}] (${item.type}/${SCOPE_LABEL[item.scope]}/${STATUS_LABEL[item.status]}${item.pinned ? ', fijada' : ''}) ${item.title} — ${item.snippet}`,
+          `- ${item.updated_at} [${item.id}] (${item.type}/${scopeLabel(item.scope)}/${statusLabel(item.status)}${item.pinned ? ', fijada' : ''}) ${item.title} — ${item.snippet}`,
         );
       }
       lines.push('');
@@ -1225,7 +989,7 @@ function cmdUpdate(args: string[], io: CliIO): number {
       const lines: string[] = [];
       lines.push(`Observación ${result.observation.id} actualizada.`);
       lines.push(
-        `  revisiones de contenido: ${result.observation.revision_count} · estado: ${STATUS_LABEL[result.observation.status]} · ámbito: ${SCOPE_LABEL[result.observation.scope]}`,
+        `  revisiones de contenido: ${result.observation.revision_count} · estado: ${statusLabel(result.observation.status)} · ámbito: ${scopeLabel(result.observation.scope)}`,
       );
       if (result.previous_revision !== null) {
         lines.push(`  versión previa guardada: revisión ${result.previous_revision}`);
@@ -1361,14 +1125,14 @@ function cmdReview(args: string[], io: CliIO): number {
       if (result.due.length === 0) lines.push('  Ninguna.');
       for (const item of result.due) {
         lines.push(
-          `  - [${item.id}] (${item.type}/${SCOPE_LABEL[item.scope]}) ${item.title} · revisar después: ${item.review_after ?? 'sin ventana'}`,
+          `  - [${item.id}] (${item.type}/${scopeLabel(item.scope)}) ${item.title} · revisar después: ${item.review_after ?? 'sin ventana'}`,
         );
       }
       lines.push(`Borradores pendientes de aprobación: ${result.counts.drafts}`);
       if (result.drafts.length === 0) lines.push('  Ninguno.');
       for (const item of result.drafts) {
         lines.push(
-          `  - [${item.id}] (${item.type}/${SCOPE_LABEL[item.scope]}) ${item.title}`,
+          `  - [${item.id}] (${item.type}/${scopeLabel(item.scope)}) ${item.title}`,
         );
       }
       lines.push('');
@@ -1381,7 +1145,7 @@ function cmdReview(args: string[], io: CliIO): number {
             ? 'aprobada'
             : 'archivada';
       io.stdout(
-        `Observación ${result.observation.id}: ${actionLabel} (estado: ${STATUS_LABEL[result.observation.status]}).\n`,
+        `Observación ${result.observation.id}: ${actionLabel} (estado: ${statusLabel(result.observation.status)}).\n`,
       );
     }
     return 0;
@@ -1765,7 +1529,7 @@ function cmdSkill(args: string[], io: CliIO): number {
           }),
         (result) =>
           [
-            `Skill ${result.skill.id} creada en borrador (draft), slug "${result.skill.slug}", ámbito ${SCOPE_LABEL[result.skill.scope]}.`,
+            `Skill ${result.skill.id} creada en borrador (draft), slug "${result.skill.slug}", ámbito ${scopeLabel(result.skill.scope)}.`,
             ...result.next_actions.map((action) => `- ${action}`),
             '',
           ].join('\n'),
@@ -1827,7 +1591,7 @@ function cmdSkill(args: string[], io: CliIO): number {
         (result) =>
           [
             `Skill ${result.skill.id} — ${result.skill.name} (slug ${result.skill.slug})`,
-            `  estado: ${result.skill.status} · versión: ${result.skill.version} · ámbito: ${SCOPE_LABEL[result.skill.scope]} · proyecto: ${result.skill.project ?? 'global'}`,
+            `  estado: ${result.skill.status} · versión: ${result.skill.version} · ámbito: ${scopeLabel(result.skill.scope)} · proyecto: ${result.skill.project ?? 'global'}`,
             `  trigger: ${result.skill.trigger}`,
             `  pasos: ${result.skill.steps.map((step, index) => `${index + 1}) ${step}`).join(' | ')}`,
             `  checks: ${result.skill.checks.join(' | ')}`,
@@ -4657,11 +4421,21 @@ function cmdRepair(args: string[], io: CliIO): number {
   }
 }
 
-export async function main(argv: string[], io: CliIO = createProcessIO()): Promise<number> {
+export async function main(rawArgv: string[], io: CliIO = createProcessIO()): Promise<number> {
+  const resolution = resolveCliLang(rawArgv, io.env);
+  setCliLang(resolution.lang);
+  const argv = resolution.args;
   const jsonRequested = argv.includes('--json');
   try {
+    if (resolution.invalidFlag !== undefined) {
+      throw new MemoriumError(
+        'invalid_argument',
+        t().errors.unsupportedLang(resolution.invalidFlag),
+        t().errors.unsupportedLangRemediation,
+      );
+    }
     if (argv.length === 0) {
-      io.stdout(MAIN_HELP);
+      io.stdout(mainHelp(getCliLang(), helpContext()));
       return 0;
     }
     let first = argv[0];
@@ -4772,8 +4546,8 @@ export async function main(argv: string[], io: CliIO = createProcessIO()): Promi
       default:
         throw new MemoriumError(
           'invalid_argument',
-          'Unknown command.',
-          'Run "memorium --help" to list available commands.',
+          t().errors.unknownCommand,
+          t().errors.runHelpList,
         );
     }
   } catch (error) {
@@ -4781,7 +4555,9 @@ export async function main(argv: string[], io: CliIO = createProcessIO()): Promi
     if (jsonRequested) {
       io.stderr(`${JSON.stringify(err.toJSON(), null, 2)}\n`);
     } else {
-      io.stderr(`error [${err.code}]: ${err.message}\nremediation: ${err.remediation}\n`);
+      io.stderr(
+        `${t().errors.errorLabel} [${err.code}]: ${err.message}\n${t().errors.remediationLabel}: ${err.remediation}\n`,
+      );
     }
     return 1;
   }

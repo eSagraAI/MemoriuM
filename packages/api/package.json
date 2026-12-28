@@ -6,7 +6,7 @@
   "description": "Servidor selfhost de Memorium: Fastify REST /api/v1, MCP Streamable HTTP /mcp, UI mínima y /health",
   "license": "MIT",
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=22.0.0"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
