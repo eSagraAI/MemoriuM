@@ -135,7 +135,7 @@ describe('MCP stdio real — perfiles, tools y contrato', () => {
 
     const agent = await openClient(dataDir, 'agent');
     const agentTools = await listToolNames(agent.client);
-    expect(agentTools).toHaveLength(38);
+    expect(agentTools).toHaveLength(40);
     expect(agentTools).toContain('memory_timeline');
     expect(agentTools).toContain('memory_update');
     expect(agentTools).toContain('memory_review');
@@ -156,7 +156,8 @@ describe('MCP stdio real — perfiles, tools y contrato', () => {
     expect(agentTools).toContain('skill_promote');
     expect(agentTools).toContain('skill_deprecate');
     expect(agentTools).not.toContain('memory_delete');
-    expect(agentTools).not.toContain('memory_ledger');
+    expect(agentTools).toContain('memory_ledger');
+    expect(agentTools).toContain('memory_decision_for');
     expect(agentTools).not.toContain('memory_export');
     expect(agentTools).not.toContain('memory_import');
     const agentDelete = await call(agent.client, 'memory_delete', { id: 'obs_x' });
@@ -166,7 +167,8 @@ describe('MCP stdio real — perfiles, tools y contrato', () => {
 
     const admin = await openClient(dataDir, 'admin');
     const adminTools = await listToolNames(admin.client);
-    expect(adminTools).toHaveLength(64);
+    expect(adminTools).toHaveLength(65);
+    expect(adminTools).toContain('memory_decision_for');
     expect(adminTools).toEqual(expect.arrayContaining([
       'memory_delete',
       'memory_ledger',

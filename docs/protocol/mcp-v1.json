@@ -17,7 +17,7 @@
       ]
     },
     "agent": {
-      "tool_count": 38,
+      "tool_count": 40,
       "tools": [
         "memory_assist",
         "memory_search",
@@ -36,6 +36,7 @@
         "memory_stats",
         "memory_doctor",
         "memory_save_prompt",
+        "memory_ledger",
         "skill_create",
         "skill_update",
         "skill_get",
@@ -48,6 +49,7 @@
         "project_context_get",
         "project_context_save",
         "decision_evaluate",
+        "memory_decision_for",
         "memory_judge",
         "memory_compare",
         "work_inbox",
@@ -60,7 +62,7 @@
       ]
     },
     "admin": {
-      "tool_count": 64,
+      "tool_count": 65,
       "tools": [
         "memory_assist",
         "memory_search",
@@ -95,6 +97,7 @@
         "project_context_get",
         "project_context_save",
         "decision_evaluate",
+        "memory_decision_for",
         "memory_judge",
         "memory_compare",
         "memory_consolidate",
@@ -1059,11 +1062,26 @@
       }
     },
     "memory_stats": {
-      "description": "Operational statistics: schema version, table counts, session active/ended/finalized counts and ledger totals by event type. Measured counts only, no content.",
+      "description": "Operational statistics plus the local value receipt: schema/table counts, ledger totals, estimated token savings versus a reference corpus dump, search/assist hit rates, no_match rate, usage/outcomes per skill and actor, and per-skill capture break-even estimates. Includes sample size and formulas; team aggregates are suppressed with few active actors while your own trace stays visible. Counts only, never content.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
-        "properties": {},
+        "properties": {
+          "days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 365
+          },
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "all_projects": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
         "additionalProperties": false
       }
     },
@@ -1180,7 +1198,7 @@
       }
     },
     "memory_ledger": {
-      "description": "Admin: read the append-only ledger (newest first) with optional filters (event_type, entity_type, entity_id, skill_id, query_hash). Contains IDs, hashes and bounded metadata, never content; explains why a skill appeared (skill_load) or not (no_match).",
+      "description": "Read the append-only ledger (newest first) with optional filters (event_type, entity_type, entity_id, skill_id, query_hash, session_id, actor_id). Admin sees all workspace events; in the agent profile it only returns the authenticated actor own trace (skills loaded, outcomes, no_match), excluding administrative/security events and private-scope entities. Contains IDs, hashes and redacted metadata, never content.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -1215,6 +1233,16 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 128
+          },
+          "session_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "actor_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
           }
         },
         "additionalProperties": false
@@ -1930,6 +1958,52 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 100
+          }
+        },
+        "required": [
+          "situation"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "memory_decision_for": {
+      "description": "Decision router: search approved non-private observations with type=decision that fit a natural-language situation, returning the current decision with source citation (id, title, revision, updated_at), applicability/applies-when, alternatives/discarded when stored, and supersession links. Superseded decisions are excluded as current; pass include_superseded=true to receive them marked current=false. Byte-budgeted and cleanly truncated.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "situation": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "all_projects": {
+            "default": false,
+            "type": "boolean"
+          },
+          "cwd": {
+            "type": "string",
+            "minLength": 1
+          },
+          "budget_bytes": {
+            "default": 4096,
+            "type": "integer",
+            "minimum": 256,
+            "maximum": 16384
+          },
+          "include_superseded": {
+            "default": false,
+            "type": "boolean"
+          },
+          "limit": {
+            "default": 5,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20
           }
         },
         "required": [

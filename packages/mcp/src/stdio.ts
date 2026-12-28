@@ -46,6 +46,7 @@ export async function runMcpStdio(options: RunMcpStdioOptions): Promise<void> {
     cwd: options.cwd ?? process.cwd(),
     env: options.env ?? process.env,
     dataDir,
+    ledgerSelfOnly: profile === 'agent',
     ...(options.now ? { now: options.now } : {}),
   });
   const governance = new GovernanceService({

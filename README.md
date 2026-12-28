@@ -16,8 +16,8 @@ MemoriuM.
   and skills (procedures with trigger, steps, checks and rationale). Skills
   start as drafts and need explicit approval.
 - **MCP for any agent** — stdio (`memorium mcp`) and Streamable HTTP (`/mcp`)
-  with the official SDK. Profiles: `core` (8 tools), `agent` (38),
-  `admin` (64). One-command host setup for Claude Code, Codex, OpenCode,
+  with the official SDK. Profiles: `core` (8 tools), `agent` (40),
+  `admin` (65). One-command host setup for Claude Code, Codex, OpenCode,
   Cursor, Gemini and Windsurf.
 - **Local dashboard** — `memorium dashboard` serves a self-contained panel
   (Today, Inbox, Memory, Skills & rules, System) with light/dark themes,
@@ -86,6 +86,7 @@ Full walkthrough: [docs/quickstart.md](docs/quickstart.md). Latest release:
 [Security hardening](docs/security-hardening.md) ·
 [Upgrade & rollback](docs/upgrade-rollback.md) ·
 [Obsidian](docs/obsidian.md) ·
+[Value receipt](docs/value-receipt.md) ·
 [Sync](docs/sync.md) ·
 [Engram migration](docs/engram-migration.md) ·
 [MCP contract](docs/protocol/mcp-contract.md) ·

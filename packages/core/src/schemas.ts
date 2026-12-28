@@ -261,9 +261,21 @@ export const LedgerInputSchema = z
     entityId: z.string().min(1).max(200).optional(),
     skillId: z.string().min(1).max(200).optional(),
     queryHash: z.string().min(1).max(128).optional(),
+    sessionId: z.string().min(1).max(100).optional(),
+    actorId: z.string().min(1).max(100).optional(),
   })
   .strict();
 export type LedgerInput = z.input<typeof LedgerInputSchema>;
+
+export const ValueReceiptInputSchema = z
+  .object({
+    days: z.number().int().min(1).max(365).default(30),
+    project: z.string().min(1).max(200).optional(),
+    allProjects: z.boolean().default(false),
+    cwd: z.string().min(1).optional(),
+  })
+  .strict();
+export type ValueReceiptInput = z.input<typeof ValueReceiptInputSchema>;
 
 export const SkillStatusSchema = z.enum(SKILL_STATUSES);
 export const SkillOutcomeSchema = z.enum(SKILL_OUTCOMES);
@@ -660,6 +672,19 @@ export const DecisionEvaluateInputSchema = z
   })
   .strict();
 export type DecisionEvaluateInput = z.input<typeof DecisionEvaluateInputSchema>;
+
+export const DecisionForInputSchema = z
+  .object({
+    situation: nonEmptyString('situation', 4_000),
+    project: z.string().min(1).max(200).optional(),
+    allProjects: z.boolean().default(false),
+    cwd: z.string().min(1).optional(),
+    budgetBytes: z.number().int().min(256).max(16_384).default(4_096),
+    includeSuperseded: z.boolean().default(false),
+    limit: z.number().int().min(1).max(20).default(5),
+  })
+  .strict();
+export type DecisionForInput = z.input<typeof DecisionForInputSchema>;
 
 export const DecisionJournalInputSchema = z
   .object({

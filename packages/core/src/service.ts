@@ -10,6 +10,7 @@ import {
 } from './assist.js';
 import {
   consolidationFingerprint,
+  extractDecisionSections,
   mergeTagLists,
   observationPairScore,
   parseStringArrayJson,
@@ -17,6 +18,16 @@ import {
   situationHash,
   tokenizeForMatch,
 } from './decisions.js';
+import {
+  DEFAULT_SKILL_BREAK_EVEN_ASSUMPTIONS,
+  SKILL_BREAK_EVEN_FORMULA,
+  computeSkillBreakEven,
+  estimateTokensFromBytes,
+  summarizeValueEvents,
+  type SkillBreakEvenResult,
+  type ValueLedgerEventLike,
+  type ValueReceiptSlice,
+} from './value.js';
 import {
   cosineSimilarity,
   decodeVector,
@@ -155,6 +166,7 @@ import {
   ConflictsListInputSchema,
   ConsolidateInputSchema,
   DecisionEvaluateInputSchema,
+  DecisionForInputSchema,
   DecisionJournalInputSchema,
   DecisionRuleCreateInputSchema,
   DecisionRuleDecideInputSchema,
@@ -171,6 +183,7 @@ import {
   ProjectContextGetInputSchema,
   ProjectContextListInputSchema,
   ProjectContextSaveInputSchema,
+  ValueReceiptInputSchema,
   type AddProjectAliasInput,
   type AssistInput,
   type BrowseObservationsInput,
@@ -184,6 +197,7 @@ import {
   type ContextInput,
   type CurrentProjectInput,
   type DecisionEvaluateInput,
+  type DecisionForInput,
   type DecisionJournalInput,
   type DecisionRuleCreateInput,
   type DecisionRuleDecideInput,
@@ -227,6 +241,7 @@ import {
   type SkillUpdateInput,
   type TimelineInput,
   type UpdateObservationInput,
+  type ValueReceiptInput,
 } from './schemas.js';
 import {
   aggregateSkillOutcomes,
@@ -662,7 +677,128 @@ export interface LedgerResult {
     entity_type: string | null;
     entity_id: string | null;
     query_hash: string | null;
+    session_id: string | null;
+    actor_id: string | null;
   };
+}
+
+export interface ValueReceiptSkillItem {
+  skill_id: string;
+  name: string | null;
+  slug: string | null;
+  scope: Scope | null;
+  status: SkillStatus | null;
+  version: number | null;
+  loads: number;
+  outcomes: number;
+  by_outcome: Record<string, number>;
+  positive_outcomes: number;
+  break_even: SkillBreakEvenResult | null;
+}
+
+export interface ValueReceiptComputedSlice extends Omit<ValueReceiptSlice, 'skills'> {
+  skills: {
+    loads: number;
+    outcomes: number;
+    by_outcome: Record<string, number>;
+    positive_outcomes: number;
+    items: ValueReceiptSkillItem[];
+  };
+}
+
+export interface ValueReceiptResult {
+  workspace_slug: string;
+  generated_at: string;
+  window: { days: number; from: string; to: string; timezone: 'UTC' };
+  project: { filter: string | null; label: string | null; missing: boolean };
+  measured: true;
+  basis: {
+    counts: string;
+    tokens: string;
+    baseline_dump: string;
+    assist_savings: string;
+    search_hit_rate: string;
+    no_match_rate: string;
+    break_even: string;
+  };
+  sample: {
+    window_days: number;
+    own: { actor_id: string; events: number; active_actors: number };
+    team: { suppressed: boolean; events: number | null; active_actors: number | null };
+  };
+  own: ValueReceiptComputedSlice & { actor_id: string };
+  team: ValueReceiptComputedSlice | null;
+  suppression: {
+    min_active_actors: number;
+    rule: string;
+    team_suppressed: boolean;
+    reason: string | null;
+  };
+  corpus: {
+    observations_approved: number;
+    text_bytes: number;
+    baseline_dump_tokens_per_assist: number;
+  };
+  skill_break_even: {
+    measured: false;
+    estimated: true;
+    basis: string;
+    formula: string;
+    note: string;
+    assumptions: typeof DEFAULT_SKILL_BREAK_EVEN_ASSUMPTIONS;
+    skills: ValueReceiptSkillItem[];
+  };
+  never_content: true;
+}
+
+export interface DecisionCitation {
+  id: string;
+  title: string;
+  revision: number;
+  updated_at: string;
+  status: ObservationStatus;
+}
+
+export interface DecisionForItem {
+  id: string;
+  title: string;
+  content: string;
+  revision: number;
+  updated_at: string;
+  scope: Scope;
+  project: string | null;
+  topic_key: string | null;
+  tags: string[];
+  applicability: string | null;
+  alternatives: string[];
+  discarded: string[];
+  context: string | null;
+  decision: string | null;
+  consequences: string | null;
+  applies_when: { title: string; tags: string[]; topic_key: string | null };
+  supersedes: DecisionCitation[];
+  superseded_by: DecisionCitation[];
+  current: boolean;
+  score: number;
+  match: 'complete' | 'partial';
+  truncated: boolean;
+}
+
+export interface DecisionForResult {
+  situation: string;
+  project: { filter: string | null; label: string | null; missing: boolean; all_projects: boolean };
+  decisions: DecisionForItem[];
+  superseded: DecisionForItem[];
+  count: number;
+  superseded_count: number;
+  no_match: boolean;
+  reason: string | null;
+  suggested_queries: string[];
+  budget_bytes: number;
+  bytes: number;
+  truncated: boolean;
+  scope_policy: 'approved_non_private';
+  basis: string;
 }
 
 export interface SkillOutcomeView {
@@ -1313,11 +1449,38 @@ export interface MemoryServiceOptions {
   role?: string;
   /** Permite a un aprobador autorizado operar sobre borradores/skills ajenas en promoción. */
   approverMode?: boolean;
+  /** Perfil agent: el ledger solo muestra el rastro propio y eventos no administrativos. */
+  ledgerSelfOnly?: boolean;
 }
 
 function uniq<T>(items: readonly T[]): T[] {
   return [...new Set(items)];
 }
+
+const AGENT_LEDGER_EVENT_TYPES = new Set([
+  'assist',
+  'search',
+  'no_match',
+  'skill_load',
+  'skill_outcome',
+  'skill_candidate',
+  'save',
+  'update',
+  'delete',
+  'get',
+  'context',
+  'timeline',
+  'review',
+  'pin',
+  'session_start',
+  'session_end',
+  'session_summary',
+  'session_finalize',
+  'decision_evaluate',
+  'project_context_save',
+  'project_context_delete',
+  'judge',
+]);
 
 function mergeRelationCandidateViews(
   base: readonly RelationCandidateView[],
@@ -1433,6 +1596,7 @@ export class MemoryService {
   private readonly role: string | undefined;
   private readonly dataDir: string | undefined;
   private readonly approverMode: boolean;
+  private readonly ledgerSelfOnly: boolean;
   private workspace: WorkspaceRow;
   private actor: ActorRow;
   private readonly projectNames = new Map<string, string>();
@@ -1451,6 +1615,7 @@ export class MemoryService {
     this.role = options.role;
     this.dataDir = options.dataDir;
     this.approverMode = options.approverMode ?? false;
+    this.ledgerSelfOnly = options.ledgerSelfOnly ?? false;
     const now = this.nowIso();
     if (options.workspaceId) {
       const found = this.repo.getWorkspaceById(options.workspaceId);
@@ -3969,6 +4134,7 @@ export class MemoryService {
       hybrid?: HybridSearchData | null | undefined;
       warning?: SearchWarning | undefined;
       errorCode?: string | undefined;
+      trigger?: string | undefined;
     } = {},
   ): SearchResult {
     const started = performance.now();
@@ -3999,6 +4165,7 @@ export class MemoryService {
         eventType: 'no_match',
         projectId: null,
         queryHash,
+        trigger: options.trigger ?? null,
         latencyMs: latency,
         tokensEstimate: 0,
         metadata: {
@@ -4312,6 +4479,7 @@ export class MemoryService {
       eventType: results.length === 0 ? 'no_match' : 'search',
       projectId: projectFilter.project?.id ?? null,
       queryHash,
+      trigger: options.trigger ?? null,
       latencyMs: latency,
       tokensEstimate: estimatedTokens,
       metadata: {
@@ -6939,6 +7107,294 @@ export class MemoryService {
     };
   }
 
+  valueReceipt(input: ValueReceiptInput = {}): ValueReceiptResult {
+    const parsed = parseWithSchema(ValueReceiptInputSchema, input, 'value receipt input');
+    const settings = this.settings;
+    const now = this.nowFn();
+    const generatedAt = now.toISOString();
+    const days = parsed.days;
+    const endOfToday = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+    const startMs = endOfToday - days * 86_400_000;
+    const fromIso = new Date(startMs).toISOString();
+    const toIso = new Date(endOfToday - 1).toISOString();
+    const scopes = this.visibleScopes(undefined, settings);
+    const allowedNames = this.allowedProjects ? new Set(this.allowedProjects) : null;
+    const allowedProjectIds = allowedNames
+      ? new Set(
+          this.repo
+            .listProjects(this.workspace.id)
+            .filter((project) => allowedNames.has(normalizeProjectName(project.canonical_name)))
+            .map((project) => project.id),
+        )
+      : null;
+
+    let projectId: string | null = null;
+    let projectLabel: string | null = null;
+    let projectMissing = false;
+    if (parsed.project !== undefined) {
+      const resolved = this.resolveFilter({
+        project: parsed.project,
+        allProjects: false,
+        ...(parsed.cwd !== undefined ? { cwd: parsed.cwd } : {}),
+      });
+      if (resolved.missing) {
+        projectMissing = true;
+        projectLabel = resolved.label;
+      } else {
+        projectId = resolved.project?.id ?? null;
+        projectLabel = resolved.label;
+      }
+    }
+
+    const observationFilter: ObservationFilter = {
+      workspaceId: this.workspace.id,
+      statuses: ['approved'],
+      ...(scopes ? { scopes } : {}),
+    };
+    if (projectId && !projectMissing) observationFilter.projectId = projectId;
+    else if (!projectId && allowedProjectIds) observationFilter.projectIds = [...allowedProjectIds];
+    const corpusObservationCount = projectMissing ? 0 : this.repo.countObservations(observationFilter);
+    const corpusTextBytes = projectMissing ? 0 : this.repo.sumObservationTextBytes(observationFilter);
+    const baselinePerAssist = estimateTokensFromBytes(corpusTextBytes);
+
+    const rawEvents = projectMissing
+      ? []
+      : this.repo.listLedgerEventsRange(this.workspace.id, fromIso, toIso).filter((row) => {
+          if (projectId) return row.project_id === projectId;
+          if (allowedProjectIds) {
+            return row.project_id !== null && allowedProjectIds.has(row.project_id);
+          }
+          return true;
+        });
+
+    const entityCache = new Map<string, 'private_own' | 'private_other' | 'non_private' | 'unknown'>();
+    const classifyEntity = (row: LedgerEventRow): 'private_own' | 'private_other' | 'non_private' | 'unknown' => {
+      if (!row.entity_type || !row.entity_id) return 'unknown';
+      if (row.entity_type !== 'observation' && row.entity_type !== 'skill' && row.entity_type !== 'project_context') {
+        return 'unknown';
+      }
+      const key = `${row.entity_type}:${row.entity_id}`;
+      const cached = entityCache.get(key);
+      if (cached !== undefined) return cached;
+      let result: 'private_own' | 'private_other' | 'non_private' | 'unknown' = 'unknown';
+      if (row.entity_type === 'observation') {
+        const entity = this.repo.getObservation(this.workspace.id, row.entity_id);
+        if (entity) {
+          result =
+            entity.scope === 'private'
+              ? entity.author_id === this.actor.id
+                ? 'private_own'
+                : 'private_other'
+              : 'non_private';
+        }
+      } else if (row.entity_type === 'skill') {
+        const entity = this.repo.getSkill(this.workspace.id, row.entity_id);
+        if (entity) {
+          result =
+            entity.scope === 'private'
+              ? entity.author_id === this.actor.id
+                ? 'private_own'
+                : 'private_other'
+              : 'non_private';
+        }
+      } else {
+        const entity = this.repo.getProjectContext(this.workspace.id, row.entity_id);
+        if (entity) {
+          result =
+            entity.scope === 'private'
+              ? entity.author_id === this.actor.id
+                ? 'private_own'
+                : 'private_other'
+              : 'non_private';
+        }
+      }
+      entityCache.set(key, result);
+      return result;
+    };
+    const privateAllowed = !scopes || scopes.includes('private');
+    const eventScope = new Map<string, ReturnType<typeof classifyEntity>>();
+    for (const row of rawEvents) {
+      let kind = classifyEntity(row);
+      if (kind === 'unknown') {
+        const metadata = parseJsonObject(row.metadata_json);
+        if (metadata.scope === 'private') kind = row.actor_id === this.actor.id ? 'private_own' : 'private_other';
+      }
+      eventScope.set(row.id, kind);
+    }
+    const teamRows = rawEvents.filter((row) => {
+      const kind = eventScope.get(row.id) ?? 'unknown';
+      return kind !== 'private_own' && kind !== 'private_other';
+    });
+    const selfRows = rawEvents.filter((row) => {
+      if (row.actor_id !== this.actor.id) return false;
+      const kind = eventScope.get(row.id) ?? 'unknown';
+      if (kind === 'private_other') return false;
+      if (kind === 'private_own' && !privateAllowed) return false;
+      return true;
+    });
+    const toLike = (row: LedgerEventRow): ValueLedgerEventLike => ({
+      event_type: row.event_type,
+      actor_id: row.actor_id,
+      entity_type: row.entity_type,
+      entity_id: row.entity_id,
+      trigger: row.trigger,
+      tokens_estimate: row.tokens_estimate,
+      metadata: parseJsonObject(row.metadata_json),
+    });
+
+    const teamSummary = summarizeValueEvents(teamRows.map(toLike), {
+      baselineDumpTokensPerAssist: baselinePerAssist,
+    });
+    const selfSummary = summarizeValueEvents(selfRows.map(toLike), {
+      baselineDumpTokensPerAssist: baselinePerAssist,
+    });
+
+    const skillRows = this.repo.listSkills(this.workspace.id);
+    const skillById = new Map(skillRows.map((row) => [row.id, row]));
+    const skillVisible = (row: SkillRow, slice: 'self' | 'team'): boolean => {
+      if (row.deleted_at !== null) return false;
+      if (scopes && !scopes.includes(row.scope)) return false;
+      if (projectId && row.project_id !== null && row.project_id !== projectId) return false;
+      if (!projectId && allowedProjectIds && row.project_id !== null && !allowedProjectIds.has(row.project_id)) {
+        return false;
+      }
+      if (row.scope === 'private') {
+        if (slice === 'team') return false;
+        if (row.author_id !== this.actor.id) return false;
+      }
+      return true;
+    };
+    const enrichSlice = (slice: ValueReceiptSlice, kind: 'self' | 'team'): ValueReceiptComputedSlice => {
+      const items: ValueReceiptSkillItem[] = [];
+      for (const item of slice.skills.items) {
+        const row = skillById.get(item.skill_id);
+        if (row) {
+          if (!skillVisible(row, kind)) continue;
+          const breakEven = computeSkillBreakEven({
+            skill: row,
+            observed: {
+              loads: item.loads,
+              positive_outcomes: item.positive_outcomes,
+              negative_outcomes: (item.by_outcome.not_helped ?? 0) + (item.by_outcome.failed ?? 0),
+              stale_outcomes: item.by_outcome.stale ?? 0,
+            },
+          });
+          items.push({
+            skill_id: item.skill_id,
+            name: row.name,
+            slug: row.slug,
+            scope: row.scope,
+            status: row.status,
+            version: row.version,
+            loads: item.loads,
+            outcomes: item.outcomes,
+            by_outcome: item.by_outcome,
+            positive_outcomes: item.positive_outcomes,
+            break_even: breakEven,
+          });
+        } else {
+          items.push({
+            skill_id: item.skill_id,
+            name: null,
+            slug: null,
+            scope: null,
+            status: null,
+            version: null,
+            loads: item.loads,
+            outcomes: item.outcomes,
+            by_outcome: item.by_outcome,
+            positive_outcomes: item.positive_outcomes,
+            break_even: null,
+          });
+        }
+      }
+      items.sort(
+        (a, b) => b.loads + b.outcomes - (a.loads + a.outcomes) || a.skill_id.localeCompare(b.skill_id),
+      );
+      const byOutcome: Record<string, number> = {};
+      let loads = 0;
+      let outcomes = 0;
+      let positive = 0;
+      for (const item of items) {
+        loads += item.loads;
+        outcomes += item.outcomes;
+        positive += item.positive_outcomes;
+        for (const [outcome, count] of Object.entries(item.by_outcome)) {
+          byOutcome[outcome] = (byOutcome[outcome] ?? 0) + count;
+        }
+      }
+      return {
+        ...slice,
+        skills: {
+          loads,
+          outcomes,
+          by_outcome: byOutcome,
+          positive_outcomes: positive,
+          items,
+        },
+      };
+    };
+    const own = { ...enrichSlice(selfSummary, 'self'), actor_id: this.actor.id };
+    const minActive = settings.metrics_min_active_actors;
+    const activeActors = new Set(
+      teamRows.map((row) => row.actor_id).filter((id): id is string => id !== null && id.length > 0),
+    ).size;
+    const teamSuppressed = activeActors < minActive;
+    const team = teamSuppressed ? null : enrichSlice(teamSummary, 'team');
+    const partial = parsed.project !== undefined;
+
+    return {
+      workspace_slug: this.workspace.slug,
+      generated_at: generatedAt,
+      window: { days, from: fromIso, to: toIso, timezone: 'UTC' },
+      project: { filter: partial ? parsed.project ?? null : null, label: projectLabel, missing: projectMissing },
+      measured: true,
+      basis: {
+        counts: 'Counts measured from ledger_events inside the UTC window; only aggregate counters and IDs are returned, never observation or prompt content.',
+        tokens: 'tokens_estimate values are approximations: ceil(utf8_bytes / 4) of the injected payload (assist) or returned snippet (search).',
+        baseline_dump:
+          "baseline_dump_tokens_per_assist = ceil(sum(utf8_bytes(title + '\\n' + content)) over approved, non-deleted observations visible to the actor/scopes/project) / 4).",
+        assist_savings:
+          'baseline_dump_tokens = baseline_dump_tokens_per_assist * assist.calls; saved_tokens = max(0, baseline_dump_tokens - sum(assist.tokens_estimate)); saved_percent = saved_tokens / baseline_dump_tokens * 100 when baseline_dump_tokens > 0.',
+        search_hit_rate:
+          'hit_rate = hits / (hits + no_match events) for memory search (trigger != skill_search), skill search (trigger == skill_search) and combined; assist.hit_rate uses assist events with metadata.no_match != true.',
+        no_match_rate: 'no_match.rate = no_match events / (search hits + no_match events).',
+        break_even: SKILL_BREAK_EVEN_FORMULA,
+      },
+      sample: {
+        window_days: days,
+        own: { actor_id: this.actor.id, events: selfSummary.events, active_actors: selfSummary.events > 0 ? 1 : 0 },
+        team: teamSuppressed
+          ? { suppressed: true, events: null, active_actors: null }
+          : { suppressed: false, events: teamSummary.events, active_actors: activeActors },
+      },
+      own,
+      team,
+      suppression: {
+        min_active_actors: minActive,
+        rule: 'Team aggregates are withheld when the window has fewer distinct active actors than metrics_min_active_actors; the actor own trace is always shown.',
+        team_suppressed: teamSuppressed,
+        reason: teamSuppressed ? 'insufficient_active_actors' : null,
+      },
+      corpus: {
+        observations_approved: corpusObservationCount,
+        text_bytes: corpusTextBytes,
+        baseline_dump_tokens_per_assist: baselinePerAssist,
+      },
+      skill_break_even: {
+        measured: false,
+        estimated: true,
+        basis: 'estimate',
+        formula: SKILL_BREAK_EVEN_FORMULA,
+        note:
+          'Break-even is an explicit estimate (content tokens plus review assumptions compared with observed loads); it is not measured model cost.',
+        assumptions: DEFAULT_SKILL_BREAK_EVEN_ASSUMPTIONS,
+        skills: own.skills.items,
+      },
+      never_content: true,
+    };
+  }
+
   dashboardOverview(input: DashboardOverviewInput = {}): DashboardOverviewResult {
     const parsed = parseWithSchema(DashboardOverviewInputSchema, input, 'dashboard overview input');
     const settings = this.settings;
@@ -7331,41 +7787,151 @@ export class MemoryService {
     };
   }
 
+  private ledgerRowEntityIsPrivate(row: LedgerEventRow): boolean {
+    if (!row.entity_type || !row.entity_id) return false;
+    if (row.entity_type === 'observation') {
+      return this.repo.getObservation(this.workspace.id, row.entity_id)?.scope === 'private';
+    }
+    if (row.entity_type === 'skill') {
+      return this.repo.getSkill(this.workspace.id, row.entity_id)?.scope === 'private';
+    }
+    if (row.entity_type === 'project_context') {
+      return this.repo.getProjectContext(this.workspace.id, row.entity_id)?.scope === 'private';
+    }
+    return false;
+  }
+
+  private agentLedgerMetadata(metadata: Record<string, unknown>): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    const blocked = new Set([
+      'content',
+      'body',
+      'text',
+      'prompt',
+      'raw',
+      'raw_text',
+      'private',
+      'secret',
+      'password',
+      'authorization',
+      'evidence',
+    ]);
+    const walk = (value: unknown, depth: number): unknown => {
+      if (value === null || value === undefined) return value;
+      if (typeof value === 'string') return truncateUtf8(redactText(value).value, 512).value;
+      if (typeof value === 'number' || typeof value === 'boolean') return value;
+      if (Array.isArray(value)) {
+        if (depth > 3) return [];
+        return value.slice(0, 50).map((item) => walk(item, depth + 1));
+      }
+      if (typeof value === 'object') {
+        if (depth > 3) return {};
+        const result: Record<string, unknown> = {};
+        for (const [key, inner] of Object.entries(value as Record<string, unknown>)) {
+          if (blocked.has(key.toLowerCase())) continue;
+          result[key] = walk(inner, depth + 1);
+        }
+        return result;
+      }
+      return null;
+    };
+    for (const [key, value] of Object.entries(metadata)) {
+      if (blocked.has(key.toLowerCase())) continue;
+      out[key] = walk(value, 0);
+    }
+    return out;
+  }
+
   ledger(input: LedgerInput = {}): LedgerResult {
     const parsed = parseWithSchema(LedgerInputSchema, input, 'ledger input');
+    const selfOnly =
+      this.ledgerSelfOnly ||
+      (this.sharedTransport && (this.role === 'member' || this.role === 'reader'));
+    if (selfOnly && parsed.actorId !== undefined && parsed.actorId !== this.actor.id) {
+      throw new MemoriumError(
+        'forbidden',
+        'Agent-profile ledger only exposes the current actor trace.',
+        'Omit actor_id or use the authenticated actor.',
+        { actor_id: this.actor.id },
+      );
+    }
+    if (selfOnly && parsed.eventType !== undefined && !AGENT_LEDGER_EVENT_TYPES.has(parsed.eventType)) {
+      throw new MemoriumError(
+        'forbidden',
+        'Agent-profile ledger cannot read administrative or security events.',
+        'Use an admin profile for administrative ledger events.',
+        { event_type: parsed.eventType },
+      );
+    }
     const hasFilter =
       parsed.eventType !== undefined ||
       parsed.entityType !== undefined ||
       parsed.entityId !== undefined ||
       parsed.skillId !== undefined ||
-      parsed.queryHash !== undefined;
+      parsed.queryHash !== undefined ||
+      parsed.sessionId !== undefined ||
+      parsed.actorId !== undefined;
     const fetchLimit = hasFilter ? 2000 : parsed.limit;
-    const rows = this.repo.listLedgerEvents(this.workspace.id, fetchLimit);
+    const rows = parsed.sessionId
+      ? this.repo.listLedgerEventsBySession(this.workspace.id, parsed.sessionId, fetchLimit)
+      : this.repo.listLedgerEvents(this.workspace.id, fetchLimit);
     const entityId = parsed.entityId ?? parsed.skillId;
+    const allowedProjectNames = this.allowedProjects ? new Set(this.allowedProjects) : null;
+    const allowedProjectIds = allowedProjectNames
+      ? new Set(
+          this.repo
+            .listProjects(this.workspace.id)
+            .filter((project) => allowedProjectNames.has(normalizeProjectName(project.canonical_name)))
+            .map((project) => project.id),
+        )
+      : null;
+    const privateCache = new Map<string, boolean>();
+    const isPrivate = (row: LedgerEventRow): boolean => {
+      const key = `${row.entity_type ?? ''}:${row.entity_id ?? ''}`;
+      let cached = privateCache.get(key);
+      if (cached === undefined) {
+        cached = this.ledgerRowEntityIsPrivate(row);
+        privateCache.set(key, cached);
+      }
+      return cached;
+    };
     const filtered = rows.filter((row) => {
+      if (selfOnly && row.actor_id !== this.actor.id) return false;
+      if (selfOnly && !AGENT_LEDGER_EVENT_TYPES.has(row.event_type)) return false;
+      if (parsed.actorId && row.actor_id !== parsed.actorId) return false;
+      if (parsed.sessionId && row.session_id !== parsed.sessionId) return false;
       if (parsed.eventType && row.event_type !== parsed.eventType) return false;
       if (parsed.entityType && row.entity_type !== parsed.entityType) return false;
       if (parsed.skillId && row.entity_type !== 'skill') return false;
       if (entityId && row.entity_id !== entityId) return false;
       if (parsed.queryHash && row.query_hash !== parsed.queryHash) return false;
+      if (allowedProjectIds && row.project_id !== null && !allowedProjectIds.has(row.project_id)) return false;
+      if (selfOnly) {
+        const metadata = parseJsonObject(row.metadata_json);
+        if (metadata.scope === 'private') return false;
+        if (isPrivate(row)) return false;
+      }
       return true;
     }).slice(0, parsed.limit);
-    const events: LedgerEventView[] = filtered.map((row) => ({
-      id: row.id,
-      ts: row.ts,
-      event_type: row.event_type,
-      entity_type: row.entity_type,
-      entity_id: row.entity_id,
-      project_id: row.project_id,
-      session_id: row.session_id,
-      actor_id: row.actor_id,
-      host: row.host,
-      query_hash: row.query_hash,
-      trigger: row.trigger,
-      latency_ms: row.latency_ms,
-      tokens_estimate: row.tokens_estimate,
-      metadata: parseJsonObject(row.metadata_json),
-    }));
+    const events: LedgerEventView[] = filtered.map((row) => {
+      const metadata = parseJsonObject(row.metadata_json);
+      return {
+        id: row.id,
+        ts: row.ts,
+        event_type: row.event_type,
+        entity_type: row.entity_type,
+        entity_id: row.entity_id,
+        project_id: row.project_id,
+        session_id: row.session_id,
+        actor_id: row.actor_id,
+        host: row.host,
+        query_hash: row.query_hash,
+        trigger: row.trigger,
+        latency_ms: row.latency_ms,
+        tokens_estimate: row.tokens_estimate,
+        metadata: selfOnly ? this.agentLedgerMetadata(metadata) : metadata,
+      };
+    });
     return {
       events,
       count: events.length,
@@ -7375,6 +7941,8 @@ export class MemoryService {
         entity_type: parsed.entityType ?? (parsed.skillId ? 'skill' : null),
         entity_id: entityId ?? null,
         query_hash: parsed.queryHash ?? null,
+        session_id: parsed.sessionId ?? null,
+        actor_id: parsed.actorId ?? null,
       },
     };
   }
@@ -8279,6 +8847,256 @@ export class MemoryService {
       journal_id: journal.id,
       confidence,
       warnings,
+    };
+  }
+
+  decisionFor(input: DecisionForInput): DecisionForResult {
+    const parsed = parseWithSchema(DecisionForInputSchema, input, 'decision for input');
+    const settings = this.settings;
+    const visible = this.visibleScopes(undefined, settings);
+    const scopeCandidates: Scope[] = ['project', 'team'];
+    if (settings.global_sharing_enabled) scopeCandidates.push('global');
+    const scopes: Scope[] = scopeCandidates.filter((scope) => !visible || visible.includes(scope));
+    const allowedProjectNames = this.allowedProjects ? new Set(this.allowedProjects) : null;
+    const allowedProjectIds = allowedProjectNames
+      ? new Set(
+          this.repo
+            .listProjects(this.workspace.id)
+            .filter((project) => allowedProjectNames.has(normalizeProjectName(project.canonical_name)))
+            .map((project) => project.id),
+        )
+      : null;
+
+    let projectId: string | null = null;
+    let projectLabel: string | null = null;
+    let projectMissing = false;
+    if (parsed.project !== undefined) {
+      const resolved = this.resolveFilter({
+        project: parsed.project,
+        allProjects: false,
+        ...(parsed.cwd !== undefined ? { cwd: parsed.cwd } : {}),
+      });
+      projectId = resolved.project?.id ?? null;
+      projectLabel = resolved.label;
+      projectMissing = resolved.missing;
+    }
+
+    const emptyResult = (
+      reason: string,
+      suggested: string[],
+      missing: boolean,
+    ): DecisionForResult => {
+      const payload = { decisions: [] as DecisionForItem[], superseded: [] as DecisionForItem[] };
+      return {
+        situation: parsed.situation,
+        project: {
+          filter: parsed.project ?? null,
+          label: projectLabel,
+          missing,
+          all_projects: parsed.project === undefined && parsed.allProjects,
+        },
+        decisions: [],
+        superseded: [],
+        count: 0,
+        superseded_count: 0,
+        no_match: true,
+        reason,
+        suggested_queries: suggested,
+        budget_bytes: parsed.budgetBytes,
+        bytes: Buffer.byteLength(JSON.stringify(payload), 'utf8'),
+        truncated: false,
+        scope_policy: 'approved_non_private',
+        basis:
+          'Approved, non-private observations with type=decision and status=approved; superseded decisions are excluded unless include_superseded=true.',
+      };
+    };
+
+    if (projectMissing || scopes.length === 0) {
+      const reason = projectMissing ? 'project_not_found' : 'no_visible_scopes';
+      this.recordEvent({
+        eventType: 'no_match',
+        projectId: projectMissing ? null : projectId,
+        trigger: 'decision_for',
+        queryHash: situationHash(parsed.situation),
+        tokensEstimate: 0,
+        metadata: {
+          no_match: true,
+          reason,
+          result_count: 0,
+          trigger: 'decision_for',
+          scope_policy: 'approved_non_private',
+        },
+      });
+      return emptyResult(reason, [], projectMissing);
+    }
+
+    const searchLimit = Math.min(200, Math.max(parsed.limit * 4 + 10, 20));
+    const searchParsed = parseWithSchema(
+      SearchInputSchema,
+      {
+        query: parsed.situation,
+        ...(parsed.project !== undefined ? { project: parsed.project } : {}),
+        allProjects: parsed.project === undefined ? parsed.allProjects : false,
+        scopes,
+        type: 'decision',
+        statuses: ['approved'],
+        mode: 'default',
+        limit: searchLimit,
+        ...(parsed.cwd !== undefined ? { cwd: parsed.cwd } : {}),
+        forceNoMatch: false,
+      },
+      'decision for search input',
+    );
+    const search = this.runSearch(searchParsed, { trigger: 'decision_for' });
+    const searchProjectId =
+      parsed.project !== undefined
+        ? projectId
+        : search.project
+          ? this.repo.getProjectByCanonicalName(this.workspace.id, search.project)?.id ?? null
+          : null;
+    const scopesSet = new Set(scopes);
+    const rowVisible = (row: ObservationRow): boolean => {
+      if (row.deleted_at !== null) return false;
+      if (row.scope === 'private' || !scopesSet.has(row.scope)) return false;
+      if (parsed.project !== undefined && searchProjectId !== null && row.project_id !== searchProjectId) return false;
+      if (allowedProjectIds && row.project_id !== null && !allowedProjectIds.has(row.project_id)) return false;
+      return true;
+    };
+    const citationFor = (id: string, superseding: boolean): DecisionCitation | null => {
+      const row = this.repo.getObservation(this.workspace.id, id);
+      if (!row || !rowVisible(row)) return null;
+      if (superseding && row.status === 'draft') return null;
+      return {
+        id: row.id,
+        title: row.title,
+        revision: row.revision,
+        updated_at: row.updated_at,
+        status: row.status,
+      };
+    };
+    const tagList = (raw: string): string[] => raw.split(/\s+/u).filter((tag) => tag.length > 0);
+
+    const currentItems: DecisionForItem[] = [];
+    const supersededItems: DecisionForItem[] = [];
+    let supersededAvailable = 0;
+    for (const result of search.results) {
+      if (currentItems.length >= parsed.limit && supersededItems.length >= parsed.limit) break;
+      const row = this.repo.getObservation(this.workspace.id, result.id);
+      if (!row || row.status !== 'approved' || !rowVisible(row)) continue;
+      const supersedes = result.annotations.supersedes
+        .map((id) => citationFor(id, false))
+        .filter((item): item is DecisionCitation => item !== null);
+      const supersededBy = result.annotations.superseded_by
+        .map((id) => citationFor(id, true))
+        .filter((item): item is DecisionCitation => item !== null);
+      const current = supersededBy.length === 0;
+      if (!current) {
+        supersededAvailable += 1;
+        if (!parsed.includeSuperseded || supersededItems.length >= parsed.limit) continue;
+      } else if (currentItems.length >= parsed.limit) {
+        continue;
+      }
+      const sections = extractDecisionSections(row.content);
+      const tags = tagList(row.tags);
+      const item: DecisionForItem = {
+        id: row.id,
+        title: row.title,
+        content: row.content,
+        revision: row.revision,
+        updated_at: row.updated_at,
+        scope: row.scope,
+        project: this.projectName(row.project_id),
+        topic_key: row.topic_key,
+        tags,
+        applicability: sections.applicability,
+        alternatives: sections.alternatives,
+        discarded: sections.discarded,
+        context: sections.context,
+        decision: sections.decision,
+        consequences: sections.consequences,
+        applies_when: { title: row.title, tags, topic_key: row.topic_key },
+        supersedes,
+        superseded_by: supersededBy,
+        current,
+        score: result.score,
+        match: result.match,
+        truncated: false,
+      };
+      if (current) currentItems.push(item);
+      else supersededItems.push(item);
+    }
+
+    const payloadBytes = (decisions: DecisionForItem[], superseded: DecisionForItem[]): number =>
+      Buffer.byteLength(JSON.stringify({ decisions, superseded }), 'utf8');
+    const outDecisions: DecisionForItem[] = [];
+    const outSuperseded: DecisionForItem[] = [];
+    let truncated = false;
+    const takeItems = (items: readonly DecisionForItem[], target: DecisionForItem[]): void => {
+      for (const item of items) {
+        const full: DecisionForItem = { ...item, truncated: false };
+        target.push(full);
+        if (payloadBytes(outDecisions, outSuperseded) <= parsed.budgetBytes) continue;
+        target.pop();
+        const empty: DecisionForItem = { ...item, content: '', truncated: true };
+        target.push(empty);
+        if (payloadBytes(outDecisions, outSuperseded) > parsed.budgetBytes) {
+          target.pop();
+          truncated = true;
+          return;
+        }
+        const originalBytes = Buffer.byteLength(item.content, 'utf8');
+        let lo = 0;
+        let hi = originalBytes;
+        while (lo < hi) {
+          const mid = Math.ceil((lo + hi) / 2);
+          target[target.length - 1] = {
+            ...item,
+            content: truncateUtf8(item.content, mid).value,
+            truncated: true,
+          };
+          if (payloadBytes(outDecisions, outSuperseded) <= parsed.budgetBytes) lo = mid;
+          else hi = mid - 1;
+        }
+        target[target.length - 1] = {
+          ...item,
+          content: truncateUtf8(item.content, lo).value,
+          truncated: true,
+        };
+        truncated = true;
+        return;
+      }
+    };
+    takeItems(currentItems, outDecisions);
+    if (!truncated) takeItems(supersededItems, outSuperseded);
+    const bytes = payloadBytes(outDecisions, outSuperseded);
+    const noMatch = outDecisions.length === 0;
+    let reason: string | null = null;
+    if (noMatch) {
+      if (currentItems.length > 0) reason = 'budget_exceeded';
+      else if (supersededAvailable > 0) reason = 'only_superseded';
+      else reason = search.reason ?? (search.no_match ? 'no_candidates' : 'no_current_decisions');
+    }
+    return {
+      situation: parsed.situation,
+      project: {
+        filter: parsed.project ?? null,
+        label: projectLabel,
+        missing: false,
+        all_projects: parsed.project === undefined && parsed.allProjects,
+      },
+      decisions: outDecisions,
+      superseded: outSuperseded,
+      count: outDecisions.length,
+      superseded_count: outSuperseded.length,
+      no_match: noMatch,
+      reason,
+      suggested_queries: noMatch ? search.suggested_queries : [],
+      budget_bytes: parsed.budgetBytes,
+      bytes,
+      truncated,
+      scope_policy: 'approved_non_private',
+      basis:
+        'Search reuses deterministic FTS5 ranking; only approved non-private observations of type=decision are returned; superseded decisions are excluded unless include_superseded=true.',
     };
   }
 
