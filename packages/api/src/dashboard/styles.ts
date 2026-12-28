@@ -212,8 +212,10 @@ a.row:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
 .back { display: none; align-items: center; gap: 4px; margin: 0 0 16px -6px; min-height: 40px; color: var(--ink-2); }
 [role="search"] { position: relative; }
 [role="search"] .icon { position: absolute; left: 10px; top: 50%; width: 18px; height: 18px; margin-top: -9px; color: var(--ink-3); pointer-events: none; }
-[role="search"] .input { padding-left: 36px; padding-right: 132px; }
+[role="search"] .input { padding-left: 36px; padding-right: 12px; }
+[role="search"] .input:placeholder-shown:not(:focus) { padding-right: 132px; }
 .search-hint { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); font-size: 12px; color: var(--ink-3); white-space: nowrap; pointer-events: none; }
+[role="search"]:focus-within .search-hint, [role="search"]:has(.input:not(:placeholder-shown)) .search-hint { display: none; }
 .list-tools { display: grid; gap: 10px; margin-bottom: 14px; }
 .reading > .list-tools { display: flex; flex-wrap: wrap; margin-bottom: -16px; }
 .reading > .list-tools > .select, .reading > .list-tools > .input { width: auto; flex: 0 1 240px; }
@@ -511,6 +513,8 @@ dialog::backdrop { background: var(--veil); animation: fade 160ms ease; }
 }
 @media (max-width: 640px) {
   .brand span { display: none; }
+  .search-hint { display: none; }
+  [role="search"] .input, [role="search"] .input:placeholder-shown:not(:focus) { padding-right: 12px; }
   .bar .select { max-width: clamp(96px, calc(100vw - 188px), 240px); }
   .hero { flex-direction: column; align-items: stretch; padding: 28px 0 24px; }
   .hero .page-actions > * { flex: 1; }
