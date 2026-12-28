@@ -2,7 +2,7 @@ export const JS_SKILLS = String.raw`
 async function viewSkills(route, seq) {
   const query = route.query.get('q') || '';
   const filter = route.query.get('status') || '';
-  const search = input({ type: 'search', class: 'input search', value: query, placeholder: t('Buscar skills'), 'aria-label': t('Buscar skills'), 'data-search': '1' });
+  const search = input({ type: 'search', class: 'input search', value: query, placeholder: t('Buscar skills'), 'aria-label': t('Buscar skills'), 'aria-describedby': 'search-hint', 'data-search': '1' });
   await splitView(seq, {
     listLabel: t('Lista de skills'), detailLabel: t('Skill'),
     actions: canWrite() ? [button(t('Nueva skill'), function () { skillForm(null, {}); }, { icon: 'plus', kind: 'primary' })] : [],
@@ -13,7 +13,7 @@ async function viewSkills(route, seq) {
       const ideas = (results[1].ok ? results[1].value.candidates || [] : []);
       const open = ideas.filter(function (idea) { return idea.status === 'offered'; });
       return { first: skills[0] ? skills[0].id : '', nodes: [
-        el('div', { class: 'list-tools' }, el('form', { role: 'search', on: { submit: function (ev) { ev.preventDefault(); setQuery({ q: search.value.trim() }); }, search: function () { if (!search.value && query) setQuery({ q: '' }); } } }, icon('search'), search),
+        el('div', { class: 'list-tools' }, el('form', { role: 'search', on: { submit: function (ev) { ev.preventDefault(); setQuery({ q: search.value.trim() }); }, search: function () { if (!search.value && query) setQuery({ q: '' }); } } }, icon('search'), search, searchHint()),
           select([['', t('Cualquier estado')], ['approved', t('Aprobadas')], ['draft', t('Borradores')], ['deprecated', t('Retiradas')], ['archived', t('Archivadas')]], filter, function (value) { setQuery({ status: value }); }, { 'aria-label': t('Estado') })),
         open.length ? [el('h2', { class: 'list-head' }, t('Ideas de tus agentes'), el('span', { class: 'count', text: fmtNumber(open.length) })), rows(open.map(ideaRow)), el('h2', { class: 'list-head' }, t('Tus skills'))] : null,
         skills.length ? rows(skills.map(function (skill) { return row({ id: skill.id, href: hrefKeep('skills', skill.id), title: skill.name, text: skill.summary || skill.trigger, tone: skill.status === 'draft' || skill.needs_refresh ? 'hot' : skill.status === 'approved' ? '' : 'faint', meta: [state.project ? null : skill.project, t('Versión {n}', { n: skill.version }), skill.status === 'approved' ? null : statusOf(skill.status), skill.needs_refresh ? status(t('Por refrescar'), 'hot') : null] }); }))
@@ -96,8 +96,12 @@ async function skillDetail(id) {
     skill.needs_refresh ? notice(t('Puede haberse quedado antigua. Úsala una vez y cuenta cómo fue, o edítala.'), 'warn') : null,
     el('div', { class: 'prose' }, el('h3', { text: t('Cuándo usarla') }), el('p', null, inline(skill.trigger || '—')), listOf(t('Pasos'), skill.steps, 'ol'), listOf(t('Cómo saber que salió bien'), skill.checks, 'ul'), el('h3', { text: t('Por qué funciona') }), el('p', null, inline(skill.why || '—')), listOf(t('Qué evitar'), skill.anti_patterns, 'ul'), listOf(t('Referencias'), skill.references, 'ul')),
     block(t('Cómo ha ido'), outcomes.length ? [el('p', { class: 'quiet', text: t('{a} veces bien, {b} mal.', { a: fmtNumber(summary.positive_count), b: fmtNumber(summary.negative_count) }) }), rows(outcomes.slice(0, 20).map(function (item) { return row({ title: outcomeLabel(item.outcome), text: item.evidence, tone: ['helped', 'passed'].indexOf(item.outcome) !== -1 ? 'good' : 'bad', meta: [SOURCES[item.source] ? t(SOURCES[item.source]) : item.source, t('Versión {n}', { n: item.skill_version }), timeNode(item.created_at)] }); }))] : el('p', { class: 'quiet', text: t('Nadie ha contado todavía si le sirvió.') })),
-    (fresh.blocks || []).length ? fold(t('Vigencia por partes'), table([t('Parte'), t('Comprobada'), { num: t('Días') }, { num: t('Vida media') }, t('Estado')], fresh.blocks.map(function (part) { return [part.block, fmtDay(part.verified_at), String(part.days), String(part.half_life_days), status(part.freshness === 'fresh' ? t('Al día') : part.freshness === 'stale' ? t('Anticuada') : t('Por refrescar'), part.freshness === 'fresh' ? 'good' : 'hot')]; }))) : null,
-    versions.length ? fold(t('Historial ({n} versiones)', { n: versions.length }), versions.map(function (version) { return rawJson(t('Versión {n}', { n: version.version }) + ' · ' + fmtDate(version.created_at) + (version.reason ? ' · ' + version.reason : ''), version.snapshot); })) : null,
+    (fresh.blocks || []).length ? fold(t('Vigencia por partes'), table([t('Parte'), t('Comprobada'), { num: t('Edad') }, { num: t('Vida media') }, t('Estado')], fresh.blocks.map(function (part) {
+      const needsRefresh = part.needs_refresh !== undefined ? !!part.needs_refresh : (typeof part.freshness === 'string' ? part.freshness !== 'fresh' : Number(part.freshness) < 0.5);
+      const unverified = !needsRefresh && skill.status === 'draft' && !Number(summary.outcome_count || 0);
+      return [part.block, fmtDay(part.verified_at), fmtDays(part.days), fmtDays(part.half_life_days), status(needsRefresh ? t('Por refrescar') : unverified ? t('Sin verificar') : t('Al día'), needsRefresh ? 'hot' : unverified ? 'plain' : 'good')];
+    }))) : null,
+    versions.length ? fold(historyLabel(versions.length), versions.map(function (version) { return rawJson(t('Versión {n}', { n: version.version }) + ' · ' + fmtDate(version.created_at) + (version.reason ? ' · ' + version.reason : ''), version.snapshot); })) : null,
     fold(t('Ficha técnica'), facts([[t('Identificador'), mono(skill.id)], [t('Nombre corto'), mono(skill.slug)], [t('Fuerza'), Number(skill.strength || 0).toFixed(2)], [t('Éxito ponderado'), summary.weighted_success === undefined || summary.weighted_success === null ? null : String(summary.weighted_success)], [t('Diversidad'), summary.diversity === undefined ? null : String(summary.diversity)], [t('Recencia'), summary.recency === undefined ? null : String(summary.recency)], [t('Autor'), mono(skill.author_id || '—')], [t('Aprobada por'), skill.approved_by ? mono(skill.approved_by) : null], [t('Aprobada el'), skill.approved_at ? fmtDate(skill.approved_at) : null], [t('Creada'), fmtDate(skill.created_at)], [t('Idioma'), skill.language]]))
   ];
 }

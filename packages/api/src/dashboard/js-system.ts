@@ -35,7 +35,7 @@ async function viewSystem(route, seq) {
   paint(seq, [pageHead([button(t('Comprobar de nuevo'), reload, { icon: 'refresh' })]), el('div', { class: 'columns' },
     el('div', { class: 'column-main' },
       el('section', { class: 'block' }, el('p', { class: 'lead', text: !health ? t('No se ha podido comprobar el estado.') : serious ? t('Hay un problema grave que conviene mirar ya.') : broken.length ? t('Todo funciona. Hay algo que mejorar.') : t('Todo funciona.') }), !health ? errorBox(results[0].error) : null,
-        broken.length ? el('ul', { class: 'checks' }, broken.map(function (item) { return line(item, item.critical); })) : null, checks.length ? fold(t('Ver las {n} comprobaciones', { n: checks.length }), el('ul', { class: 'checks' }, checks.map(function (item) { return line(item, true); }))) : null),
+        broken.length ? el('ul', { class: 'checks' }, broken.map(function (item) { return line(item, item.critical); })) : null, checks.length ? fold(tn(checks.length, t('Ver la comprobación'), t('Ver las {n} comprobaciones', { n: checks.length })), el('ul', { class: 'checks' }, checks.map(function (item) { return line(item, true); }))) : null),
       block(t('Actividad'), activityChart((data.activity && data.activity.series) || []), segmented(t('Periodo'), [['7', t('7 días')], ['30', t('30 días')], ['90', t('90 días')]], days, function (value) { setQuery({ days: value }); })),
       block(t('Qué hay guardado'), el('div', { class: 'thirds' },
         el('div', null, el('h3', { text: t('Por tipo') }), bars((observations.by_type || []).map(function (item) { return [typeLabel(item.type), item.count]; }))),

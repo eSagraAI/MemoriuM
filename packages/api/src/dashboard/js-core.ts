@@ -9,7 +9,7 @@ const state = {
   me: null, overview: null, projects: [], inbox: null, countsAt: 0,
   route: { name: 'overview', id: '', query: new URLSearchParams() },
   seq: 0, painted: 0, force: false, sectionKey: '',
-  recent: { key: '', at: 0, rows: [] }, leases: {},
+  recent: { key: '', at: 0, rows: [] }, paletteSkills: [], leases: {},
   paletteItems: [], paletteIndex: 0, chord: 0, spectrumSeen: false
 };
 
@@ -106,6 +106,17 @@ function fmtBytes(value) {
   if (n < 1024) return n + ' B';
   if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
   return (n / 1048576).toFixed(1) + ' MB';
+}
+function fmtDays(days) {
+  const n = Number(days);
+  if (!Number.isFinite(n) || n < 0) return '—';
+  const minutes = Math.round(n * 1440);
+  if (minutes < 1) return t('menos de 1 min');
+  if (minutes < 60) return t('{n} min', { n: fmtNumber(minutes) });
+  const hours = Math.round(n * 24);
+  if (hours < 24) return t('{n} h', { n: fmtNumber(hours) });
+  const rounded = Math.round(n);
+  return rounded <= 1 ? t('Un día') : t('{n} días', { n: fmtNumber(rounded) });
 }
 function shortId(id) {
   const s = String(id || '—');
