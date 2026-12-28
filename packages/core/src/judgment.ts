@@ -21,6 +21,7 @@ export interface FreshnessBlockView {
   days: number;
   half_life_days: number;
   freshness: number;
+  needs_refresh: boolean;
 }
 
 export interface SkillFreshnessView {
@@ -194,6 +195,7 @@ export function computeSkillFreshness(
       days: daysBetweenClamped(verifiedAt, nowIso),
       half_life_days: halfLife,
       freshness: value,
+      needs_refresh: value < settings.skill_needs_refresh_threshold,
     });
     if (value < minFresh) {
       minFresh = value;

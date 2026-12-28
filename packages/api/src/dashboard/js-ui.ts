@@ -360,6 +360,16 @@ async function loadRecent(force) {
   state.recent = { key: key, at: Date.now(), rows: result.observations || [] };
   return state.recent.rows;
 }
+async function loadPaletteSkills() {
+  if (!canRead()) return [];
+  const result = await api('/api/v1/skills' + buildQuery(scoped({ include_drafts: 'true', limit: 50, mode: 'default' })));
+  return result.results || [];
+}
+function searchHint() { return el('span', { class: 'search-hint', id: 'search-hint', text: t('Enter para buscar') }); }
+function historyLabel(count) {
+  const n = fmtNumber(count);
+  return tn(count, t('Historial ({n} versión)', { n: n }), t('Historial ({n} versiones)', { n: n }));
+}
 function plain(text) { return String(text || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
 function paletteItems(query) {
   const words = plain(query).split(/\s+/).filter(Boolean);
@@ -368,6 +378,11 @@ function paletteItems(query) {
   if (query && canRead()) out.push({ group: t('Buscar'), label: t('Buscar "{query}" en toda la memoria', { query: query }), run: function () { go(hrefTo('observations', '', { q: query })); } });
   if (words.length) state.recent.rows.filter(function (item) { return hit(item.title + ' ' + (item.tags || []).join(' ')); }).slice(0, 6).forEach(function (item) {
     out.push({ group: t('Memorias recientes'), label: item.title, note: item.project, run: function () { go(hrefTo('observations', item.id)); } });
+  });
+  if (words.length) state.paletteSkills.filter(function (skill) {
+    return hit([skill.name, skill.summary, skill.trigger, (skill.tags || []).join(' '), skill.project].join(' '));
+  }).slice(0, 6).forEach(function (skill) {
+    out.push({ group: t('Skills'), label: skill.name, note: [skill.project, t('Versión {n}', { n: skill.version }), skill.status === 'draft' ? t('Borrador') : null].filter(Boolean).join(' · '), run: function () { go(hrefTo('skills', skill.id)); } });
   });
   const actions = [];
   if (canWrite()) actions.push([t('Nueva memoria'), function () { observationForm(null); }], [t('Nueva skill'), function () { skillForm(null, {}); }], [t('Iniciar sesión de trabajo'), startSessionForm]);
@@ -423,7 +438,13 @@ function openPalette() {
   renderPalette();
   dialog.showModal();
   byId('palette-input').focus();
-  loadRecent().then(function () { if (dialog.open) renderPalette(); }).catch(function () { return null; });
+  const load = (state.paletteLoad || 0) + 1;
+  state.paletteLoad = load;
+  Promise.all([settle(loadRecent()), settle(loadPaletteSkills())]).then(function (loaded) {
+    if (!dialog.open || state.paletteLoad !== load) return;
+    state.paletteSkills = loaded[1].ok ? loaded[1].value : [];
+    renderPalette();
+  });
 }
 
 const FENCE = String.fromCharCode(96, 96, 96);

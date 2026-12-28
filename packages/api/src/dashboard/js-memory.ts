@@ -39,7 +39,7 @@ async function viewObservations(route, seq) {
   const offset = Number(get('offset')) || 0;
   const filterKeys = ['type', 'scope', 'status', 'freshness', 'tag', 'mode', 'strict'];
   const active = filterKeys.filter(get).length;
-  const search = input({ type: 'search', class: 'input search', value: query, placeholder: t('Buscar en tus memorias'), 'aria-label': t('Buscar en tus memorias'), 'data-search': '1' });
+  const search = input({ type: 'search', class: 'input search', value: query, placeholder: t('Buscar en tus memorias'), 'aria-label': t('Buscar en tus memorias'), 'aria-describedby': 'search-hint', 'data-search': '1' });
   const change = function (key) { return function (value) { const patch = { offset: '' }; patch[key] = value; setQuery(patch); }; };
   const tag = input({ value: get('tag'), on: { change: function () { change('tag')(tag.value.trim()); } } });
   const any = ['', t('Cualquiera')];
@@ -84,7 +84,7 @@ async function viewObservations(route, seq) {
       }
       return {
         first: found[0] ? found[0].id : '',
-        nodes: [el('div', { class: 'list-tools' }, el('form', { role: 'search', on: { submit: function (ev) { ev.preventDefault(); setQuery({ q: search.value.trim(), offset: '' }); }, search: function () { if (!search.value && query) setQuery({ q: '' }); } } }, icon('search'), search), filters), notes,
+        nodes: [el('div', { class: 'list-tools' }, el('form', { role: 'search', on: { submit: function (ev) { ev.preventDefault(); setQuery({ q: search.value.trim(), offset: '' }); }, search: function () { if (!search.value && query) setQuery({ q: '' }); } } }, icon('search'), search, searchHint()), filters), notes,
           rows(found.map(function (item) { return observationRow(item, hrefKeep('observations', item.id), true); })), query ? null : pager(offset, limit, total, found.length, function (next) { setQuery({ offset: next || '' }); })]
       };
     },
@@ -137,10 +137,10 @@ async function observationDetail(id) {
       item.status === 'draft' ? busyButton(t('Aprobar'), act(review('approve'), t('Memoria aprobada')), { small: true, kind: 'primary' }) : busyButton(t('Sigue siendo cierto'), act(review('confirm'), t('Vigencia confirmada')), { small: true, kind: 'primary' })) : null,
     suspicious ? el('pre', { class: 'code', text: item.content || '' }) : prose(item.content),
     relations.length ? block(t('Memorias relacionadas'), rows(relations.map(function (relation) { return relationRow(relation, item.id); }))) : null,
-    versions.length > 1 ? fold(t('Historial ({n} versiones)', { n: fmtNumber(data.history.total || versions.length) }), versions.map(function (version) {
+    versions.length > 1 ? fold(historyLabel(data.history.total || versions.length), versions.map(function (version) {
       return el('details', { class: 'version' }, el('summary', null, t('Versión {n}', { n: version.revision }), ' · ', timeNode(version.created_at), version.change_reason ? ' · ' + version.change_reason : ''), el('h4', { text: version.title || '' }), el('pre', { class: 'code', text: version.content || '' }));
     })) : null,
-    fold(t('Ficha técnica'), facts([[t('Identificador'), mono(item.id)], [t('Tema'), item.topic_key], [t('Origen'), item.origin], [t('Confianza'), item.trust], [t('Sesión'), item.session_id ? entityLink('session', item.session_id) : null], [t('Autor'), mono(item.author_id || '—')], [t('Creada'), fmtDate(item.created_at)], [t('Editada'), fmtDate(item.updated_at)], [t('Confirmada'), fmtDate(item.last_confirmed_at)], [t('Vista por última vez'), fmtDate(item.last_seen_at)], [t('Próxima revisión'), item.review_after ? fmtDate(item.review_after) : t('Sin fecha')], [t('Revisión'), String(item.revision)], [t('Duplicados evitados'), fmtNumber(item.duplicate_count)], [t('Idioma'), item.language], [t('Huella'), mono(item.content_hash || '—')], [t('Huella normalizada'), mono(item.norm_hash || '—')]]))
+    fold(t('Ficha técnica'), facts([[t('Identificador'), mono(item.id)], [t('Tema'), item.topic_key], [t('Origen'), item.origin], [t('Confianza'), item.trust], [t('Sesión'), item.session_id ? entityLink('session', item.session_id) : null], [t('Autor'), mono(item.author_id || '—')], [t('Creada'), fmtDate(item.created_at)], [t('Editada'), fmtDate(item.updated_at)], [t('Confirmada'), fmtDate(item.last_confirmed_at)], [t('Vista por última vez'), fmtDate(item.last_seen_at)], [t('Próxima revisión'), item.review_after ? fmtDate(item.review_after) : t('Sin fecha')], [state.lang === 'en' ? 'Revision' : 'Revisión', String(item.revision)], [t('Duplicados evitados'), fmtNumber(item.duplicate_count)], [t('Idioma'), item.language], [t('Huella'), mono(item.content_hash || '—')], [t('Huella normalizada'), mono(item.norm_hash || '—')]]))
   ];
 }
 function relationRow(relation, selfId) {

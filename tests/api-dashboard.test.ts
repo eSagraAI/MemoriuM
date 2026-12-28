@@ -138,6 +138,72 @@ describe('Dashboard integrado (API, assets y seguridad)', () => {
     expect([...texts].filter((text) => variables(text).join() !== variables(english[text]!).join())).toEqual([]);
   });
 
+  it('regresión dashboard: frescura por partes de un borrador, command palette con skills y assets corregidos', async () => {
+    const { inject, authed, auth } = await openLocalDashboard('memorium-dash-regress-');
+    const created = await authed('POST', '/api/v1/skills', {
+      name: 'Fresh draft regression skill',
+      summary: 'Borrador recién creado',
+      trigger: 'Cuando se pruebe la frescura del dashboard',
+      steps: ['Paso uno'],
+      checks: ['Comprobación uno'],
+      why: 'Es un borrador de regresión',
+      scope: 'project',
+      project: 'demo',
+    });
+    expect(created.status, JSON.stringify(created.json)).toBe(200);
+    const skill = created.json!.data!.skill as { id: string; status: string };
+    expect(skill.status).toBe('draft');
+    const detail = await inject('GET', `/api/v1/skills/${skill.id}`, { headers: { cookie: auth.cookie } });
+    expect(detail.status).toBe(200);
+    const blocks = (detail.json!.data!.skill as { freshness: { blocks: Array<{ block: string; days: number; freshness: number; needs_refresh: boolean }> } }).freshness.blocks;
+    expect(blocks.map((block) => block.block)).toEqual(['why', 'trigger', 'steps', 'checks', 'details']);
+    expect(blocks.every((block) => block.needs_refresh === false)).toBe(true);
+    expect(blocks.every((block) => block.freshness > 0.99)).toBe(true);
+    expect(blocks.every((block) => Number.isFinite(block.days))).toBe(true);
+    const listed = await inject('GET', '/api/v1/skills?all_projects=true&include_drafts=true&limit=50', { headers: { cookie: auth.cookie } });
+    expect(listed.status).toBe(200);
+    const results = listed.json!.data!.results as Array<{ id: string; name: string }>;
+    expect(results.some((item) => item.id === skill.id)).toBe(true);
+
+    const saved = await authed('POST', '/api/v1/observations', {
+      title: 'Revision regression observation',
+      content: 'Contenido inicial.',
+      type: 'decision',
+      scope: 'project',
+      project: 'demo',
+      tags: ['review'],
+    });
+    expect(saved.status).toBe(200);
+    const observation = saved.json!.data!.observation as { id: string; revision: number };
+    const updated = await authed('PATCH', `/api/v1/observations/${observation.id}`, {
+      content: 'Contenido actualizado.',
+      expected_revision: observation.revision,
+      reason: 'regression revision',
+    });
+    expect(updated.status).toBe(200);
+    expect((updated.json!.data!.observation as { revision: number }).revision).toBe(2);
+
+    const js = (await inject('GET', '/dashboard.js')).body;
+    expect(js).toContain('state.paletteSkills');
+    expect(js).toContain("hrefTo('skills', skill.id)");
+    expect(js).toContain('fmtDays(part.days)');
+    expect(js).toContain('part.needs_refresh');
+    expect(js).toContain("t('Enter para buscar')");
+    expect(js).toContain("'Revision' : 'Revisión'");
+    const dictionary = /^const EN = (\{.*\});$/m.exec(js)?.[1];
+    const english = JSON.parse(dictionary!) as Record<string, string>;
+    expect(english['Historial ({n} versión)']).toBe('History ({n} version)');
+    expect(english['Historial ({n} versiones)']).toBe('History ({n} versions)');
+    expect(english['Sin verificar']).toBe('Not yet verified');
+    expect(english['Edad']).toBe('Age');
+    const css = (await inject('GET', '/dashboard.css')).body;
+    expect(css).toMatch(/select \{[^}]*appearance: none/);
+    expect(css).toContain('-webkit-appearance: none');
+    expect(css).toContain('-moz-appearance: none');
+    expect(css).toContain('.search-hint');
+    expect(css).toContain('white-space: nowrap');
+  });
+
   it('sirve /dashboard con assets propios, CSP estricta, sin tokens en HTML y sin recursos externos', async () => {
     const { built, inject, dataDir } = await openLocalDashboard('memorium-dash-assets-');
     const html = await inject('GET', '/dashboard');
