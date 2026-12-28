@@ -13,6 +13,7 @@ export * from './assist.js';
 export * from './judgment.js';
 export * from './skills.js';
 export * from './decisions.js';
+export * from './value.js';
 export * from './embeddings.js';
 export * from './obsidian.js';
 export * from './stuck.js';

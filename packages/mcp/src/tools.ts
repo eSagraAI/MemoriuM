@@ -323,6 +323,14 @@ const importInput = z
   })
   .strict();
 
+const statsInput = z
+  .object({
+    days: z.number().int().min(1).max(365).optional(),
+    project: z.string().min(1).max(200).optional(),
+    all_projects: z.boolean().default(false),
+  })
+  .strict();
+
 const ledgerInput = z
   .object({
     limit: z.number().int().min(1).max(200).default(50),
@@ -331,6 +339,8 @@ const ledgerInput = z
     entity_id: z.string().min(1).max(200).optional(),
     skill_id: z.string().min(1).max(200).optional(),
     query_hash: z.string().min(1).max(128).optional(),
+    session_id: z.string().min(1).max(100).optional(),
+    actor_id: z.string().min(1).max(100).optional(),
   })
   .strict();
 
@@ -497,6 +507,18 @@ const decisionEvaluateInput = z
     project: z.string().min(1).max(200).optional(),
     cwd: z.string().min(1).optional(),
     session_id: z.string().min(1).max(100).optional(),
+  })
+  .strict();
+
+const decisionForInput = z
+  .object({
+    situation: nonEmpty('situation', 4_000),
+    project: z.string().min(1).max(200).optional(),
+    all_projects: z.boolean().default(false),
+    cwd: z.string().min(1).optional(),
+    budget_bytes: z.number().int().min(256).max(16_384).default(4_096),
+    include_superseded: z.boolean().default(false),
+    limit: z.number().int().min(1).max(20).default(5),
   })
   .strict();
 
@@ -882,9 +904,16 @@ export const TOOLS: readonly ToolDefinition[] = [
   defineTool({
     name: 'memory_stats',
     description:
-      'Operational statistics: schema version, table counts, session active/ended/finalized counts and ledger totals by event type. Measured counts only, no content.',
-    inputSchema: emptyInput,
-    handler: (_args, ctx) => ctx.service.stats(),
+      'Operational statistics plus the local value receipt: schema/table counts, ledger totals, estimated token savings versus a reference corpus dump, search/assist hit rates, no_match rate, usage/outcomes per skill and actor, and per-skill capture break-even estimates. Includes sample size and formulas; team aggregates are suppressed with few active actors while your own trace stays visible. Counts only, never content.',
+    inputSchema: statsInput,
+    handler: (args, ctx) => {
+      const receipt = ctx.service.valueReceipt({
+        ...(args.days !== undefined ? { days: args.days } : {}),
+        ...(args.project !== undefined ? { project: args.project } : {}),
+        allProjects: args.all_projects,
+      });
+      return { ...ctx.service.stats(), value_receipt: receipt };
+    },
   }),
   defineTool({
     name: 'memory_doctor',
@@ -951,7 +980,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   defineTool({
     name: 'memory_ledger',
     description:
-      'Admin: read the append-only ledger (newest first) with optional filters (event_type, entity_type, entity_id, skill_id, query_hash). Contains IDs, hashes and bounded metadata, never content; explains why a skill appeared (skill_load) or not (no_match).',
+      'Read the append-only ledger (newest first) with optional filters (event_type, entity_type, entity_id, skill_id, query_hash, session_id, actor_id). Admin sees all workspace events; in the agent profile it only returns the authenticated actor own trace (skills loaded, outcomes, no_match), excluding administrative/security events and private-scope entities. Contains IDs, hashes and redacted metadata, never content.',
     inputSchema: ledgerInput,
     handler: (args, ctx) =>
       ctx.service.ledger({
@@ -961,6 +990,8 @@ export const TOOLS: readonly ToolDefinition[] = [
         ...(args.entity_id !== undefined ? { entityId: args.entity_id } : {}),
         ...(args.skill_id !== undefined ? { skillId: args.skill_id } : {}),
         ...(args.query_hash !== undefined ? { queryHash: args.query_hash } : {}),
+        ...(args.session_id !== undefined ? { sessionId: args.session_id } : {}),
+        ...(args.actor_id !== undefined ? { actorId: args.actor_id } : {}),
       }),
   }),
   defineTool({
@@ -1467,6 +1498,22 @@ export const TOOLS: readonly ToolDefinition[] = [
         ...(args.project !== undefined ? { project: args.project } : {}),
         ...(args.cwd !== undefined ? { cwd: args.cwd } : {}),
         ...(args.session_id !== undefined ? { sessionId: args.session_id } : {}),
+      }),
+  }),
+  defineTool({
+    name: 'memory_decision_for',
+    description:
+      'Decision router: search approved non-private observations with type=decision that fit a natural-language situation, returning the current decision with source citation (id, title, revision, updated_at), applicability/applies-when, alternatives/discarded when stored, and supersession links. Superseded decisions are excluded as current; pass include_superseded=true to receive them marked current=false. Byte-budgeted and cleanly truncated.',
+    inputSchema: decisionForInput,
+    handler: (args, ctx) =>
+      ctx.service.decisionFor({
+        situation: args.situation,
+        ...(args.project !== undefined ? { project: args.project } : {}),
+        allProjects: args.all_projects,
+        ...(args.cwd !== undefined ? { cwd: args.cwd } : {}),
+        budgetBytes: args.budget_bytes,
+        includeSuperseded: args.include_superseded,
+        limit: args.limit,
       }),
   }),
   defineTool({

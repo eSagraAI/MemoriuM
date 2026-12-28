@@ -134,6 +134,24 @@ export interface CliMessages {
     warningPartial: string;
     warningNoTerms: string;
   };
+  stats: {
+    title(project: string, days: number, from: string, to: string): string;
+    sample(ownEvents: number, team: string): string;
+    ownHeader(): string;
+    assistLine(calls: number, injected: number, baseline: number, saved: number, percent: number, hitRate: string, noMatches: number): string;
+    searchLine(memoryHits: number, memoryMisses: number, skillHits: number, skillMisses: number, hitRate: string): string;
+    noMatchLine(count: number, rate: string, reasons: string): string;
+    skillsHeader(): string;
+    skillLine(name: string, loads: number, outcomes: number, positive: number, breakEven: string): string;
+    none(): string;
+    teamHeader(): string;
+    teamSuppressed(minActive: number): string;
+    teamLine(events: number, activeActors: number, assistCalls: number, saved: number, percent: number, hitRate: string): string;
+    breakEvenHeader(): string;
+    breakEvenLine(name: string, totalCost: number, saving: number, breakEven: string, recovered: string): string;
+    basisHeader(): string;
+    estimateNote(): string;
+  };
   errors: {
     invalidCliArgs: string;
     runHelp: string;
@@ -248,9 +266,16 @@ MEMORIUM_HOOK_CAPTURE_PROMPTS=1 (explicit opt-in).`,
   Skills start as drafts; they never appear in assist/search until explicitly approved.
   --steps/--checks/--anti-patterns/--references accept a JSON array or a list separated by | or newlines.`,
   ledger: `Usage: memorium ledger [--event-type <type>] [--entity-type <type>] [--entity-id <id>]
-       [--skill <skl_id>] [--query-hash <sha256>] [--limit N] [--data-dir path] [--json]
+       [--skill <skl_id>] [--query-hash <sha256>] [--session <id>] [--actor <id>] [--limit N] [--data-dir path] [--json]
 
 Explains activations (skill_load), searches/no_match, outcomes and approvals without plaintext content.`,
+  stats: `Usage: memorium stats [--days N] [--project <name>] [--json] [--data-dir path]
+
+Value receipt: estimated tokens injected by assist, reference corpus dump baseline,
+estimated savings, search/assist hit rates, no_match rate, skill usage/outcomes per
+actor, and per-skill capture break-even. Always shows sample size and formulas;
+team aggregates are suppressed with too few active actors while your own trace stays
+visible. Local only, never returns memory or prompt content.`,
   settings: `Usage: memorium settings [--set '<json>'] [--data-dir path] [--json]
 
 Shows versioned settings or applies a validated override (formulas, half-lives, no_match thresholds, promotion).`,
@@ -352,8 +377,12 @@ Default budget 4 KiB (project_context_max_bytes). Shared scopes start as draft u
   rules [--project <n> | --all-projects] [--status draft|approved|deprecated] [--limit N]
   decide <rul_id> approve|deprecate [--reason <r>]  (or approve/deprecate as subcommand)
   evaluate <situation> [--tags a,b] [--project <n>]
+  for <situation> [--project <n> | --all-projects] [--budget-bytes N] [--include-superseded] [--limit N]
   journal [--rule <id>] [--limit N]
-Only approved rules are evaluated; first by priority wins, tie -> ask; every evaluation goes to decision_journal.`,
+Only approved rules are evaluated; first by priority wins, tie -> ask; every evaluation goes to decision_journal.
+"for" searches approved non-private decision observations (type=decision) by situation,
+cites id/title/revision/updated_at, extracts applicability/alternatives when stored and
+returns supersession links; superseded decisions are excluded as current unless marked.`,
   judge: `Usage: memorium judge [<judgment_id>] --relation <type> --confidence 0..1 [--relation-id <rel_id>] [--source <obs_id> --target <obs_id>] [--reason <r>] [--evidence <e>]
        memorium judge compare <source> <target> --relation <type> --confidence 0..1 [--reason] [--evidence]
 Types: related, compatible, scoped, conflicts_with, supersedes, not_conflict.
@@ -490,9 +519,16 @@ MEMORIUM_HOOK_CAPTURE_PROMPTS=1 (opt-in explícito).`,
   Las skills nacen en borrador; nunca aparecen en assist/search hasta aprobación explícita.
   Argumentos --steps/--checks/--anti-patterns/--references aceptan JSON array o lista separada por | o saltos de línea.`,
   ledger: `Uso: memorium ledger [--event-type <tipo>] [--entity-type <tipo>] [--entity-id <id>]
-       [--skill <skl_id>] [--query-hash <sha256>] [--limit N] [--data-dir ruta] [--json]
+       [--skill <skl_id>] [--query-hash <sha256>] [--session <id>] [--actor <id>] [--limit N] [--data-dir ruta] [--json]
 
 Explica activaciones (skill_load), búsquedas/no_match, outcomes y aprobaciones sin contenido en claro.`,
+  stats: `Uso: memorium stats [--days N] [--project <nombre>] [--json] [--data-dir ruta]
+
+Recibo de valor: tokens estimados inyectados por assist, baseline de volcado del corpus,
+ahorro estimado, hit rates de búsqueda/assist, tasa de no_match, uso/outcomes por actor y
+punto de equilibrio de captura por skill. Muestra siempre el tamaño de muestra y las
+fórmulas; los agregados de equipo se suprimen con pocos actores activos mientras tu
+rastro propio sigue visible. Solo local, nunca devuelve contenido de memorias ni prompts.`,
   settings: `Uso: memorium settings [--set '<json>'] [--data-dir ruta] [--json]
 
 Muestra los ajustes versionados o aplica un override validado (fórmulas, semividas, umbrales de no_match, promoción).`,
@@ -594,8 +630,13 @@ Presupuesto por defecto 4 KiB (project_context_max_bytes). En ámbito compartido
   rules [--project <n> | --all-projects] [--status draft|approved|deprecated] [--limit N]
   decide <rul_id> approve|deprecate [--reason <r>]  (o approve/deprecate como subcomando)
   evaluate <situación> [--tags a,b] [--project <n>]
+  for <situación> [--project <n> | --all-projects] [--budget-bytes N] [--include-superseded] [--limit N]
   journal [--rule <id>] [--limit N]
-Solo se evalúan reglas aprobadas; primera por prioridad gana, empate -> ask; cada evaluación queda en decision_journal.`,
+Solo se evalúan reglas aprobadas; primera por prioridad gana, empate -> ask; cada evaluación queda en decision_journal.
+"for" busca observaciones de decisión aprobadas y no privadas (type=decision) por situación,
+cita id/título/revisión/updated_at, extrae aplicabilidad/alternativas si están guardadas y
+devuelve enlaces de supersesión; las decisiones reemplazadas no se devuelven como vigentes
+salvo que se pidan marcadas.`,
   judge: `Uso: memorium judge [<judgment_id>] --relation <tipo> --confidence 0..1 [--relation-id <rel_id>] [--source <obs_id> --target <obs_id>] [--reason <r>] [--evidence <e>]
        memorium judge compare <source> <target> --relation <tipo> --confidence 0..1 [--reason] [--evidence]
 Tipos: related, compatible, scoped, conflicts_with, supersedes, not_conflict.
@@ -681,6 +722,7 @@ Commands:
   setup      Idempotent MCP configuration (claude-code, generic, codex, opencode, ...)
   skill      Skills: create|update|get|search|test|outcome|candidates|promote|deprecate
   ledger     Queries the append-only ledger (activations, no_match, outcomes, approvals)
+  stats      Value receipt: estimated token savings, hit/no-match rates, skills, break-even
   settings   Shows or updates versioned settings (formulas, thresholds, budgets)
   serve      Selfhost Fastify server: REST /api/v1, MCP Streamable HTTP /mcp, UI and /health
   dashboard  Built-in loopback dashboard (or run as --dashboard); opens /dashboard
@@ -697,7 +739,7 @@ Commands:
   health     Real health: DB, migrations, integrity, ledger, audit, backup
   metrics    Aggregate team metrics suppressing days with <3 active actors
   project-context  Versioned project contexts: get|list|save|delete
-  decision   IF/THEN decision rules: create|update|rules|decide|evaluate|journal
+  decision   Decision rules (create|update|rules|decide|evaluate|journal) and decision router (for)
   judge      Judges relations (related|compatible|scoped|conflicts_with|supersedes|not_conflict)
   compare    Compares two observations and records a judged relation
   conflicts  Lists candidates and judged conflicts (not_conflict excluded)
@@ -753,6 +795,7 @@ Comandos:
   setup      Configuración MCP idempotente (claude-code, generic, codex, opencode, ...)
   skill      Skills: create|update|get|search|test|outcome|candidates|promote|deprecate
   ledger     Consulta el ledger append-only (activaciones, no_match, outcomes, aprobaciones)
+  stats      Recibo de valor: ahorro estimado, hit/no_match, skills, punto de equilibrio
   settings   Muestra o actualiza ajustes versionados (fórmulas, umbrales, presupuestos)
   serve      Servidor selfhost Fastify: REST /api/v1, MCP Streamable HTTP /mcp, UI y /health
   dashboard  Dashboard local integrado en loopback (o invocable como --dashboard); abre /dashboard
@@ -769,7 +812,7 @@ Comandos:
   health     Salud real: DB, migraciones, integridad, ledger, audit, backup
   metrics    Métricas agregadas de equipo con supresión de días con <3 activos
   project-context  Contextos de proyecto versionados: get|list|save|delete
-  decision   Reglas de decisión IF/THEN: create|update|rules|decide|evaluate|journal
+  decision   Reglas IF/THEN (create|update|rules|decide|evaluate|journal) y router (for)
   judge      Juzga relaciones (related|compatible|scoped|conflicts_with|supersedes|not_conflict)
   compare    Compara dos observaciones y registra una relación juzgada
   conflicts  Lista candidatos y conflictos juzgados (not_conflict excluido)
@@ -948,6 +991,32 @@ const EN_MESSAGES: CliMessages = {
       'Warning: some matches are partial; use --mode all to require every term.',
     warningNoTerms: 'Warning: the query contains no letters or numbers.',
   },
+  stats: {
+    title: (project, days, from, to) =>
+      `Value receipt · project=${project} · ${days} day(s) (${from} → ${to}, UTC)`,
+    sample: (ownEvents, team) => `Sample: own events=${ownEvents} · team: ${team}`,
+    ownHeader: () => 'Own trace (always visible):',
+    assistLine: (calls, injected, baseline, saved, percent, hitRate, noMatches) =>
+      `  assist: calls=${calls} injected_tokens=${injected} baseline_dump_tokens=${baseline} estimated_savings=${saved} (${percent.toFixed(1)}%) hit_rate=${hitRate} no_match=${noMatches}`,
+    searchLine: (memoryHits, memoryMisses, skillHits, skillMisses, hitRate) =>
+      `  search: memory hits=${memoryHits} misses=${memoryMisses} · skill hits=${skillHits} misses=${skillMisses} · combined_hit_rate=${hitRate}`,
+    noMatchLine: (count, rate, reasons) =>
+      `  no_match: events=${count} rate=${rate}${reasons ? ` reasons=${reasons}` : ''}`,
+    skillsHeader: () => '  skills:',
+    skillLine: (name, loads, outcomes, positive, breakEven) =>
+      `    - ${name}: loads=${loads} outcomes=${outcomes} positive=${positive} break_even_reuses=${breakEven} (estimated)`,
+    none: () => '  (no activity in the window)',
+    teamHeader: () => 'Team (aggregated, no content):',
+    teamSuppressed: (minActive) =>
+      `  suppressed: fewer than ${minActive} active actors in the window; own trace stays visible.`,
+    teamLine: (events, activeActors, assistCalls, saved, percent, hitRate) =>
+      `  events=${events} active_actors=${activeActors} assist_calls=${assistCalls} estimated_savings=${saved} (${percent.toFixed(1)}%) assist_hit_rate=${hitRate}`,
+    breakEvenHeader: () => 'Break-even estimate (explicit estimate, not measured model cost):',
+    breakEvenLine: (name, totalCost, saving, breakEven, recovered) =>
+      `  - ${name}: total_cost_tokens=${totalCost} saving_per_reuse_tokens=${saving} break_even_reuses=${breakEven} recovered=${recovered}`,
+    basisHeader: () => 'Basis and formulas:',
+    estimateNote: () => 'Token figures are estimates; counts are measured from the local ledger. No content is included.',
+  },
   errors: {
     invalidCliArgs: 'Invalid CLI arguments.',
     runHelp: 'Run "memorium --help" or "memorium <command> --help" to see valid options.',
@@ -1041,6 +1110,32 @@ const ES_MESSAGES: CliMessages = {
     warningPartial:
       'Aviso: algunas coincidencias son parciales; usa --mode all para exigir todos los términos.',
     warningNoTerms: 'Aviso: la consulta no contiene letras ni números.',
+  },
+  stats: {
+    title: (project, days, from, to) =>
+      `Recibo de valor · proyecto=${project} · ${days} día(s) (${from} → ${to}, UTC)`,
+    sample: (ownEvents, team) => `Muestra: eventos propios=${ownEvents} · equipo: ${team}`,
+    ownHeader: () => 'Tu rastro (siempre visible):',
+    assistLine: (calls, injected, baseline, saved, percent, hitRate, noMatches) =>
+      `  assist: llamadas=${calls} tokens_inyectados=${injected} baseline_volcado_tokens=${baseline} ahorro_estimado=${saved} (${percent.toFixed(1)}%) hit_rate=${hitRate} no_match=${noMatches}`,
+    searchLine: (memoryHits, memoryMisses, skillHits, skillMisses, hitRate) =>
+      `  búsqueda: memoria aciertos=${memoryHits} fallos=${memoryMisses} · skills aciertos=${skillHits} fallos=${skillMisses} · hit_rate_combinado=${hitRate}`,
+    noMatchLine: (count, rate, reasons) =>
+      `  no_match: eventos=${count} tasa=${rate}${reasons ? ` motivos=${reasons}` : ''}`,
+    skillsHeader: () => '  skills:',
+    skillLine: (name, loads, outcomes, positive, breakEven) =>
+      `    - ${name}: cargas=${loads} outcomes=${outcomes} positivos=${positive} usos_break_even=${breakEven} (estimado)`,
+    none: () => '  (sin actividad en la ventana)',
+    teamHeader: () => 'Equipo (agregado, sin contenido):',
+    teamSuppressed: (minActive) =>
+      `  suprimido: menos de ${minActive} actores activos en la ventana; tu rastro propio sigue visible.`,
+    teamLine: (events, activeActors, assistCalls, saved, percent, hitRate) =>
+      `  eventos=${events} actores_activos=${activeActors} llamadas_assist=${assistCalls} ahorro_estimado=${saved} (${percent.toFixed(1)}%) hit_rate_assist=${hitRate}`,
+    breakEvenHeader: () => 'Punto de equilibrio (estimación explícita, no coste medido del modelo):',
+    breakEvenLine: (name, totalCost, saving, breakEven, recovered) =>
+      `  - ${name}: coste_total_tokens=${totalCost} ahorro_por_uso_tokens=${saving} usos_break_even=${breakEven} recuperado=${recovered}`,
+    basisHeader: () => 'Base de cálculo y fórmulas:',
+    estimateNote: () => 'Las cifras de tokens son estimaciones; los recuentos se miden del ledger local. No incluye contenido.',
   },
   errors: {
     invalidCliArgs: 'Argumentos CLI inválidos.',

@@ -7,6 +7,7 @@ import { JS_INBOX } from './js-inbox.js';
 import { JS_MEMORY } from './js-memory.js';
 import { JS_SKILLS } from './js-skills.js';
 import { JS_SYSTEM } from './js-system.js';
+import { JS_VALUE } from './js-value.js';
 import { JS_UI } from './js-ui.js';
 import { DASHBOARD_CSS } from './styles.js';
 
@@ -24,6 +25,7 @@ export const DASHBOARD_JS = [
   JS_CURATION,
   JS_SKILLS,
   JS_SYSTEM,
+  JS_VALUE,
   'init();',
   '})();',
   '',

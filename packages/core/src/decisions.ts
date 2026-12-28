@@ -190,3 +190,162 @@ export function mergeTagLists(
   }
   return out;
 }
+
+export interface DecisionPatternSections {
+  context: string | null;
+  decision: string | null;
+  applicability: string | null;
+  alternatives: string[];
+  discarded: string[];
+  consequences: string | null;
+}
+
+type DecisionSectionKey = keyof DecisionPatternSections;
+
+const DECISION_SECTION_LABELS: Array<{ key: DecisionSectionKey; pattern: RegExp }> = [
+  {
+    key: 'applicability',
+    pattern:
+      /^(aplicabilidad|aplica cuando|cu[aá]ndo aplica|cu[aá]ndo usarla|applies when|applicability|when to use|when)\b/u,
+  },
+  { key: 'alternatives', pattern: /^(alternativas?|alternatives?)\b/u },
+  { key: 'discarded', pattern: /^(descartadas?|descartados?|rechazadas?|rechazados?|discarded|rejected)\b/u },
+  { key: 'context', pattern: /^(contexto|context)\b/u },
+  { key: 'decision', pattern: /^(decisi[oó]n|decision)\b/u },
+  { key: 'consequences', pattern: /^(consecuencias?|consequences?|trade-?offs?)\b/u },
+];
+
+function normalizeDecisionLabel(raw: string): string {
+  return raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[`*_#]/g, '')
+    .replace(/^\s*(?:[-+•]|\d+[.)])\s*/u, '')
+    .trim();
+}
+
+const DECISION_LABEL_MAX_LENGTH = 48;
+
+const EXACT_DECISION_LABELS = new Set([
+  'aplicabilidad',
+  'aplica cuando',
+  'cuando aplica',
+  'cuando usarla',
+  'applies when',
+  'applicability',
+  'when to use',
+  'when',
+  'alternativa',
+  'alternativas',
+  'alternative',
+  'alternatives',
+  'descartada',
+  'descartadas',
+  'descartado',
+  'descartados',
+  'rechazada',
+  'rechazadas',
+  'rechazado',
+  'rechazados',
+  'discarded',
+  'rejected',
+  'contexto',
+  'context',
+  'decision',
+  'consecuencia',
+  'consecuencias',
+  'consequence',
+  'consequences',
+  'trade-off',
+  'trade-offs',
+  'tradeoff',
+  'tradeoffs',
+]);
+
+function matchDecisionLabel(raw: string): { key: DecisionSectionKey; inline: string } | null {
+  const cleaned = raw.trim();
+  if (!cleaned) return null;
+  const withoutBullet = cleaned.replace(/^\s*(?:[-+•]|\d+[.)])\s*/u, '');
+  const markdownHeading = /^#{1,6}\s+/u.test(cleaned);
+  const boldHeading = /^\*\*[^*]+\*\*:?$/u.test(withoutBullet);
+  const hasColon = withoutBullet.includes(':');
+  const shortPlain = withoutBullet.length <= DECISION_LABEL_MAX_LENGTH;
+  if (!markdownHeading && !boldHeading && !hasColon && !shortPlain) return null;
+  const colonIndex = withoutBullet.indexOf(':');
+  const labelPart = normalizeDecisionLabel(colonIndex >= 0 ? withoutBullet.slice(0, colonIndex) : withoutBullet);
+  const inline = colonIndex >= 0 ? withoutBullet.slice(colonIndex + 1).trim() : '';
+  for (const entry of DECISION_SECTION_LABELS) {
+    if (!entry.pattern.test(labelPart)) continue;
+    if (!markdownHeading && !boldHeading && !hasColon && !EXACT_DECISION_LABELS.has(labelPart)) {
+      // Plain headings must be the label alone ("Alternativas", "When to use").
+      return null;
+    }
+    return { key: entry.key, inline };
+  }
+  return null;
+}
+
+function splitDecisionListLines(lines: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const raw of lines) {
+    for (const piece of raw.split(/[;|]/u)) {
+      const clean = piece
+        .replace(/^\s*(?:[-+•]|\d+[.)])\s*/u, '')
+        .replace(/\s+/gu, ' ')
+        .trim();
+      if (clean.length > 0) out.push(clean);
+    }
+  }
+  return out;
+}
+
+/**
+ * Extracts structured decision sections from a markdown-ish decision observation.
+ * Any section that is not present is returned as null/empty; nothing is invented.
+ */
+export function extractDecisionSections(content: string): DecisionPatternSections {
+  const buckets = new Map<DecisionSectionKey, string[]>();
+  let current: DecisionSectionKey | null = null;
+  const lines = content.split(/\r?\n/u);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const matched = matchDecisionLabel(rawLine);
+    if (matched) {
+      current = matched.key;
+      const existing = buckets.get(current) ?? [];
+      if (matched.inline) existing.push(matched.inline);
+      buckets.set(current, existing);
+      continue;
+    }
+    if (current) {
+      const existing = buckets.get(current) ?? [];
+      existing.push(line);
+      buckets.set(current, existing);
+    }
+  }
+  const textOf = (key: DecisionSectionKey): string | null => {
+    const values = buckets.get(key);
+    if (!values || values.length === 0) return null;
+    const joined = values
+      .map((line) => line.replace(/^\s*(?:[-+•]|\d+[.)])\s*/u, '').trim())
+      .filter((line) => line.length > 0)
+      .join('\n')
+      .trim();
+    return joined.length > 0 ? joined : null;
+  };
+  const listOf = (key: DecisionSectionKey): string[] => {
+    const values = buckets.get(key);
+    if (!values) return [];
+    return [...new Set(splitDecisionListLines(values))];
+  };
+  return {
+    context: textOf('context'),
+    decision: textOf('decision'),
+    applicability: textOf('applicability'),
+    alternatives: listOf('alternatives'),
+    discarded: listOf('discarded'),
+    consequences: textOf('consequences'),
+  };
+}

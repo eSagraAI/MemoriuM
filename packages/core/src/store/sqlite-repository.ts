@@ -1622,6 +1622,16 @@ export class SqliteRepository implements MemoryRepository {
     return integer(row?.count);
   }
 
+  sumObservationTextBytes(filter: ObservationFilter): number {
+    const built = buildFilter(filter);
+    const row = this.db.get(
+      `SELECT COALESCE(SUM(COALESCE(LENGTH(CAST(o.title AS BLOB)), 0) + 1 + COALESCE(LENGTH(CAST(o.content AS BLOB)), 0)), 0) AS bytes
+       FROM observations o WHERE ${built.clauses.join(' AND ')}`,
+      ...built.params,
+    );
+    return integer(row?.bytes);
+  }
+
   searchFts(
     filter: ObservationFilter,
     ftsMatch: string,
