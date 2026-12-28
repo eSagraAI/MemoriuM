@@ -939,7 +939,7 @@
       }
     },
     "memory_session_finalize": {
-      "description": "Atomically write/update the session summary observation, close the session and record a local finalization journal entry. Retrying the same session returns already_finalized=true without duplicates or reopening.",
+      "description": "Atomically write/update the session summary observation, close the session and record a local finalization journal entry. Optional goal_outcome=\"unmet\" records a local goal_unmet signal (no content) and applies a negative outcome to skills used/primed in the session. Retrying the same session returns already_finalized=true without duplicates or reopening.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -999,6 +999,22 @@
             "items": {
               "type": "string",
               "maxLength": 1000
+            }
+          },
+          "goal_outcome": {
+            "type": "string",
+            "enum": [
+              "met",
+              "unmet"
+            ]
+          },
+          "goal_skill_ids": {
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
             }
           },
           "client_request_id": {

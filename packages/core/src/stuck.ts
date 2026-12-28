@@ -189,6 +189,26 @@ export function stuckStateSummary(dataDir: string): {
   };
 }
 
+/**
+ * Clave determinista (sin contenido) para señales de objetivo fallido en ledger:
+ * solo sesión, skills afectadas, outcome y día UTC.
+ */
+export function goalSignalKey(input: {
+  sessionId?: string | null | undefined;
+  skillIds: readonly string[];
+  outcome: string;
+  day: string;
+}): string {
+  return sha256Hex(
+    [
+      input.sessionId ?? 'no-session',
+      input.outcome,
+      input.day,
+      [...input.skillIds].sort().join(','),
+    ].join('|'),
+  ).slice(0, 32);
+}
+
 export function hashToolArgs(value: unknown): string {
   let canonical = '';
   if (typeof value === 'string') canonical = value;
