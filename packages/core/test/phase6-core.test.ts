@@ -75,7 +75,7 @@ describe('Fase 6 — migración v6, nodo, export v2 cifrado e import legacy', ()
     const t = createTempDb();
     try {
       const diag = t.repo.getDiagnostics();
-      expect(diag.migrations.currentVersion).toBe(7);
+      expect(diag.migrations.currentVersion).toBe(8);
       expect(diag.schema_tables).toEqual(
         expect.arrayContaining([
           'node_identity',
@@ -95,7 +95,7 @@ describe('Fase 6 — migración v6, nodo, export v2 cifrado e import legacy', ()
       expect(node1).toMatch(/^node_/);
       expect(node2).toBe(node1);
       const doctor = t.service.doctorReport();
-      expect(doctor.schema_version).toBe(7);
+      expect(doctor.schema_version).toBe(8);
       expect(doctor.healthy).toBe(true);
       expect(doctor.checks.map((check) => check.id)).toEqual(
         expect.arrayContaining(['sync_queue', 'sync_conflicts', 'sync_chunks', 'import_batches']),
@@ -174,6 +174,9 @@ describe('Fase 6 — migración v6, nodo, export v2 cifrado e import legacy', ()
       const payload = source.service.exportData({ project: 'alpha', includePrompts: false });
       expect(payload.schema_version).toBe(2);
       expect(payload.observations).toHaveLength(1);
+      expect(payload.observations[0]?.pinned).toBe(true);
+      expect(payload.observations[0]?.pinned_at).not.toBeNull();
+      expect(payload.observations[0]?.pinned_by).toBeNull();
       expect(payload.skills).toHaveLength(1);
       expect(payload.skill_outcomes).toHaveLength(1);
       expect(payload.project_contexts).toHaveLength(1);
@@ -203,6 +206,7 @@ describe('Fase 6 — migración v6, nodo, export v2 cifrado e import legacy', ()
       expect(target.repo.listDecisionJournal(target.service.workspaceId).length).toBe(1);
       const importedObs = target.service.getObservation(obs.observation.id, { history: true });
       expect(importedObs.observation.pinned).toBe(true);
+      expect(importedObs.observation.pinned_at).toBe(payload.observations[0]?.pinned_at ?? null);
       expect(importedObs.history?.versions.length).toBeGreaterThanOrEqual(1);
       expect(getImportBatch(target.repo, imported.import_batch_id ?? '')?.kind).toBe('memorium_export');
       expect(rule.rule.id).toMatch(/^rul_/);
@@ -295,6 +299,135 @@ describe('Fase 6 — migración v6, nodo, export v2 cifrado e import legacy', ()
     } finally {
       source.close();
       target.close();
+    }
+  });
+
+  it('sync accepts native pinned and legacy pinned_local payloads, emits pinned metadata and newer pins win', () => {
+    const clock = createClock('2026-12-27T09:00:00.000Z');
+    const source = createTempDb({ now: clock.now });
+    try {
+      const workspaceId = source.service.workspaceId;
+      const settings = resolveSettings(source.repo.getWorkspaceById(workspaceId)?.settings_json);
+      const obs = source.service.save({
+        project: 'alpha',
+        title: 'Pin sync',
+        content: 'Contenido pin sync.',
+        type: 'decision',
+        scope: 'project',
+      });
+      const basePayload = buildObservationSyncPayload(
+        source.repo,
+        workspaceId,
+        source.repo.getObservation(workspaceId, obs.observation.id)!,
+      ) as unknown as Record<string, unknown>;
+      expect(basePayload.pinned).toBe(false);
+      expect(basePayload.pinned_local).toBe(0);
+      expect(basePayload.pinned_at).toBeNull();
+      expect(basePayload.pinned_by).toBeNull();
+
+      const pinnedPayload = {
+        ...basePayload,
+        revision: 2,
+        updated_at: '2026-12-27T10:02:00.000Z',
+        pinned: true,
+        pinned_local: 1,
+        pinned_at: '2026-12-27T10:02:00.000Z',
+        pinned_by: 'act_remote_pinner',
+      };
+      const pushPinned = pushServerMutations({
+        repo: source.repo,
+        workspaceId,
+        actorId: source.service.actorId,
+        settings,
+        now: '2026-12-27T10:03:00.000Z',
+        rawMutations: [
+          {
+            id: 'pin-1',
+            entity: 'observation',
+            entity_id: obs.observation.id,
+            op: 'upsert',
+            payload: pinnedPayload,
+            base_revision: null,
+            client_ts: '2026-12-27T10:02:00.000Z',
+          },
+        ],
+      });
+      expect(pushPinned.accepted[0]?.status).toBe('applied');
+      let stored = source.repo.getObservation(workspaceId, obs.observation.id)!;
+      expect(stored.pinned_local).toBe(1);
+      expect(stored.pinned_at).toBe('2026-12-27T10:02:00.000Z');
+      expect(stored.pinned_by).toBe('act_remote_pinner');
+
+      // Older unpin (lower revision) is ignored: the newer pin wins.
+      const olderUnpin = {
+        ...basePayload,
+        revision: 1,
+        updated_at: '2026-12-27T10:01:00.000Z',
+        pinned: false,
+        pinned_local: 0,
+        pinned_at: null,
+        pinned_by: null,
+      };
+      pushServerMutations({
+        repo: source.repo,
+        workspaceId,
+        actorId: source.service.actorId,
+        settings,
+        now: '2026-12-27T10:04:00.000Z',
+        rawMutations: [
+          {
+            id: 'pin-older',
+            entity: 'observation',
+            entity_id: obs.observation.id,
+            op: 'upsert',
+            payload: olderUnpin,
+            base_revision: null,
+            client_ts: '2026-12-27T10:01:00.000Z',
+          },
+        ],
+      });
+      stored = source.repo.getObservation(workspaceId, obs.observation.id)!;
+      expect(stored.pinned_local).toBe(1);
+      expect(stored.pinned_at).toBe('2026-12-27T10:02:00.000Z');
+
+      // Legacy peer sending only pinned_local still works.
+      const second = source.service.save({
+        project: 'alpha',
+        title: 'Legacy pin',
+        content: 'Contenido legacy pin.',
+        type: 'decision',
+        scope: 'project',
+      });
+      const legacyBase = buildObservationSyncPayload(
+        source.repo,
+        workspaceId,
+        source.repo.getObservation(workspaceId, second.observation.id)!,
+      ) as unknown as Record<string, unknown>;
+      const { pinned: _p, pinned_at: _pa, pinned_by: _pb, ...legacyPayload } = legacyBase;
+      const legacyPush = pushServerMutations({
+        repo: source.repo,
+        workspaceId,
+        actorId: source.service.actorId,
+        settings,
+        now: '2026-12-27T10:05:00.000Z',
+        rawMutations: [
+          {
+            id: 'pin-legacy',
+            entity: 'observation',
+            entity_id: second.observation.id,
+            op: 'upsert',
+            payload: { ...legacyPayload, revision: 2, updated_at: '2026-12-27T10:05:00.000Z', pinned_local: 1 },
+            base_revision: null,
+            client_ts: '2026-12-27T10:05:00.000Z',
+          },
+        ],
+      });
+      expect(legacyPush.accepted[0]?.status).toBe('applied');
+      const legacyStored = source.repo.getObservation(workspaceId, second.observation.id)!;
+      expect(legacyStored.pinned_local).toBe(1);
+      expect(legacyStored.pinned_at).toBeNull();
+    } finally {
+      source.close();
     }
   });
 });
@@ -1228,13 +1361,13 @@ describe('Fase 6 — backup/restore drill con esquema v6', () => {
         db.service.save({ project: 'alpha', title: 'Backup', content: 'Contenido backup drill.', type: 'decision', scope: 'project' });
         const backup = await createBackup({ dataDir, passphrase: 'drill passphrase 123' });
         backupPath = backup.file;
-        expect(backup.manifest.sqlite_schema_version).toBe(7);
+        expect(backup.manifest.sqlite_schema_version).toBe(8);
       } finally {
         db.db.close();
       }
       const restored = restoreBackup({ dataDir, backupPath, passphrase: 'drill passphrase 123' });
       expect(restored.restored).toBe(true);
-        expect(restored.schema_version).toBe(7);
+        expect(restored.schema_version).toBe(8);
       expect(restored.previous_database_saved).toBe(true);
       const reopened = new SqliteDatabase(path.join(dataDir, 'memorium.db'));
       try {

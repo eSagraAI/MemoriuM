@@ -142,6 +142,7 @@ export const SearchInputSchema = z
     type: ObservationTypeSchema.optional(),
     statuses: z.array(ObservationStatusSchema).min(1).max(3).optional(),
     mode: SearchModeSchema.default('default'),
+    pinned: z.boolean().optional(),
     limit: z.number().int().min(1).max(200).optional(),
     cwd: z.string().min(1).optional(),
     forceNoMatch: z.boolean().default(false),
@@ -156,6 +157,7 @@ export const TimelineInputSchema = z
     scopes: z.array(ScopeSchema).min(1).max(4).optional(),
     type: ObservationTypeSchema.optional(),
     statuses: z.array(ObservationStatusSchema).min(1).max(3).optional(),
+    pinned: z.boolean().optional(),
     since: z.string().min(1).optional(),
     until: z.string().min(1).optional(),
     limit: z.number().int().min(1).max(500).default(20),
@@ -600,6 +602,43 @@ export const AddProjectAliasInputSchema = z
   .strict();
 export type AddProjectAliasInput = z.input<typeof AddProjectAliasInputSchema>;
 
+export const ListProjectsInputSchema = z
+  .object({
+    includeArchived: z.boolean().default(false),
+  })
+  .strict();
+export type ListProjectsInput = z.input<typeof ListProjectsInputSchema>;
+
+export const ArchiveProjectInputSchema = z
+  .object({
+    archived: z.boolean().default(true),
+  })
+  .strict();
+export type ArchiveProjectInput = z.input<typeof ArchiveProjectInputSchema>;
+
+export const RenameProjectInputSchema = z
+  .object({
+    name: z.string().min(1).max(200),
+  })
+  .strict();
+export type RenameProjectInput = z.input<typeof RenameProjectInputSchema>;
+
+export const DeleteProjectInputSchema = z
+  .object({
+    confirm: z.string().min(1).max(200),
+    force: z.boolean().default(false),
+    purge: z.boolean().default(false),
+  })
+  .strict();
+export type DeleteProjectInput = z.input<typeof DeleteProjectInputSchema>;
+
+export const RemoveProjectAliasInputSchema = z
+  .object({
+    alias: z.string().min(1).max(200),
+  })
+  .strict();
+export type RemoveProjectAliasInput = z.input<typeof RemoveProjectAliasInputSchema>;
+
 export const ResolveProjectInputSchema = z
   .object({
     project: z.string().min(1).max(200).optional(),
@@ -892,6 +931,7 @@ export const BrowseObservationsInputSchema = z
     statuses: z.array(ObservationStatusSchema).min(1).max(3).optional(),
     tag: TagSchema.optional(),
     freshness: z.enum(['all', 'fresh', 'needs_review']).default('all'),
+    pinned: z.boolean().optional(),
     sort: DashboardObservationSortSchema.default('updated_desc'),
     limit: z.number().int().min(1).max(200).default(50),
     offset: z.number().int().min(0).default(0),

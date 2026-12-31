@@ -343,6 +343,8 @@ function mapObservation(row: SqlRow): ObservationRow {
     duplicate_count: integer(row.duplicate_count),
     last_seen_at: text(row.last_seen_at),
     pinned_local: integer(row.pinned_local),
+    pinned_at: nullableText(row.pinned_at),
+    pinned_by: nullableText(row.pinned_by),
     review_after: nullableText(row.review_after),
     last_confirmed_at: text(row.last_confirmed_at),
     created_at: text(row.created_at),
@@ -723,6 +725,10 @@ function buildFilter(
   if (filter.sessionId !== undefined) {
     clauses.push('o.session_id = ?');
     params.push(filter.sessionId);
+  }
+  if (filter.pinned !== undefined) {
+    clauses.push('o.pinned_local = ?');
+    params.push(filter.pinned ? 1 : 0);
   }
   clauses.push('o.deleted_at IS NULL');
   if (options?.since !== undefined) {
@@ -1411,6 +1417,24 @@ export class SqliteRepository implements MemoryRepository {
       .map((row) => ({ ...mapProject(row), observation_count: integer(row.observation_count) }));
   }
 
+  updateProject(row: ProjectRow): void {
+    this.db.run(
+      'UPDATE projects SET canonical_name = ?, archived_at = ? WHERE id = ? AND workspace_id = ?',
+      row.canonical_name,
+      row.archived_at,
+      row.id,
+      row.workspace_id,
+    );
+  }
+
+  hardDeleteProject(workspaceId: string, id: string): number {
+    return this.db.run(
+      'DELETE FROM projects WHERE workspace_id = ? AND id = ?',
+      workspaceId,
+      id,
+    ).changes;
+  }
+
   addProjectAlias(row: ProjectAliasRow): 'added' | 'exists_same' | 'conflict' {
     return this.transaction(() => {
       const existing = this.db.get(
@@ -1435,10 +1459,69 @@ export class SqliteRepository implements MemoryRepository {
     });
   }
 
+  removeProjectAlias(projectId: string, kind: ProjectAliasKind, aliasHashValue: string): number {
+    return this.db.run(
+      'DELETE FROM project_aliases WHERE project_id = ? AND kind = ? AND alias_hash = ?',
+      projectId,
+      kind,
+      aliasHashValue,
+    ).changes;
+  }
+
   listProjectAliases(projectId: string): ProjectAliasRow[] {
     return this.db
       .all('SELECT * FROM project_aliases WHERE project_id = ? ORDER BY kind ASC, alias ASC', projectId)
       .map(mapProjectAlias);
+  }
+
+  listProjectObservations(workspaceId: string, projectId: string): ObservationRow[] {
+    return this.db
+      .all(
+        'SELECT * FROM observations WHERE workspace_id = ? AND project_id = ? ORDER BY created_at ASC, id ASC',
+        workspaceId,
+        projectId,
+      )
+      .map(mapObservation);
+  }
+
+  listProjectSkills(workspaceId: string, projectId: string): SkillRow[] {
+    return this.db
+      .all(
+        'SELECT * FROM skills WHERE workspace_id = ? AND project_id = ? ORDER BY created_at ASC, id ASC',
+        workspaceId,
+        projectId,
+      )
+      .map(mapSkill);
+  }
+
+  listProjectContextsAll(workspaceId: string, projectId: string): ProjectContextRow[] {
+    return this.db
+      .all(
+        'SELECT * FROM project_contexts WHERE workspace_id = ? AND project_id = ? ORDER BY created_at ASC, id ASC',
+        workspaceId,
+        projectId,
+      )
+      .map(mapProjectContext);
+  }
+
+  listProjectDecisionRulesAll(workspaceId: string, projectId: string): DecisionRuleRow[] {
+    return this.db
+      .all(
+        'SELECT * FROM decision_rules WHERE workspace_id = ? AND project_id = ? ORDER BY created_at ASC, id ASC',
+        workspaceId,
+        projectId,
+      )
+      .map(mapDecisionRule);
+  }
+
+  listProjectPromptsAll(workspaceId: string, projectId: string): PromptRow[] {
+    return this.db
+      .all(
+        'SELECT * FROM prompts WHERE workspace_id = ? AND project_id = ? ORDER BY created_at ASC, id ASC',
+        workspaceId,
+        projectId,
+      )
+      .map(mapPrompt);
   }
 
   insertObservation(row: ObservationRow): void {
@@ -1446,9 +1529,9 @@ export class SqliteRepository implements MemoryRepository {
       `INSERT INTO observations(
         id, workspace_id, project_id, session_id, type, title, content, content_hash, norm_hash,
         topic_key, scope, status, author_id, origin, language, revision, revision_count,
-        duplicate_count, last_seen_at, pinned_local, review_after, last_confirmed_at,
-        created_at, updated_at, deleted_at, tags, truncation_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        duplicate_count, last_seen_at, pinned_local, pinned_at, pinned_by, review_after,
+        last_confirmed_at, created_at, updated_at, deleted_at, tags, truncation_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       row.id,
       row.workspace_id,
       row.project_id,
@@ -1469,6 +1552,8 @@ export class SqliteRepository implements MemoryRepository {
       row.duplicate_count,
       row.last_seen_at,
       row.pinned_local,
+      row.pinned_at,
+      row.pinned_by,
       row.review_after,
       row.last_confirmed_at,
       row.created_at,
@@ -1485,7 +1570,7 @@ export class SqliteRepository implements MemoryRepository {
         session_id = ?, type = ?, title = ?, content = ?, content_hash = ?, norm_hash = ?,
         topic_key = ?, scope = ?, status = ?, author_id = ?, origin = ?, language = ?,
         revision = ?, revision_count = ?, duplicate_count = ?, last_seen_at = ?,
-        pinned_local = ?, review_after = ?, last_confirmed_at = ?, updated_at = ?,
+        pinned_local = ?, pinned_at = ?, pinned_by = ?, review_after = ?, last_confirmed_at = ?, updated_at = ?,
         deleted_at = ?, truncation_json = ?
       WHERE id = ? AND workspace_id = ?`,
       row.session_id,
@@ -1505,6 +1590,8 @@ export class SqliteRepository implements MemoryRepository {
       row.duplicate_count,
       row.last_seen_at,
       row.pinned_local,
+      row.pinned_at,
+      row.pinned_by,
       row.review_after,
       row.last_confirmed_at,
       row.updated_at,

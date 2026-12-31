@@ -168,6 +168,8 @@ export interface ObservationRow {
   duplicate_count: number;
   last_seen_at: string;
   pinned_local: number;
+  pinned_at: string | null;
+  pinned_by: string | null;
   review_after: string | null;
   last_confirmed_at: string;
   created_at: string;
@@ -263,6 +265,8 @@ export interface ObservationFilter {
   tag?: string | undefined;
   /** Filtra por sesión vinculada. */
   sessionId?: string | undefined;
+  /** Filtra por estado de fijado (pinned_local 1/0). */
+  pinned?: boolean | undefined;
 }
 
 export type ObservationOrder =

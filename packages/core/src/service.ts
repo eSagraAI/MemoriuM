@@ -63,8 +63,10 @@ import {
 import { appendAuditEntry, verifyAuditLog } from './audit.js';
 import { buildDashboardOverview, type DashboardOverviewResult } from './dashboard.js';
 import {
+  recordLocalEntityTombstone,
   recordLocalObservationDeletion,
   recordLocalObservationSync,
+  recordLocalSkillDeletion,
   recordLocalSkillSync,
   syncHealthChecks,
 } from './sync.js';
@@ -128,8 +130,13 @@ import {
 import type { MemoryRepository } from './repository.js';
 import {
   AddProjectAliasInputSchema,
+  ArchiveProjectInputSchema,
   AssistInputSchema,
   BrowseObservationsInputSchema,
+  DeleteProjectInputSchema,
+  ListProjectsInputSchema,
+  RemoveProjectAliasInputSchema,
+  RenameProjectInputSchema,
   DashboardOverviewInputSchema,
   DashboardPromptsInputSchema,
   DashboardSessionDetailInputSchema,
@@ -191,8 +198,13 @@ import {
   ProjectContextSaveInputSchema,
   ValueReceiptInputSchema,
   type AddProjectAliasInput,
+  type ArchiveProjectInput,
   type AssistInput,
   type BrowseObservationsInput,
+  type DeleteProjectInput,
+  type ListProjectsInput,
+  type RemoveProjectAliasInput,
+  type RenameProjectInput,
   type DashboardOverviewInput,
   type DashboardPromptsInput,
   type DashboardSessionDetailInput,
@@ -309,6 +321,7 @@ import type {
   ObservationType,
   ObservationVersionRow,
   PrivacyReviewRow,
+  ProjectAliasKind,
   ProjectContextRow,
   ProjectRow,
   PromptRow,
@@ -369,6 +382,8 @@ export interface ObservationView {
   revision_count: number;
   duplicate_count: number;
   pinned: boolean;
+  pinned_at: string | null;
+  pinned_by: string | null;
   freshness_state: 'fresh' | 'needs_review';
   review_after: string | null;
   last_confirmed_at: string;
@@ -400,6 +415,8 @@ export interface ObservationSummary {
   revision_count: number;
   duplicate_count: number;
   pinned: boolean;
+  pinned_at: string | null;
+  pinned_by: string | null;
   freshness_state: 'fresh' | 'needs_review';
   review_after: string | null;
   last_confirmed_at: string;
@@ -472,6 +489,7 @@ export interface TimelineResult {
   limit: number;
   offset: number;
   project: string | null;
+  pinned: boolean | null;
 }
 
 export interface ContextResult {
@@ -587,6 +605,64 @@ export interface AddProjectAliasResult {
   project: ProjectRow;
   alias: string;
   added: boolean;
+}
+
+export interface ProjectAliasView {
+  kind: ProjectAliasKind;
+  alias: string;
+  alias_hash: string;
+  created_at: string;
+}
+
+export interface ListProjectAliasesResult {
+  project: ProjectRow;
+  aliases: ProjectAliasView[];
+}
+
+export interface RemoveProjectAliasResult {
+  project_id: string;
+  alias: string;
+  removed: boolean;
+}
+
+export interface ArchiveProjectResult {
+  project: ProjectRow;
+  archived: boolean;
+  changed: boolean;
+}
+
+export interface RenameProjectResult {
+  project: ProjectRow;
+  previous_name: string;
+  renamed: boolean;
+}
+
+export interface ProjectUsageCounts {
+  observations: number;
+  observations_live: number;
+  skills: number;
+  project_contexts: number;
+  decision_rules: number;
+  active_sessions: number;
+  sessions: number;
+  prompts: number;
+  skill_candidates: number;
+}
+
+export interface DeleteProjectResult {
+  deleted: boolean;
+  project_id: string;
+  canonical_name: string;
+  mode: 'empty' | 'purged';
+  counts: ProjectUsageCounts;
+  deleted_counts: {
+    observations: number;
+    skills: number;
+    project_contexts: number;
+    decision_rules: number;
+    prompts: number;
+    skill_candidates: number;
+  };
 }
 
 export interface AssistResult {
@@ -1409,6 +1485,7 @@ export interface BrowseObservationsResult {
   offset: number;
   sort: DashboardObsSort;
   freshness: 'all' | 'fresh' | 'needs_review';
+  pinned: boolean | null;
   project: string | null;
 }
 
@@ -1999,6 +2076,8 @@ export class MemoryService {
       revision_count: row.revision_count,
       duplicate_count: row.duplicate_count,
       pinned: row.pinned_local === 1,
+      pinned_at: row.pinned_at,
+      pinned_by: row.pinned_by,
       freshness_state: this.freshnessState(row, nowIso),
       review_after: row.review_after,
       last_confirmed_at: row.last_confirmed_at,
@@ -2032,6 +2111,8 @@ export class MemoryService {
       revision_count: row.revision_count,
       duplicate_count: row.duplicate_count,
       pinned: row.pinned_local === 1,
+      pinned_at: row.pinned_at,
+      pinned_by: row.pinned_by,
       freshness_state: this.freshnessState(row, nowIso),
       review_after: row.review_after,
       last_confirmed_at: row.last_confirmed_at,
@@ -2585,6 +2666,8 @@ export class MemoryService {
         duplicate_count: 0,
         last_seen_at: now,
         pinned_local: 0,
+        pinned_at: null,
+        pinned_by: null,
         review_after: this.reviewAfterFor(parsed.type, now, settings),
         last_confirmed_at: now,
         created_at: now,
@@ -2782,6 +2865,9 @@ export class MemoryService {
       return false;
     }
     if (filter.freshAfter !== undefined && row.review_after !== null && row.review_after <= filter.freshAfter) {
+      return false;
+    }
+    if (filter.pinned !== undefined && (row.pinned_local === 1) !== filter.pinned) {
       return false;
     }
     return true;
@@ -4455,6 +4541,7 @@ export class MemoryService {
       scopes: visible,
       type: parsed.type,
       statuses: parsed.statuses ?? ['approved'],
+      pinned: parsed.pinned,
     };
     await this.ensureEmbeddingsIndexed(config, filter, now);
     const queryText = truncateUtf8(redactText(parsed.query).value, 2_000).value;
@@ -4595,6 +4682,7 @@ export class MemoryService {
       scopes: visibleSearchScopes,
       type: parsed.type,
       statuses,
+      pinned: parsed.pinned,
     };
 
     interface Candidate {
@@ -5049,6 +5137,7 @@ export class MemoryService {
         limit: parsed.limit,
         offset: parsed.offset,
         project: projectFilter.label,
+        pinned: parsed.pinned ?? null,
       };
     }
     const since = parsed.since ? parseIsoTimestamp(parsed.since) : undefined;
@@ -5066,6 +5155,7 @@ export class MemoryService {
       scopes: visibleTimelineScopes,
       type: parsed.type,
       statuses,
+      pinned: parsed.pinned,
     };
     const rows = this.repo.queryObservations(filter, {
       limit: parsed.limit,
@@ -5086,6 +5176,7 @@ export class MemoryService {
         scopes: visibleTimelineScopes ?? null,
         type: parsed.type ?? null,
         statuses,
+        pinned: parsed.pinned ?? null,
       },
     });
     return {
@@ -5094,6 +5185,7 @@ export class MemoryService {
       limit: parsed.limit,
       offset: parsed.offset,
       project: parsed.allProjects ? null : projectFilter.label,
+      pinned: parsed.pinned ?? null,
     };
   }
 
@@ -5502,20 +5594,28 @@ export class MemoryService {
     this.assertProjectAllowedById(existing.project_id);
     this.assertScopeAllowed(existing.scope, this.settings);
     const now = this.nowIso();
+    const alreadyPinned = existing.pinned_local === 1;
+    if (alreadyPinned === parsed.pinned) {
+      return { observation: this.toView(existing, now) };
+    }
+    const pinActor = this.sharedTransport ? this.actor.id : null;
     const updated: ObservationRow = {
       ...existing,
       pinned_local: parsed.pinned ? 1 : 0,
+      pinned_at: parsed.pinned ? now : null,
+      pinned_by: parsed.pinned ? pinActor : null,
       updated_at: now,
       revision: existing.revision + 1,
     };
     this.repo.updateObservation(updated);
+    recordLocalObservationSync(this.repo, this.workspace.id, updated.id, now);
     this.recordEvent({
       eventType: 'pin',
       projectId: existing.project_id,
       entityType: 'observation',
       entityId: id,
       latencyMs: performance.now() - started,
-      metadata: { pinned: parsed.pinned },
+      metadata: { pinned: parsed.pinned, pinned_at: updated.pinned_at, pinned_by: updated.pinned_by },
     });
     return { observation: this.toView(updated, now) };
   }
@@ -7101,6 +7201,8 @@ export class MemoryService {
       duplicate_count: 0,
       last_seen_at: now,
       pinned_local: 0,
+      pinned_at: null,
+      pinned_by: null,
       review_after: this.reviewAfterFor('session_summary', now, settings),
       last_confirmed_at: now,
       created_at: now,
@@ -7862,6 +7964,7 @@ export class MemoryService {
         offset: parsed.offset,
         sort,
         freshness: parsed.freshness,
+        pinned: parsed.pinned ?? null,
         project: parsed.project ? projectFilter.label : null,
       };
     }
@@ -7873,6 +7976,7 @@ export class MemoryService {
       ...(parsed.type !== undefined ? { type: parsed.type } : {}),
       ...(parsed.statuses !== undefined ? { statuses: parsed.statuses } : {}),
       ...(parsed.tag !== undefined ? { tag: parsed.tag } : {}),
+      ...(parsed.pinned !== undefined ? { pinned: parsed.pinned } : {}),
     };
     if (!projectFilter.project && this.allowedProjects) {
       const allowedSet = new Set(this.allowedProjects);
@@ -7901,6 +8005,7 @@ export class MemoryService {
       offset: parsed.offset,
       sort,
       freshness: parsed.freshness,
+      pinned: parsed.pinned ?? null,
       project: parsed.project ? projectFilter.label : null,
     };
   }
@@ -8341,14 +8446,118 @@ export class MemoryService {
     };
   }
 
-  listProjects(): { projects: ProjectListItem[] } {
-    const projects = this.repo.listProjects(this.workspace.id).filter(
-      (project) =>
-        !this.allowedProjects ||
-        this.allowedProjects.includes(normalizeProjectName(project.canonical_name)),
+  private resolveProjectRecord(ref: string): ProjectRow {
+    const raw = ref.trim();
+    if (raw.length === 0) {
+      throw new MemoriumError(
+        'invalid_argument',
+        'Project reference is required.',
+        'Pass a project canonical name, alias or full prj_<ULID> identifier.',
+      );
+    }
+    if (raw.startsWith('prj_')) {
+      const byId = isFullId(raw, 'project') ? this.repo.getProjectById(raw) : null;
+      if (byId && byId.workspace_id === this.workspace.id) return byId;
+      throw new MemoriumError(
+        'not_found',
+        'Project not found.',
+        'List projects with "memorium project list" or pass a known prj_<ULID> identifier.',
+        { entity: 'project' },
+      );
+    }
+    const normalized = normalizeProjectName(raw);
+    if (!normalized || !isValidProjectName(normalized)) {
+      throw new MemoriumError(
+        'invalid_argument',
+        'Invalid project name.',
+        'Use a name with letters, numbers, dots, hyphens or underscores (max 100 characters).',
+      );
+    }
+    const canonical = this.repo.getProjectByCanonicalName(this.workspace.id, normalized);
+    if (canonical) return canonical;
+    const alias = this.repo.getProjectByAlias(this.workspace.id, 'key', aliasHash(normalized));
+    if (alias) return alias;
+    throw new MemoriumError(
+      'not_found',
+      'Project not found.',
+      'List projects with "memorium project list" or save an observation first.',
+      { entity: 'project' },
     );
+  }
+
+  private projectUsageCounts(projectId: string): ProjectUsageCounts {
+    const row = this.repo.database().get(
+      `SELECT
+        (SELECT COUNT(*) FROM observations WHERE workspace_id = ? AND project_id = ?) AS observations,
+        (SELECT COUNT(*) FROM observations WHERE workspace_id = ? AND project_id = ? AND deleted_at IS NULL) AS observations_live,
+        (SELECT COUNT(*) FROM skills WHERE workspace_id = ? AND project_id = ?) AS skills,
+        (SELECT COUNT(*) FROM project_contexts WHERE workspace_id = ? AND project_id = ?) AS project_contexts,
+        (SELECT COUNT(*) FROM decision_rules WHERE workspace_id = ? AND project_id = ?) AS decision_rules,
+        (SELECT COUNT(*) FROM sessions WHERE workspace_id = ? AND project_id = ? AND status = 'active') AS active_sessions,
+        (SELECT COUNT(*) FROM sessions WHERE workspace_id = ? AND project_id = ?) AS sessions,
+        (SELECT COUNT(*) FROM prompts WHERE workspace_id = ? AND project_id = ?) AS prompts,
+        (SELECT COUNT(*) FROM skill_candidates WHERE workspace_id = ? AND project_id = ?) AS skill_candidates`,
+      this.workspace.id,
+      projectId,
+      this.workspace.id,
+      projectId,
+      this.workspace.id,
+      projectId,
+      this.workspace.id,
+      projectId,
+      this.workspace.id,
+      projectId,
+      this.workspace.id,
+      projectId,
+      this.workspace.id,
+      projectId,
+      this.workspace.id,
+      projectId,
+      this.workspace.id,
+      projectId,
+    );
+    const count = (value: unknown): number => Number(value ?? 0);
+    return {
+      observations: count(row?.observations),
+      observations_live: count(row?.observations_live),
+      skills: count(row?.skills),
+      project_contexts: count(row?.project_contexts),
+      decision_rules: count(row?.decision_rules),
+      active_sessions: count(row?.active_sessions),
+      sessions: count(row?.sessions),
+      prompts: count(row?.prompts),
+      skill_candidates: count(row?.skill_candidates),
+    };
+  }
+
+  listProjects(input: ListProjectsInput = {}): { projects: ProjectListItem[] } {
+    const parsed = parseWithSchema(ListProjectsInputSchema, input, 'list projects input');
+    const projects = this.repo.listProjects(this.workspace.id).filter((project) => {
+      if (
+        this.allowedProjects &&
+        !this.allowedProjects.includes(normalizeProjectName(project.canonical_name))
+      ) {
+        return false;
+      }
+      if (!parsed.includeArchived && project.archived_at !== null) return false;
+      return true;
+    });
     for (const project of projects) this.projectNames.set(project.id, project.canonical_name);
     return { projects };
+  }
+
+  listProjectAliases(projectRef: string): ListProjectAliasesResult {
+    const project = this.resolveProjectRecord(projectRef);
+    this.assertProjectAllowedByName(project.canonical_name);
+    return {
+      project,
+      aliases: this.repo.listProjectAliases(project.id).map((alias) => ({
+        kind: alias.kind,
+        alias: alias.alias,
+        alias_hash: alias.alias_hash,
+        created_at: alias.created_at,
+      })),
+    };
   }
 
   addProjectAlias(input: AddProjectAliasInput): AddProjectAliasResult {
@@ -8370,6 +8579,15 @@ export class MemoryService {
         { entity: 'project' },
       );
     }
+    const shadowed = this.repo.getProjectByCanonicalName(this.workspace.id, normalizedAlias);
+    if (shadowed && shadowed.id !== projectRef.project.id) {
+      throw new MemoriumError(
+        'invalid_argument',
+        'Alias conflicts with an existing project name.',
+        'Use a different alias.',
+        { alias: normalizedAlias },
+      );
+    }
     const now = this.nowIso();
     const result = this.repo.addProjectAlias({
       workspace_id: this.workspace.id,
@@ -8387,27 +8605,415 @@ export class MemoryService {
         { alias: normalizedAlias },
       );
     }
-    const shadowed = this.repo.getProjectByCanonicalName(this.workspace.id, normalizedAlias);
-    if (shadowed && shadowed.id !== projectRef.project.id) {
-      throw new MemoriumError(
-        'invalid_argument',
-        'Alias conflicts with an existing project name.',
-        'Use a different alias.',
-        { alias: normalizedAlias },
-      );
+    if (result === 'added') {
+      this.recordEvent({
+        eventType: 'alias_add',
+        projectId: projectRef.project.id,
+        entityType: 'project',
+        entityId: projectRef.project.id,
+        metadata: { alias: normalizedAlias },
+      });
     }
-    this.recordEvent({
-      eventType: 'alias_add',
-      projectId: projectRef.project.id,
-      entityType: 'project',
-      entityId: projectRef.project.id,
-      metadata: { added: result === 'added' },
-    });
     return {
       project: projectRef.project,
       alias: normalizedAlias,
       added: result === 'added',
     };
+  }
+
+  removeProjectAlias(projectRef: string, input: RemoveProjectAliasInput): RemoveProjectAliasResult {
+    const parsed = parseWithSchema(RemoveProjectAliasInputSchema, input, 'remove alias input');
+    const project = this.resolveProjectRecord(projectRef);
+    this.assertProjectAllowedByName(project.canonical_name);
+    const normalizedAlias = normalizeProjectName(parsed.alias);
+    if (!normalizedAlias || !isValidProjectName(normalizedAlias)) {
+      throw new MemoriumError(
+        'invalid_argument',
+        'Invalid project alias.',
+        'Use a short alias with letters, numbers, dots, hyphens or underscores.',
+      );
+    }
+    const hash = aliasHash(normalizedAlias);
+    const existing = this.repo
+      .listProjectAliases(project.id)
+      .find((alias) => alias.kind === 'key' && alias.alias_hash === hash);
+    if (!existing) {
+      throw new MemoriumError(
+        'not_found',
+        'Project alias not found.',
+        'List aliases with "memorium project aliases <project>".',
+        { entity: 'project_alias', alias: normalizedAlias },
+      );
+    }
+    const removed = this.repo.removeProjectAlias(project.id, 'key', hash);
+    this.recordEvent({
+      eventType: 'alias_remove',
+      projectId: project.id,
+      entityType: 'project',
+      entityId: project.id,
+      metadata: { alias: normalizedAlias, removed: removed > 0 },
+    });
+    return { project_id: project.id, alias: normalizedAlias, removed: removed > 0 };
+  }
+
+  archiveProject(projectRef: string, input: ArchiveProjectInput = {}): ArchiveProjectResult {
+    const parsed = parseWithSchema(ArchiveProjectInputSchema, input, 'archive project input');
+    const project = this.resolveProjectRecord(projectRef);
+    this.assertProjectAllowedByName(project.canonical_name);
+    const now = this.nowIso();
+    if (parsed.archived) {
+      if (project.archived_at !== null) {
+        return { project, archived: true, changed: false };
+      }
+      const updated: ProjectRow = { ...project, archived_at: now };
+      this.repo.updateProject(updated);
+      this.recordAudit('project.archive', 'project', project.id, {
+        canonical_name: project.canonical_name,
+        archived_at: now,
+      });
+      this.recordEvent({
+        eventType: 'project_archive',
+        projectId: project.id,
+        entityType: 'project',
+        entityId: project.id,
+        metadata: { canonical_name: project.canonical_name, archived: true },
+      });
+      return { project: updated, archived: true, changed: true };
+    }
+    if (project.archived_at === null) {
+      return { project, archived: false, changed: false };
+    }
+    const updated: ProjectRow = { ...project, archived_at: null };
+    this.repo.updateProject(updated);
+    this.recordAudit('project.unarchive', 'project', project.id, {
+      canonical_name: project.canonical_name,
+    });
+    this.recordEvent({
+      eventType: 'project_archive',
+      projectId: project.id,
+      entityType: 'project',
+      entityId: project.id,
+      metadata: { canonical_name: project.canonical_name, archived: false },
+    });
+    return { project: updated, archived: false, changed: true };
+  }
+
+  renameProject(projectRef: string, input: RenameProjectInput): RenameProjectResult {
+    const parsed = parseWithSchema(RenameProjectInputSchema, input, 'rename project input');
+    const project = this.resolveProjectRecord(projectRef);
+    this.assertProjectAllowedByName(project.canonical_name);
+    const nextName = normalizeProjectName(parsed.name);
+    if (!nextName || !isValidProjectName(nextName)) {
+      throw new MemoriumError(
+        'invalid_argument',
+        'Invalid project name.',
+        'Use a name with letters, numbers, dots, hyphens or underscores (max 100 characters).',
+      );
+    }
+    if (nextName === project.canonical_name) {
+      return { project, previous_name: project.canonical_name, renamed: false };
+    }
+    const canonicalConflict = this.repo.getProjectByCanonicalName(this.workspace.id, nextName);
+    if (canonicalConflict) {
+      throw new MemoriumError(
+        'invalid_argument',
+        'A project with that name already exists.',
+        'Pick a different name.',
+        { name: nextName, conflict_project_id: canonicalConflict.id },
+      );
+    }
+    const hash = aliasHash(nextName);
+    const aliasConflict = this.repo.getProjectByAlias(this.workspace.id, 'key', hash);
+    if (aliasConflict && aliasConflict.id !== project.id) {
+      throw new MemoriumError(
+        'invalid_argument',
+        'That name is already an alias of another project.',
+        'Pick a different name.',
+        { name: nextName, conflict_project_id: aliasConflict.id },
+      );
+    }
+    const updated: ProjectRow = { ...project, canonical_name: nextName };
+    const previousName = project.canonical_name;
+    this.repo.transaction(() => {
+      this.repo.updateProject(updated);
+      if (aliasConflict && aliasConflict.id === project.id) {
+        this.repo.removeProjectAlias(project.id, 'key', hash);
+      }
+    });
+    this.projectNames.set(project.id, nextName);
+    this.recordAudit('project.rename', 'project', project.id, {
+      previous_name: previousName,
+      canonical_name: nextName,
+    });
+    this.recordEvent({
+      eventType: 'project_rename',
+      projectId: project.id,
+      entityType: 'project',
+      entityId: project.id,
+      metadata: { previous_name: previousName, canonical_name: nextName },
+    });
+    return { project: updated, previous_name: previousName, renamed: true };
+  }
+
+  deleteProject(projectRef: string, input: DeleteProjectInput): DeleteProjectResult {
+    const parsed = parseWithSchema(DeleteProjectInputSchema, input, 'delete project input');
+    const project = this.resolveProjectRecord(projectRef);
+    this.assertProjectAllowedByName(project.canonical_name);
+    if (
+      this.sharedTransport &&
+      this.role !== undefined &&
+      this.role !== 'owner' &&
+      this.role !== 'approver'
+    ) {
+      throw new MemoriumError(
+        'forbidden',
+        'Only owner or approver roles can delete projects.',
+        'Use an owner or approver token for project deletion.',
+        { role: this.role },
+      );
+    }
+    if (parsed.confirm !== project.canonical_name) {
+      throw new MemoriumError(
+        'invalid_argument',
+        'Project deletion confirmation does not match the canonical project name.',
+        `Pass confirm exactly equal to "${project.canonical_name}".`,
+        { project: project.canonical_name, provided: parsed.confirm },
+      );
+    }
+    const force = parsed.force || parsed.purge;
+    const now = this.nowIso();
+    return this.repo.transaction(() => {
+      const counts = this.projectUsageCounts(project.id);
+      const nonEmpty =
+        counts.observations > 0 ||
+        counts.skills > 0 ||
+        counts.project_contexts > 0 ||
+        counts.decision_rules > 0 ||
+        counts.active_sessions > 0;
+      if (nonEmpty && !force) {
+        throw new MemoriumError(
+          'project_not_empty',
+          'Project is not empty and cannot be deleted normally.',
+          `Archive it (reversible), export it, or purge it explicitly with force=true and confirm="${project.canonical_name}".`,
+          { project_id: project.id, canonical_name: project.canonical_name, counts, suggestion: 'archive_or_export' },
+        );
+      }
+      if (nonEmpty && force && counts.active_sessions > 0) {
+        throw new MemoriumError(
+          'project_not_empty',
+          'Project has active sessions and cannot be purged yet.',
+          'End active sessions before purging the project.',
+          {
+            project_id: project.id,
+            canonical_name: project.canonical_name,
+            counts,
+            reason: 'active_sessions',
+            suggestion: 'end_sessions',
+          },
+        );
+      }
+      if (!nonEmpty) {
+        recordLocalEntityTombstone({
+          repo: this.repo,
+          workspaceId: this.workspace.id,
+          entity: 'project',
+          entityId: project.id,
+          payload: {
+            id: project.id,
+            canonical_name: project.canonical_name,
+            deleted_at: now,
+            updated_at: now,
+            hard: true,
+            mode: 'empty',
+          },
+          now,
+        });
+        this.recordAudit('project.delete', 'project', project.id, {
+          canonical_name: project.canonical_name,
+          mode: 'empty',
+          counts,
+        });
+        this.recordEvent({
+          eventType: 'project_delete',
+          projectId: project.id,
+          entityType: 'project',
+          entityId: project.id,
+          metadata: { canonical_name: project.canonical_name, mode: 'empty', counts },
+        });
+        const changes = this.repo.hardDeleteProject(this.workspace.id, project.id);
+        if (changes === 0) {
+          throw new MemoriumError(
+            'not_found',
+            'Project not found.',
+            'It may have been deleted already.',
+            { entity: 'project' },
+          );
+        }
+        this.projectNames.delete(project.id);
+        return {
+          deleted: true,
+          project_id: project.id,
+          canonical_name: project.canonical_name,
+          mode: 'empty' as const,
+          counts,
+          deleted_counts: {
+            observations: 0,
+            skills: 0,
+            project_contexts: 0,
+            decision_rules: 0,
+            prompts: 0,
+            skill_candidates: 0,
+          },
+        };
+      }
+
+      const observations = this.repo.listProjectObservations(this.workspace.id, project.id);
+      const skills = this.repo.listProjectSkills(this.workspace.id, project.id);
+      const contexts = this.repo.listProjectContextsAll(this.workspace.id, project.id);
+      const rules = this.repo.listProjectDecisionRulesAll(this.workspace.id, project.id);
+      const prompts = this.repo.listProjectPromptsAll(this.workspace.id, project.id);
+      const db = this.repo.database();
+      const deleteQueueEntries = (entity: string, entityId: string): void => {
+        db.run(
+          'DELETE FROM sync_offline_queue WHERE workspace_id = ? AND entity = ? AND entity_id = ?',
+          this.workspace.id,
+          entity,
+          entityId,
+        );
+      };
+      for (const row of observations) {
+        recordLocalObservationDeletion(this.repo, this.workspace.id, row, true, now);
+        this.repo.hardDeleteObservation(this.workspace.id, row.id);
+        deleteQueueEntries('observation', row.id);
+      }
+      for (const row of skills) {
+        recordLocalSkillDeletion(this.repo, this.workspace.id, row, true, now);
+        this.repo.hardDeleteSkill(this.workspace.id, row.id);
+        deleteQueueEntries('skill', row.id);
+      }
+      for (const row of contexts) {
+        if (row.scope !== 'private') {
+          recordLocalEntityTombstone({
+            repo: this.repo,
+            workspaceId: this.workspace.id,
+            entity: 'project_context',
+            entityId: row.id,
+            payload: {
+              id: row.id,
+              project: project.canonical_name,
+              scope: row.scope,
+              status: row.status,
+              deleted_at: now,
+              updated_at: now,
+              hard: true,
+            },
+            revision: row.version,
+            now,
+          });
+        }
+        db.run(
+          'DELETE FROM project_contexts WHERE workspace_id = ? AND id = ?',
+          this.workspace.id,
+          row.id,
+        );
+        deleteQueueEntries('project_context', row.id);
+      }
+      for (const row of rules) {
+        recordLocalEntityTombstone({
+          repo: this.repo,
+          workspaceId: this.workspace.id,
+          entity: 'decision_rule',
+          entityId: row.id,
+          payload: {
+            id: row.id,
+            project: project.canonical_name,
+            status: row.status,
+            deleted_at: now,
+            updated_at: now,
+            hard: true,
+          },
+          now,
+        });
+        db.run(
+          'DELETE FROM decision_rules WHERE workspace_id = ? AND id = ?',
+          this.workspace.id,
+          row.id,
+        );
+        deleteQueueEntries('decision_rule', row.id);
+      }
+      for (const row of prompts) {
+        recordLocalEntityTombstone({
+          repo: this.repo,
+          workspaceId: this.workspace.id,
+          entity: 'prompt',
+          entityId: row.id,
+          payload: { id: row.id, deleted_at: now, updated_at: now, hard: true },
+          now,
+        });
+        this.repo.hardDeletePrompt(this.workspace.id, row.id);
+        deleteQueueEntries('prompt', row.id);
+      }
+      const candidatesDeleted = db.run(
+        'DELETE FROM skill_candidates WHERE workspace_id = ? AND project_id = ?',
+        this.workspace.id,
+        project.id,
+      ).changes;
+      const deletedCounts = {
+        observations: observations.length,
+        skills: skills.length,
+        project_contexts: contexts.length,
+        decision_rules: rules.length,
+        prompts: prompts.length,
+        skill_candidates: candidatesDeleted,
+      };
+      recordLocalEntityTombstone({
+        repo: this.repo,
+        workspaceId: this.workspace.id,
+        entity: 'project',
+        entityId: project.id,
+        payload: {
+          id: project.id,
+          canonical_name: project.canonical_name,
+          deleted_at: now,
+          updated_at: now,
+          hard: true,
+          mode: 'purged',
+          counts: deletedCounts,
+        },
+        now,
+      });
+      this.recordAudit('project.delete', 'project', project.id, {
+        canonical_name: project.canonical_name,
+        mode: 'purge',
+        counts,
+        deleted_counts: deletedCounts,
+      });
+      this.recordEvent({
+        eventType: 'project_delete',
+        projectId: project.id,
+        entityType: 'project',
+        entityId: project.id,
+        metadata: { canonical_name: project.canonical_name, mode: 'purge', counts: deletedCounts },
+      });
+      const changes = this.repo.hardDeleteProject(this.workspace.id, project.id);
+      if (changes === 0) {
+        throw new MemoriumError(
+          'not_found',
+          'Project not found.',
+          'It may have been deleted already.',
+          { entity: 'project' },
+        );
+      }
+      this.projectNames.delete(project.id);
+      return {
+        deleted: true,
+        project_id: project.id,
+        canonical_name: project.canonical_name,
+        mode: 'purged' as const,
+        counts,
+        deleted_counts: deletedCounts,
+      };
+    });
   }
 
   private contextToView(row: ProjectContextRow): ProjectContextView {
@@ -11619,6 +12225,10 @@ export class MemoryService {
             observation.session_id !== null
               ? sessionIdMap.get(observation.session_id) ?? null
               : null;
+          const importedPinned =
+            observation.pinned ?? (observation.pinned_local === 1);
+          const importedPinnedAt = importedPinned ? observation.pinned_at ?? null : null;
+          const importedPinnedBy = importedPinned ? observation.pinned_by ?? null : null;
           const capture = applyCaptureLimits({
             title: observation.title,
             content: observation.content,
@@ -11650,7 +12260,9 @@ export class MemoryService {
             revision_count: observation.revision_count,
             duplicate_count: observation.duplicate_count,
             last_seen_at: observation.last_seen_at,
-            pinned_local: observation.pinned_local,
+            pinned_local: importedPinned ? 1 : 0,
+            pinned_at: importedPinnedAt,
+            pinned_by: importedPinnedBy,
             review_after: observation.review_after,
             last_confirmed_at: observation.last_confirmed_at,
             created_at: observation.created_at,

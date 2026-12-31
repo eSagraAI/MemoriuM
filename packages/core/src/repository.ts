@@ -149,8 +149,16 @@ export interface MemoryRepository {
   getProjectByAlias(workspaceId: string, kind: ProjectAliasKind, hash: string): ProjectRow | null;
   insertProject(row: ProjectRow): void;
   listProjects(workspaceId: string): Array<ProjectRow & { observation_count: number }>;
+  updateProject(row: ProjectRow): void;
+  hardDeleteProject(workspaceId: string, id: string): number;
   addProjectAlias(row: ProjectAliasRow): 'added' | 'exists_same' | 'conflict';
+  removeProjectAlias(projectId: string, kind: ProjectAliasKind, aliasHash: string): number;
   listProjectAliases(projectId: string): ProjectAliasRow[];
+  listProjectObservations(workspaceId: string, projectId: string): ObservationRow[];
+  listProjectSkills(workspaceId: string, projectId: string): SkillRow[];
+  listProjectContextsAll(workspaceId: string, projectId: string): ProjectContextRow[];
+  listProjectDecisionRulesAll(workspaceId: string, projectId: string): DecisionRuleRow[];
+  listProjectPromptsAll(workspaceId: string, projectId: string): PromptRow[];
 
   insertObservation(row: ObservationRow): void;
   updateObservation(row: ObservationRow): void;
