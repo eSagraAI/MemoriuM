@@ -60,6 +60,7 @@ const ERROR_CODES = [
   'unsupported_version',
   'ambiguous_id',
   'database_error',
+  'project_not_empty',
 ] as const;
 
 export function toolJsonSchema(tool: ToolName): Record<string, unknown> {

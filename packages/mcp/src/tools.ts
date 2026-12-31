@@ -160,6 +160,7 @@ const searchInput = z
     type: typeSchema.optional(),
     statuses: statusesSchema.optional(),
     mode: modeSchema.default('default'),
+    pinned: z.boolean().optional(),
     limit: z.number().int().min(1).max(200).optional(),
     cwd: z.string().min(1).optional(),
     force_no_match: z.boolean().default(false),
@@ -213,6 +214,7 @@ const timelineInput = z
     scopes: scopesSchema.optional(),
     type: typeSchema.optional(),
     statuses: statusesSchema.optional(),
+    pinned: z.boolean().optional(),
     since: z.string().min(1).optional(),
     until: z.string().min(1).optional(),
     limit: z.number().int().min(1).max(500).default(20),
@@ -254,6 +256,43 @@ const deleteInput = z
   .object({
     id: z.string().min(1).max(100),
     hard: z.boolean().default(false),
+  })
+  .strict();
+
+const pinInput = z
+  .object({
+    id: z
+      .string()
+      .regex(/^obs_[0-9A-HJKMNP-TV-Z]{26}$/, 'Use a full obs_<ULID> identifier.'),
+    cwd: z.string().min(1).optional(),
+  })
+  .strict();
+
+const listProjectsInput = z
+  .object({
+    include_archived: z.boolean().default(false),
+  })
+  .strict();
+
+const projectArchiveInput = z
+  .object({
+    project: z.string().min(1).max(200),
+    archived: z.boolean().default(true),
+  })
+  .strict();
+
+const projectRenameInput = z
+  .object({
+    project: z.string().min(1).max(200),
+    name: z.string().min(1).max(200),
+  })
+  .strict();
+
+const projectDeleteInput = z
+  .object({
+    project: z.string().min(1).max(200),
+    confirm: nonEmpty('confirm', 200),
+    force: z.boolean().default(false),
   })
   .strict();
 
@@ -743,6 +782,7 @@ export const TOOLS: readonly ToolDefinition[] = [
       if (args.scopes !== undefined) input.scopes = args.scopes;
       if (args.type !== undefined) input.type = args.type;
       if (args.statuses !== undefined) input.statuses = args.statuses;
+      if (args.pinned !== undefined) input.pinned = args.pinned;
       if (args.limit !== undefined) input.limit = args.limit;
       if (args.cwd !== undefined) input.cwd = args.cwd;
       return ctx.service.searchAsync(input);
@@ -815,6 +855,7 @@ export const TOOLS: readonly ToolDefinition[] = [
       if (args.scopes !== undefined) input.scopes = args.scopes;
       if (args.type !== undefined) input.type = args.type;
       if (args.statuses !== undefined) input.statuses = args.statuses;
+      if (args.pinned !== undefined) input.pinned = args.pinned;
       if (args.since !== undefined) input.since = args.since;
       if (args.until !== undefined) input.until = args.until;
       if (args.cwd !== undefined) input.cwd = args.cwd;
@@ -847,6 +888,20 @@ export const TOOLS: readonly ToolDefinition[] = [
       if (args.client_request_id !== undefined) input.clientRequestId = args.client_request_id;
       return ctx.service.updateObservation(args.id, input);
     },
+  }),
+  defineTool({
+    name: 'memory_pin',
+    description:
+      'Pin an observation by full obs_<ULID>. Idempotent: pinning an already-pinned observation is a no-op; otherwise increments revision, sets pinned_at/pinned_by and records a pin ledger event.',
+    inputSchema: pinInput,
+    handler: (args, ctx) => ctx.service.pinObservation(args.id, { pinned: true }),
+  }),
+  defineTool({
+    name: 'memory_unpin',
+    description:
+      'Unpin an observation by full obs_<ULID>. Idempotent: unpinning an unpinned observation is a no-op; otherwise increments revision, clears pinned_at/pinned_by and records a pin ledger event.',
+    inputSchema: pinInput,
+    handler: (args, ctx) => ctx.service.pinObservation(args.id, { pinned: false }),
   }),
   defineTool({
     name: 'memory_review',
@@ -940,12 +995,14 @@ export const TOOLS: readonly ToolDefinition[] = [
   }),
   defineTool({
     name: 'memory_list_projects',
-    description: 'List known projects in the workspace with their live observation counts.',
-    inputSchema: emptyInput,
-    handler: (_args, ctx) => {
-      const listed = ctx.service.listProjects();
+    description:
+      'List known projects in the workspace with their live observation counts. Archived projects are hidden unless include_archived=true.',
+    inputSchema: listProjectsInput,
+    handler: (args, ctx) => {
+      const listed = ctx.service.listProjects({ includeArchived: args.include_archived });
       return {
         count: listed.projects.length,
+        include_archived: args.include_archived,
         projects: listed.projects.map((project) => ({
           id: project.id,
           canonical_name: project.canonical_name,
@@ -955,6 +1012,33 @@ export const TOOLS: readonly ToolDefinition[] = [
         })),
       };
     },
+  }),
+  defineTool({
+    name: 'memory_project_archive',
+    description:
+      'Archive (default archived=true) or unarchive (archived=false) a project by canonical name, alias or prj_<ULID>. Reversible via archived_at; never deletes data.',
+    inputSchema: projectArchiveInput,
+    handler: (args, ctx) =>
+      ctx.service.archiveProject(args.project, { archived: args.archived }),
+  }),
+  defineTool({
+    name: 'memory_project_rename',
+    description:
+      'Rename a project (canonical name normalized and validated). Rejects conflicts with an existing canonical name or another project alias; preserves aliases.',
+    inputSchema: projectRenameInput,
+    handler: (args, ctx) =>
+      ctx.service.renameProject(args.project, { name: args.name }),
+  }),
+  defineTool({
+    name: 'memory_project_delete',
+    description:
+      'Admin: delete a project. Empty projects require confirm equal to the canonical name. Non-empty projects require confirm equal to the canonical name AND force=true for an explicit purge (transactional, audited, with tombstones); active sessions block purging.',
+    inputSchema: projectDeleteInput,
+    handler: (args, ctx) =>
+      ctx.service.deleteProject(args.project, {
+        confirm: args.confirm,
+        force: args.force,
+      }),
   }),
   defineTool({
     name: 'memory_stats',

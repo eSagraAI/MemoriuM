@@ -37,7 +37,7 @@ async function viewObservations(route, seq) {
   const query = get('q');
   const limit = Number(get('limit')) || 50;
   const offset = Number(get('offset')) || 0;
-  const filterKeys = ['type', 'scope', 'status', 'freshness', 'tag', 'mode', 'strict'];
+  const filterKeys = ['type', 'scope', 'status', 'freshness', 'tag', 'pinned', 'mode', 'strict'];
   const active = filterKeys.filter(get).length;
   const search = input({ type: 'search', class: 'input search', value: query, placeholder: t('Buscar en tus memorias'), 'aria-label': t('Buscar en tus memorias'), 'aria-describedby': 'search-hint', 'data-search': '1' });
   const change = function (key) { return function (value) { const patch = { offset: '' }; patch[key] = value; setQuery(patch); }; };
@@ -48,12 +48,13 @@ async function viewObservations(route, seq) {
     field(t('Ámbito'), select([any].concat(choices(SCOPES)), get('scope'), change('scope'))),
     field(t('Estado'), select([any, ['draft', t('Borrador')], ['approved', t('Aprobado')], ['archived', t('Archivado')]], get('status'), change('status'))),
     field(t('Vigencia'), select([any, ['fresh', t('Al día')], ['needs_review', t('Por revisar')]], get('freshness'), change('freshness'))),
+    field(t('Fijadas'), select([any, ['true', t('Solo fijadas')], ['false', t('Sin fijar')]], get('pinned'), change('pinned'))),
     field(t('Etiqueta'), tag),
     query ? field(t('Palabras'), select([['', t('Las más relevantes')], ['all', t('Todas las palabras')], ['any', t('Alguna palabra')]], get('mode'), change('mode')))
       : field(t('Orden'), select([['', t('Últimas editadas')], ['created_desc', t('Últimas creadas')], ['created_asc', t('Más antiguas')], ['title_asc', t('Por título')], ['pinned_updated_desc', t('Fijadas primero')], ['review_due_asc', t('Próxima revisión')]], get('sort'), change('sort'))),
     field(t('Cuántas'), select([['25', '25'], ['', '50'], ['100', '100'], ['200', '200']], get('limit'), change('limit'))),
     query ? check(t('Probar una búsqueda sin resultado'), !!get('strict'), function (on) { change('strict')(on ? '1' : ''); }, t('Comprueba que MemoriuM admite que no sabe.')) : null,
-    active || get('sort') ? wide(el('div', null, button(t('Quitar filtros'), function () { setQuery({ type: '', scope: '', status: '', freshness: '', tag: '', mode: '', strict: '', sort: '', limit: '', offset: '' }); }, { small: true }))) : null));
+    active || get('sort') ? wide(el('div', null, button(t('Quitar filtros'), function () { setQuery({ type: '', scope: '', status: '', freshness: '', tag: '', pinned: '', mode: '', strict: '', sort: '', limit: '', offset: '' }); }, { small: true }))) : null));
   await splitView(seq, {
     listLabel: t('Lista de memorias'), detailLabel: t('Memoria'),
     actions: canWrite() ? [button(t('Nueva memoria'), function () { observationForm(null); }, { icon: 'plus', kind: 'primary' })] : [],
@@ -68,6 +69,7 @@ async function viewObservations(route, seq) {
         if (get('type')) body.type = get('type');
         if (get('status')) body.statuses = [get('status')];
         if (get('scope')) body.scopes = [get('scope')];
+        if (get('pinned')) body.pinned = get('pinned') === 'true';
         if (get('strict')) body.force_no_match = true;
         const result = await post('/api/v1/search', body);
         found = (result.results || []).filter(function (item) { return (!get('tag') || (item.tags || []).indexOf(get('tag')) !== -1) && (!get('freshness') || item.freshness_state === get('freshness')); });
@@ -77,7 +79,7 @@ async function viewObservations(route, seq) {
           (result.suggested_queries || []).length ? el('p', { class: 'tags' }, result.suggested_queries.map(function (item) { return el('a', { class: 'tag', href: hrefTo('observations', '', { q: item }), text: item }); })) : null));
         else notes.push(el('p', { class: 'quiet', text: tn(total, t('Un resultado'), t('{n} resultados', { n: total })) + (result.hybrid_used ? ' · ' + t('búsqueda por significado activa') : '') }));
       } else {
-        const result = await api('/api/v1/dashboard/observations' + buildQuery(scoped({ type: get('type'), scopes: get('scope'), statuses: get('status'), tag: get('tag'), freshness: get('freshness') || 'all', sort: get('sort') || 'updated_desc', limit: limit, offset: offset })));
+        const result = await api('/api/v1/dashboard/observations' + buildQuery(scoped({ type: get('type'), scopes: get('scope'), statuses: get('status'), tag: get('tag'), freshness: get('freshness') || 'all', pinned: get('pinned'), sort: get('sort') || 'updated_desc', limit: limit, offset: offset })));
         found = result.observations || [];
         total = result.total || 0;
         if (!found.length) notes.push(active ? blank(t('Ninguna memoria pasa esos filtros'), t('Quita alguno para ver más.')) : blank(t('Todavía no hay memorias'), t('Aquí vivirá lo que tú y tus agentes vayáis aprendiendo.'), canWrite() ? button(t('Escribir la primera'), function () { observationForm(null); }, { kind: 'primary' }) : null));
@@ -287,7 +289,7 @@ function finalizeForm(item) {
 }
 
 async function viewProjects(route, seq) {
-  const results = await Promise.all([api('/api/v1/projects'), api('/api/v1/dashboard/overview' + buildQuery({ all_projects: state.projectScoped ? '' : 'true', project: state.projectScoped ? state.project : '', days: 30 })), settle(api('/api/v1/dashboard/observations' + buildQuery(state.projectScoped ? { project: state.project, limit: 200, sort: 'created_desc' } : { all_projects: 'true', limit: 200, sort: 'created_desc' })))]);
+  const results = await Promise.all([api('/api/v1/projects?include_archived=true'), api('/api/v1/dashboard/overview' + buildQuery({ all_projects: state.projectScoped ? '' : 'true', project: state.projectScoped ? state.project : '', days: 30 })), settle(api('/api/v1/dashboard/observations' + buildQuery(state.projectScoped ? { project: state.project, limit: 200, sort: 'created_desc' } : { all_projects: 'true', limit: 200, sort: 'created_desc' })))]);
   if (!isCurrent(seq)) return;
   const stats = {};
   (results[1].projects || []).forEach(function (entry) { stats[entry.project] = entry; });
@@ -301,9 +303,91 @@ async function viewProjects(route, seq) {
       el('div', { class: 'project-lines' }, recent[project.name] ? miniSpectrum(recent[project.name]) : null),
       el('p', { class: 'project-when' }, project.stat.last_updated_at ? timeNode(project.stat.last_updated_at) : '—'),
       moreMenu([{ label: t('Ver sesiones'), run: function () { setProjectAnd(project.name, '#/sessions'); } }, { label: t('Ver grafo'), run: function () { setProjectAnd(project.name, '#/graph'); } },
-        canWrite() ? { label: t('Nueva memoria aquí'), run: function () { setProjectAnd(project.name, '#/observations'); observationForm(null); } } : null, canWrite() ? { label: t('Añadir un alias'), run: function () { aliasForm(project.name); } } : null,
+        canWrite() && !project.archived ? { label: t('Nueva memoria aquí'), run: function () { setProjectAnd(project.name, '#/observations'); observationForm(null); } } : null,
+        canWrite() ? { label: t('Añadir un alias'), run: function () { aliasForm(project.name); } } : null,
+        canWrite() ? { label: t('Gestionar alias'), run: function () { aliasesForm(project); } } : null,
+        canWrite() ? { label: t('Renombrar'), run: function () { renameProjectForm(project); } } : null,
+        canWrite() ? { label: project.archived ? t('Desarchivar proyecto') : t('Archivar proyecto'), run: function () { archiveProjectAction(project, !project.archived).catch(toastError); } } : null,
+        canApprove() ? 'line' : null,
+        canApprove() ? { label: t('Eliminar proyecto'), danger: true, run: function () { deleteProjectFlow(project).catch(toastError); } } : null,
+        canApprove() ? { label: t('Purgar proyecto'), danger: true, run: function () { purgeProjectFlow(project).catch(toastError); } } : null,
         { label: t('Copiar el identificador'), run: function () { copy(project.id); } }], t('Acciones de {name}', { name: project.name })));
   })) : blank(t('Aún no hay proyectos'), t('Se crean solos al guardar la primera memoria.'), canWrite() ? button(t('Escribir la primera'), function () { observationForm(null); }, { kind: 'primary' }) : null)]);
+}
+async function archiveProjectAction(project, archived) {
+  await post('/api/v1/projects/' + encodeURIComponent(project.id) + (archived ? '/archive' : '/unarchive'), {});
+  toast(archived ? t('Proyecto archivado') : t('Proyecto desarchivado'));
+  await afterChange();
+}
+function renameProjectForm(project) {
+  const name = input({ value: project.name, required: true });
+  openDrawer({ title: t('Renombrar proyecto'), submit: t('Guardar nombre'), content: [
+    el('p', { class: 'quiet', text: t('Los alias se conservan; el nombre anterior deja de resolver el proyecto.') }),
+    field(t('Nombre del proyecto'), name)
+  ], onSubmit: async function () {
+    if (!name.value.trim()) throw new Error(t('Falta el nombre del proyecto.'));
+    await api('/api/v1/projects/' + encodeURIComponent(project.id), { method: 'PATCH', body: { name: name.value.trim() } });
+    toast(t('Proyecto renombrado'));
+    await afterChange();
+    return true;
+  } });
+}
+function aliasesForm(project) {
+  const alias = input({ placeholder: 'alias' });
+  const list = el('ul', { class: 'list' });
+  const load = async function () {
+    const data = await api('/api/v1/projects/' + encodeURIComponent(project.id) + '/aliases');
+    clear(list);
+    (data.aliases || []).forEach(function (entry) {
+      const item = el('li', { class: 'row' }, el('span', { class: 'row-title' }, el('strong', { text: entry.alias }), el('span', { class: 'meta', text: entry.kind + (entry.created_at ? ' · ' + fmtDate(entry.created_at) : '') })));
+      if (entry.kind === 'key' && canWrite()) item.appendChild(button(t('Quitar'), function () {
+        api('/api/v1/projects/' + encodeURIComponent(project.id) + '/aliases', { method: 'DELETE', body: { alias: entry.alias } })
+          .then(function () { toast(t('Alias eliminado')); return load(); }).catch(toastError);
+      }, { small: true }));
+      list.appendChild(item);
+    });
+    if (!list.children.length) list.appendChild(el('li', { class: 'quiet', text: t('Sin alias.') }));
+  };
+  load().catch(toastError);
+  openDrawer({ title: t('Alias de {name}', { name: project.name }), submit: t('Añadir'), content: [
+    el('p', { class: 'quiet', text: t('Sirve para que MemoriuM reconozca el proyecto con otro nombre de carpeta o repositorio.') }),
+    field(t('Alias'), alias), list
+  ], onSubmit: async function () {
+    if (!alias.value.trim()) throw new Error(t('Falta el alias.'));
+    await post('/api/v1/projects/aliases', { project: project.name, alias: alias.value.trim() });
+    toast(t('Alias añadido'));
+    alias.value = '';
+    await load();
+    return false;
+  } });
+}
+async function deleteProjectFlow(project) {
+  if (!(await confirmBox({ title: t('¿Eliminar el proyecto {name}?', { name: project.name }), message: t('Solo se puede eliminar un proyecto vacío. Si tiene memorias, skills, contextos, reglas o sesiones activas, te lo diremos y podrás archivarlo o exportarlo.'), confirm: t('Eliminar'), danger: true, typed: project.name }))) return;
+  try {
+    await api('/api/v1/projects/' + encodeURIComponent(project.id) + buildQuery({ confirm: project.name }), { method: 'DELETE' });
+    toast(t('Proyecto eliminado'));
+    await afterChange();
+  } catch (err) {
+    if (err && err.code === 'project_not_empty') {
+      const c = (err.details && err.details.counts) || {};
+      const summary = t('{observations} memorias, {skills} skills, {contexts} contextos, {rules} reglas y {sessions} sesiones activas.', { observations: c.observations || 0, skills: c.skills || 0, contexts: c.project_contexts || 0, rules: c.decision_rules || 0, sessions: c.active_sessions || 0 });
+      if (canWrite() && !project.archived && await confirmBox({ title: t('El proyecto no está vacío'), message: summary + ' ' + t('Puedes archivarlo (reversible) o exportarlo antes de purgarlo. ¿Quieres archivarlo ahora?'), confirm: t('Archivar'), cancel: t('Cancelar') })) {
+        await archiveProjectAction(project, true);
+      } else {
+        toast(summary + ' ' + t('Exporta el proyecto desde Sistema → Datos o purga con la opción dedicada.'), 'warn');
+      }
+      return;
+    }
+    toastError(err);
+  }
+}
+async function purgeProjectFlow(project) {
+  if (!(await confirmBox({ title: t('¿Purgar el proyecto {name} para siempre?', { name: project.name }), message: t('Se borrarán sus memorias, skills, contextos, reglas y prompts, y se registrará en auditoría. No se puede deshacer.'), confirm: t('Purgar para siempre'), danger: true, typed: project.name }))) return;
+  try {
+    await api('/api/v1/projects/' + encodeURIComponent(project.id) + buildQuery({ confirm: project.name, force: 'true' }), { method: 'DELETE' });
+    toast(t('Proyecto purgado'));
+    await afterChange();
+  } catch (err) { toastError(err); }
 }
 function setProjectAnd(name, hash) {
   state.project = name;

@@ -17,7 +17,7 @@
       ]
     },
     "agent": {
-      "tool_count": 44,
+      "tool_count": 48,
       "tools": [
         "memory_assist",
         "memory_search",
@@ -27,12 +27,16 @@
         "memory_session_finalize",
         "memory_timeline",
         "memory_update",
+        "memory_pin",
+        "memory_unpin",
         "memory_review",
         "memory_session_start",
         "memory_session_end",
         "memory_session_summary",
         "memory_current_project",
         "memory_list_projects",
+        "memory_project_archive",
+        "memory_project_rename",
         "memory_stats",
         "memory_doctor",
         "memory_save_prompt",
@@ -66,7 +70,7 @@
       ]
     },
     "admin": {
-      "tool_count": 69,
+      "tool_count": 74,
       "tools": [
         "memory_assist",
         "memory_search",
@@ -75,6 +79,8 @@
         "memory_context",
         "memory_save",
         "memory_update",
+        "memory_pin",
+        "memory_unpin",
         "memory_review",
         "memory_delete",
         "memory_session_start",
@@ -83,6 +89,9 @@
         "memory_session_finalize",
         "memory_current_project",
         "memory_list_projects",
+        "memory_project_archive",
+        "memory_project_rename",
+        "memory_project_delete",
         "memory_stats",
         "memory_doctor",
         "memory_save_prompt",
@@ -179,7 +188,8 @@
       "export_failed",
       "unsupported_version",
       "ambiguous_id",
-      "database_error"
+      "database_error",
+      "project_not_empty"
     ]
   },
   "tools": {
@@ -322,6 +332,9 @@
               "all"
             ]
           },
+          "pinned": {
+            "type": "boolean"
+          },
           "limit": {
             "type": "integer",
             "minimum": 1,
@@ -435,6 +448,9 @@
                 "archived"
               ]
             }
+          },
+          "pinned": {
+            "type": "boolean"
           },
           "since": {
             "type": "string",
@@ -706,6 +722,48 @@
             "minLength": 1,
             "maxLength": 200,
             "pattern": "^[A-Za-z0-9._:-]+$"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "memory_pin": {
+      "description": "Pin an observation by full obs_<ULID>. Idempotent: pinning an already-pinned observation is a no-op; otherwise increments revision, sets pinned_at/pinned_by and records a pin ledger event.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^obs_[0-9A-HJKMNP-TV-Z]{26}$"
+          },
+          "cwd": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "memory_unpin": {
+      "description": "Unpin an observation by full obs_<ULID>. Idempotent: unpinning an unpinned observation is a no-op; otherwise increments revision, clears pinned_at/pinned_by and records a pin ledger event.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^obs_[0-9A-HJKMNP-TV-Z]{26}$"
+          },
+          "cwd": {
+            "type": "string",
+            "minLength": 1
           }
         },
         "required": [
@@ -1061,11 +1119,89 @@
       }
     },
     "memory_list_projects": {
-      "description": "List known projects in the workspace with their live observation counts.",
+      "description": "List known projects in the workspace with their live observation counts. Archived projects are hidden unless include_archived=true.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
-        "properties": {},
+        "properties": {
+          "include_archived": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "memory_project_archive": {
+      "description": "Archive (default archived=true) or unarchive (archived=false) a project by canonical name, alias or prj_<ULID>. Reversible via archived_at; never deletes data.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "archived": {
+            "default": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "project"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "memory_project_rename": {
+      "description": "Rename a project (canonical name normalized and validated). Rejects conflicts with an existing canonical name or another project alias; preserves aliases.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "project",
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "memory_project_delete": {
+      "description": "Admin: delete a project. Empty projects require confirm equal to the canonical name. Non-empty projects require confirm equal to the canonical name AND force=true for an explicit purge (transactional, audited, with tombstones); active sessions block purging.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "confirm": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "force": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "project",
+          "confirm"
+        ],
         "additionalProperties": false
       }
     },
