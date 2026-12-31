@@ -303,7 +303,7 @@ async function viewProjects(route, seq) {
       el('div', { class: 'project-lines' }, recent[project.name] ? miniSpectrum(recent[project.name]) : null),
       el('p', { class: 'project-when' }, project.stat.last_updated_at ? timeNode(project.stat.last_updated_at) : '—'),
       moreMenu([{ label: t('Ver sesiones'), run: function () { setProjectAnd(project.name, '#/sessions'); } }, { label: t('Ver grafo'), run: function () { setProjectAnd(project.name, '#/graph'); } },
-        canWrite() && !project.archived ? { label: t('Nueva memoria aquí'), run: function () { setProjectAnd(project.name, '#/observations'); observationForm(null); } } : null,
+        canWrite() ? { label: t('Nueva memoria aquí'), run: function () { setProjectAnd(project.name, '#/observations'); observationForm(null); } } : null,
         canWrite() ? { label: t('Añadir un alias'), run: function () { aliasForm(project.name); } } : null,
         canWrite() ? { label: t('Gestionar alias'), run: function () { aliasesForm(project); } } : null,
         canWrite() ? { label: t('Renombrar'), run: function () { renameProjectForm(project); } } : null,

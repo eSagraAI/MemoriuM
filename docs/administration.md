@@ -126,7 +126,7 @@ memorium embeddings status              # proveedor local opt-in (off por defect
 
 Los proyectos se normalizan (NFC, minúsculas, espacios) y son únicos por workspace. Su ciclo de vida está protegido en núcleo, API, CLI, dashboard y MCP (ADR interno: `docs/decisions/2026-12-31-ciclo-vida-proyectos.md`):
 
-- **Archivar/desarchivar (vía reversible por defecto):** usa `archived_at`. Los proyectos archivados se ocultan de `listProjects`/`GET /api/v1/projects`/`memorium project list`/`memory_list_projects` salvo `include_archived=true` (`--include-archived` en CLI, `?include_archived=true` en REST, `{include_archived:true}` en MCP); el dashboard pide `include_archived=true` para gestionarlos y muestra la insignia. Siguen resolviéndose para lectura y pueden desarchivarse.
+- **Archivar/desarchivar (vía reversible por defecto):** usa `archived_at`. Los proyectos archivados se ocultan de `listProjects`/`GET /api/v1/projects`/`memorium project list`/`memory_list_projects` salvo `include_archived=true` (`--include-archived` en CLI, `?include_archived=true` en REST, `{include_archived:true}` en MCP); el dashboard pide `include_archived=true` para gestionarlos y muestra la insignia. Archivar es solo una marca organizativa reversible: los proyectos archivados siguen resolviéndose y admiten lectura/escritura (no bloquean guardar observaciones, contextos ni reglas) y pueden desarchivarse en cualquier momento.
   ```bash
   memorium project archive <nombre|id>
   memorium project unarchive <nombre|id>

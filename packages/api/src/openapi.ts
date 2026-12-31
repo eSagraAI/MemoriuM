@@ -25,6 +25,13 @@ export type OpenApiTag =
 
 type AuthMode = 'public' | 'bearer' | 'session' | 'bearer_or_session' | 'cookie';
 
+interface OpenApiQueryParameter {
+  name: string;
+  type: 'string' | 'boolean' | 'integer';
+  required?: boolean;
+  description?: string;
+}
+
 interface OperationDescriptor {
   method: 'GET' | 'POST' | 'PATCH' | 'DELETE' | 'PUT';
   path: string;
@@ -32,7 +39,22 @@ interface OperationDescriptor {
   summary: string;
   auth: AuthMode;
   mutating: boolean;
+  query?: readonly OpenApiQueryParameter[];
 }
+
+const OBSERVATION_QUERY: readonly OpenApiQueryParameter[] = [
+  { name: 'project', type: 'string' },
+  { name: 'all_projects', type: 'boolean' },
+  { name: 'scopes', type: 'string', description: 'Comma-separated scopes.' },
+  { name: 'type', type: 'string' },
+  { name: 'statuses', type: 'string', description: 'Comma-separated statuses.' },
+  { name: 'tag', type: 'string' },
+  { name: 'freshness', type: 'string' },
+  { name: 'pinned', type: 'boolean', description: 'Filter by native pinned state (true/false).' },
+  { name: 'sort', type: 'string' },
+  { name: 'limit', type: 'integer' },
+  { name: 'offset', type: 'integer' },
+];
 
 /**
  * Declarative list of every REST `/api/v1` route (plus `/health`). The compatibility test
@@ -45,7 +67,7 @@ export const OPENAPI_OPERATIONS: readonly OperationDescriptor[] = [
   { method: 'POST', path: '/api/v1/auth/logout', tag: 'auth', summary: 'Revoke the current UI session.', auth: 'cookie', mutating: true },
   { method: 'GET', path: '/api/v1/me', tag: 'auth', summary: 'Return the authenticated workspace/actor/role/scopes.', auth: 'bearer_or_session', mutating: false },
   { method: 'GET', path: '/api/v1/dashboard/overview', tag: 'dashboard', summary: 'Aggregate dashboard metrics, activity, queues and backup health (no content).', auth: 'bearer_or_session', mutating: false },
-  { method: 'GET', path: '/api/v1/dashboard/observations', tag: 'dashboard', summary: 'Browse observations with filters, freshness and sort (role/scope aware).', auth: 'bearer_or_session', mutating: false },
+  { method: 'GET', path: '/api/v1/dashboard/observations', tag: 'dashboard', summary: 'Browse observations with filters, freshness and sort (role/scope aware).', auth: 'bearer_or_session', mutating: false, query: OBSERVATION_QUERY },
   { method: 'GET', path: '/api/v1/dashboard/sessions', tag: 'dashboard', summary: 'List sessions for the dashboard timeline.', auth: 'bearer_or_session', mutating: false },
   { method: 'GET', path: '/api/v1/dashboard/sessions/:id', tag: 'dashboard', summary: 'Session detail: summary, observations, handoffs and ledger events.', auth: 'bearer_or_session', mutating: false },
   { method: 'GET', path: '/api/v1/dashboard/prompts', tag: 'dashboard', summary: 'List stored prompts when workspace prompt policy allows it (owner/approver).', auth: 'bearer_or_session', mutating: false },
@@ -54,7 +76,7 @@ export const OPENAPI_OPERATIONS: readonly OperationDescriptor[] = [
   { method: 'GET', path: '/api/v1/health', tag: 'health', summary: 'Authenticated health probe with backup/sync checks.', auth: 'bearer_or_session', mutating: false },
   { method: 'GET', path: '/api/v1/mcp-profile', tag: 'mcp-info', summary: 'Describe the MCP profile derived from the token/session.', auth: 'bearer_or_session', mutating: false },
   { method: 'POST', path: '/api/v1/observations', tag: 'memory', summary: 'Save an observation.', auth: 'bearer_or_session', mutating: true },
-  { method: 'GET', path: '/api/v1/observations', tag: 'memory', summary: 'List observations with filters (including pinned), freshness and sort.', auth: 'bearer_or_session', mutating: false },
+  { method: 'GET', path: '/api/v1/observations', tag: 'memory', summary: 'List observations with filters (including pinned), freshness and sort.', auth: 'bearer_or_session', mutating: false, query: OBSERVATION_QUERY },
   { method: 'GET', path: '/api/v1/observations/:id', tag: 'memory', summary: 'Get an observation by id (optional history).', auth: 'bearer_or_session', mutating: false },
   { method: 'PATCH', path: '/api/v1/observations/:id', tag: 'memory', summary: 'Update an observation with optimistic lock.', auth: 'bearer_or_session', mutating: true },
   { method: 'DELETE', path: '/api/v1/observations/:id', tag: 'memory', summary: 'Soft or hard delete an observation.', auth: 'bearer_or_session', mutating: true },
@@ -62,15 +84,32 @@ export const OPENAPI_OPERATIONS: readonly OperationDescriptor[] = [
   { method: 'POST', path: '/api/v1/search', tag: 'search', summary: 'Lexical or hybrid search with no-match honesty.', auth: 'bearer_or_session', mutating: false },
   { method: 'POST', path: '/api/v1/assist', tag: 'search', summary: 'Budgeted assistance context (skills, handoffs, observations).', auth: 'bearer_or_session', mutating: false },
   { method: 'POST', path: '/api/v1/context', tag: 'memory', summary: 'Budgeted memory context.', auth: 'bearer_or_session', mutating: false },
-  { method: 'GET', path: '/api/v1/timeline', tag: 'memory', summary: 'Timeline of observations for a project.', auth: 'bearer_or_session', mutating: false },
-  { method: 'GET', path: '/api/v1/projects', tag: 'memory', summary: 'List projects (include_archived=true shows archived projects).', auth: 'bearer_or_session', mutating: false },
+  { method: 'GET', path: '/api/v1/timeline', tag: 'memory', summary: 'Timeline of observations for a project.', auth: 'bearer_or_session', mutating: false, query: [
+    { name: 'project', type: 'string' },
+    { name: 'all_projects', type: 'boolean' },
+    { name: 'scopes', type: 'string' },
+    { name: 'type', type: 'string' },
+    { name: 'statuses', type: 'string' },
+    { name: 'pinned', type: 'boolean', description: 'Filter by native pinned state (true/false).' },
+    { name: 'since', type: 'string' },
+    { name: 'until', type: 'string' },
+    { name: 'limit', type: 'integer' },
+    { name: 'offset', type: 'integer' },
+  ] },
+  { method: 'GET', path: '/api/v1/projects', tag: 'memory', summary: 'List projects (include_archived=true shows archived projects).', auth: 'bearer_or_session', mutating: false, query: [
+    { name: 'include_archived', type: 'boolean', description: 'Include archived projects (hidden by default).' },
+  ] },
   { method: 'GET', path: '/api/v1/projects/:id/aliases', tag: 'memory', summary: 'List aliases of a project (canonical name, alias or prj_ id).', auth: 'bearer_or_session', mutating: false },
   { method: 'POST', path: '/api/v1/projects/aliases', tag: 'memory', summary: 'Register a project alias.', auth: 'bearer_or_session', mutating: true },
   { method: 'DELETE', path: '/api/v1/projects/:id/aliases', tag: 'memory', summary: 'Remove a key alias from a project.', auth: 'bearer_or_session', mutating: true },
   { method: 'POST', path: '/api/v1/projects/:id/archive', tag: 'memory', summary: 'Archive a project (reversible via archived_at).', auth: 'bearer_or_session', mutating: true },
   { method: 'POST', path: '/api/v1/projects/:id/unarchive', tag: 'memory', summary: 'Unarchive a project.', auth: 'bearer_or_session', mutating: true },
   { method: 'PATCH', path: '/api/v1/projects/:id', tag: 'memory', summary: 'Rename a project canonical name (conflict-safe).', auth: 'bearer_or_session', mutating: true },
-  { method: 'DELETE', path: '/api/v1/projects/:id', tag: 'memory', summary: 'Delete an empty project or purge a non-empty project with confirm=<canonical_name>&force=true (owner/approver).', auth: 'bearer_or_session', mutating: true },
+  { method: 'DELETE', path: '/api/v1/projects/:id', tag: 'memory', summary: 'Delete an empty project or purge a non-empty project with confirm=<canonical_name>&force=true (owner/approver).', auth: 'bearer_or_session', mutating: true, query: [
+    { name: 'confirm', type: 'string', required: true, description: 'Exact project canonical name.' },
+    { name: 'force', type: 'boolean', description: 'Explicit purge for non-empty projects.' },
+    { name: 'purge', type: 'boolean', description: 'Alias of force.' },
+  ] },
   { method: 'POST', path: '/api/v1/sessions/start', tag: 'sessions', summary: 'Start or resume a session.', auth: 'bearer_or_session', mutating: true },
   { method: 'POST', path: '/api/v1/sessions/end', tag: 'sessions', summary: 'End a session.', auth: 'bearer_or_session', mutating: true },
   { method: 'POST', path: '/api/v1/sessions/summary', tag: 'sessions', summary: 'Persist a structured session summary.', auth: 'bearer_or_session', mutating: true },
@@ -185,6 +224,16 @@ export function buildOpenApiSpec(): Record<string, unknown> {
     const item = (paths[path] ??= {});
     const isHealth = op.path === '/health';
     const mutatingCode = op.path.endsWith('/bootstrap') || op.path.endsWith('/login') ? '200' : '200';
+    const parameters = [
+      ...pathParameters(op.path),
+      ...(op.query ?? []).map((param) => ({
+        name: param.name,
+        in: 'query',
+        required: param.required ?? false,
+        ...(param.description ? { description: param.description } : {}),
+        schema: { type: param.type },
+      })),
+    ];
     const operation: Record<string, unknown> = {
       operationId: `${op.method.toLowerCase()}_${op.path
         .replace(/^\/api\/v1\//, '')
@@ -195,7 +244,7 @@ export function buildOpenApiSpec(): Record<string, unknown> {
       tags: [op.tag],
       summary: op.summary,
       ...(securityFor(op.auth) ? { security: securityFor(op.auth) } : {}),
-      ...(pathParameters(op.path).length > 0 ? { parameters: pathParameters(op.path) } : {}),
+      ...(parameters.length > 0 ? { parameters } : {}),
     };
     const hasBody = op.method === 'POST' || op.method === 'PATCH' || op.method === 'PUT';
     if (hasBody) {
