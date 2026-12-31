@@ -807,7 +807,7 @@ describe('Fase 4 — identidad, tokens, RBAC, gobernanza y privacidad (núcleo)'
     expect(fs.existsSync(`${backup.file}.manifest.json`)).toBe(true);
     expect(backup.manifest.algorithm).toBe('aes-256-gcm');
     expect(backup.manifest.kdf).toBe('scrypt');
-    expect(backup.manifest.sqlite_schema_version).toBe(7);
+    expect(backup.manifest.sqlite_schema_version).toBe(8);
     expect(fs.readFileSync(backup.file).subarray(0, 6).toString('ascii')).not.toContain('SQLite');
     const rawBytes = fs.readFileSync(backup.file);
     expect(rawBytes.includes(Buffer.from('Dato persistente'))).toBe(false);
@@ -855,7 +855,7 @@ describe('Fase 4 — identidad, tokens, RBAC, gobernanza y privacidad (núcleo)'
     // Restore válido: datos intactos, migraciones al día, base previa conservada.
     const restored = restoreBackup({ dataDir, backupPath: backup.file, passphrase });
     expect(restored.restored).toBe(true);
-    expect(restored.schema_version).toBe(7);
+    expect(restored.schema_version).toBe(8);
     expect(restored.previous_database_saved).toBe(true);
     const reopenedDb = new SqliteDatabase(t.dbPath);
     const reopenedRepo = new SqliteRepository(reopenedDb);

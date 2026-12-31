@@ -210,12 +210,12 @@ In quick save mode, if --title is omitted it is derived from the content (readab
 Content is redacted (<private>, high-confidence secrets) before UTF-8 truncation.
 Global options: --lang <en|es>, --data-dir <path>, --json, -h/--help.`,
   search: `Usage: memorium search <query> [--project <name> | --all-projects] [--scope <scope|all>]
-       [--type <type>] [--status <status|all>] [--mode default|any|all] [--limit N]
-       [--data-dir path] [--json]`,
+       [--type <type>] [--status <status|all>] [--mode default|any|all] [--pinned | --unpinned]
+       [--limit N] [--data-dir path] [--json]`,
   get: `Usage: memorium get <obs_id|prefix> [--history [--limit N] [--cursor C]] [--include-deleted]
        [--data-dir path] [--json]`,
   timeline: `Usage: memorium timeline [--project <name> | --all-projects] [--scope <scope|all>] [--type <type>]
-       [--status <status|all>] [--since <ISO>] [--until <ISO>] [--limit N] [--offset N]
+       [--status <status|all>] [--pinned | --unpinned] [--since <ISO>] [--until <ISO>] [--limit N] [--offset N]
        [--data-dir path] [--json]`,
   context: `Usage: memorium context [--project <name> | --all-projects] [--scope <scope|all>] [--type <type>]
        [--budget-bytes N] [--compact] [--older-history] [--limit N] [--data-dir path] [--json]`,
@@ -238,8 +238,18 @@ By default excludes private scope, prompts, drafts and archived items. The JSON 
   import: `Usage: memorium import <file.json> [--data-dir path] [--json]
 
 Validates version, checksum, schema and references; writes in a single transaction.`,
-  project: `Usage: memorium project [list] [--json]
-       memorium project alias <alias> --project <name> [--json]`,
+  project: `Usage: memorium project <subcommand> [options] [--json]
+  list [--include-archived]
+  alias <alias> --project <name>
+  aliases <name|id>
+  alias-remove <alias> --project <name>
+  rename <name|id> --name <new-name>
+  archive <name|id>
+  unarchive <name|id>
+  delete <name|id> --confirm <canonical-name> [--force|--purge]
+Delete only removes empty projects (0 observations, skills, contexts, rules and active sessions).
+Non-empty projects return project_not_empty; use archive or export, or purge permanently with
+--confirm <canonical-name> --force (transactional, audited, with sync tombstones).`,
   mcp: `Usage: memorium mcp [--profile core|agent|admin] [--data-dir path]
 
 MCP stdio server (JSON-RPC over stdin/stdout). The profile is selected with --profile
@@ -481,12 +491,12 @@ En guardado rápido, si no se pasa --title se deriva del contenido (recorte legi
 El contenido se redacta (<private>, secretos de alta confianza) antes de truncar en UTF-8.
 Opciones globales: --lang <en|es>, --data-dir <ruta>, --json, -h/--help.`,
   search: `Uso: memorium search <consulta> [--project <nombre> | --all-projects] [--scope <ámbito|all>]
-       [--type <tipo>] [--status <estado|all>] [--mode default|any|all] [--limit N]
-       [--data-dir ruta] [--json]`,
+       [--type <tipo>] [--status <estado|all>] [--mode default|any|all] [--pinned | --unpinned]
+       [--limit N] [--data-dir ruta] [--json]`,
   get: `Uso: memorium get <obs_id|prefijo> [--history [--limit N] [--cursor C]] [--include-deleted]
        [--data-dir ruta] [--json]`,
   timeline: `Uso: memorium timeline [--project <nombre> | --all-projects] [--scope <ámbito|all>] [--type <tipo>]
-       [--status <estado|all>] [--since <ISO>] [--until <ISO>] [--limit N] [--offset N]
+       [--status <estado|all>] [--pinned | --unpinned] [--since <ISO>] [--until <ISO>] [--limit N] [--offset N]
        [--data-dir ruta] [--json]`,
   context: `Uso: memorium context [--project <nombre> | --all-projects] [--scope <ámbito|all>] [--type <tipo>]
        [--budget-bytes N] [--compact] [--older-history] [--limit N] [--data-dir ruta] [--json]`,
@@ -509,8 +519,18 @@ Por defecto excluye ámbito private, prompts, borradores y archivados. El JSON l
   import: `Uso: memorium import <archivo.json> [--data-dir ruta] [--json]
 
 Valida versión, checksum, esquema y referencias; escribe en una única transacción.`,
-  project: `Uso: memorium project [list] [--json]
-       memorium project alias <alias> --project <nombre> [--json]`,
+  project: `Uso: memorium project <subcomando> [opciones] [--json]
+  list [--include-archived]
+  alias <alias> --project <nombre>
+  aliases <nombre|id>
+  alias-remove <alias> --project <nombre>
+  rename <nombre|id> --name <nuevo-nombre>
+  archive <nombre|id>
+  unarchive <nombre|id>
+  delete <nombre|id> --confirm <nombre-canónico> [--force|--purge]
+delete solo elimina proyectos vacíos (0 observaciones, skills, contextos, reglas y sesiones activas).
+Si no está vacío devuelve project_not_empty; archiva o exporta, o purga con --confirm <nombre-canónico>
+--force (transaccional, auditado y con tombstones de sync).`,
   mcp: `Uso: memorium mcp [--profile core|agent|admin] [--data-dir ruta]
 
 Servidor MCP stdio (JSON-RPC por stdin/stdout). El perfil se elige con --profile
@@ -748,12 +768,12 @@ Commands:
   context    Builds context bounded by byte budget
   update     Updates an observation (snapshots the previous version)
   delete     Soft delete by default; --hard deletes permanently
-  pin        Pins an observation locally
-  unpin      Unpins an observation locally
+  pin        Pins an observation natively (synced; sets pinned_at/pinned_by)
+  unpin      Unpins an observation natively (synced; clears pinned_at/pinned_by)
   review     Lists reviews/drafts; --confirm/--approve/--archive act
   export     Exports versioned JSON (excludes private and prompts by default)
   import     Imports a versioned JSON export transactionally
-  project    Lists projects or adds aliases (project alias <alias> --project <name>)
+  project    Projects: list|alias|aliases|alias-remove|rename|archive|unarchive|delete
   mcp        Serves MCP stdio (core|agent|admin profiles)
   hook       Native hook runner: memorium hook <host> <event> (JSON on stdin/stdout)
   setup      Idempotent MCP configuration (claude-code, generic, codex, opencode, ...)
@@ -823,12 +843,12 @@ Comandos:
   context    Construye contexto acotado por presupuesto de bytes
   update     Actualiza una observación (snapshot de versión previa)
   delete     Soft delete por defecto; --hard borra definitivamente
-  pin        Fija localmente una observación
-  unpin      Desfija localmente una observación
+  pin        Fija una observación de forma nativa (sincronizada; asigna pinned_at/pinned_by)
+  unpin      Desfija una observación de forma nativa (sincronizada; limpia pinned_at/pinned_by)
   review     Lista revisiones/borradores; --confirm/--approve/--archive actúan
   export     Exporta JSON versionado (excluye private y prompts por defecto)
   import     Importa un export JSON versionado de forma transaccional
-  project    Lista proyectos o añade alias (project alias <alias> --project <nombre>)
+  project    Proyectos: list|alias|aliases|alias-remove|rename|archive|unarchive|delete
   mcp        Sirve MCP stdio (perfiles core|agent|admin)
   hook       Runner de hooks nativo: memorium hook <host> <evento> (JSON por stdin/stdout)
   setup      Configuración MCP idempotente (claude-code, generic, codex, opencode, ...)

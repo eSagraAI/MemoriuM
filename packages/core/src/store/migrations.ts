@@ -7,6 +7,7 @@ import { MIGRATION_004_SQL } from './migration-004.js';
 import { MIGRATION_005_SQL } from './migration-005.js';
 import { MIGRATION_006_SQL } from './migration-006.js';
 import { MIGRATION_007_SQL } from './migration-007.js';
+import { MIGRATION_008_SQL } from './migration-008.js';
 import type { SqliteDatabase } from './sqlite.js';
 
 export interface Migration {
@@ -51,9 +52,14 @@ export const MIGRATIONS: readonly Migration[] = [
     name: 'automation_work_queue',
     sql: MIGRATION_007_SQL,
   },
+  {
+    version: 8,
+    name: 'native_pin_and_project_lifecycle',
+    sql: MIGRATION_008_SQL,
+  },
 ];
 
-export const LATEST_SCHEMA_VERSION = 7;
+export const LATEST_SCHEMA_VERSION = 8;
 
 export function migrationChecksum(sql: string): string {
   return createHash('sha256').update(sql, 'utf8').digest('hex');

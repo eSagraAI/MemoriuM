@@ -235,6 +235,8 @@ const SECURITY_HEADERS: Record<string, string> = {
 const MUTATING_TOOLS = new Set([
   'memory_save',
   'memory_update',
+  'memory_pin',
+  'memory_unpin',
   'memory_delete',
   'memory_review',
   'memory_session_start',
@@ -272,6 +274,9 @@ const MUTATING_TOOLS = new Set([
   'work_release',
   'work_resolve',
   'work_automation_run',
+  'memory_project_archive',
+  'memory_project_rename',
+  'memory_project_delete',
 ]);
 
 function resolveServerConfig(options: BuildServerOptions): ServerConfig {
@@ -479,6 +484,7 @@ function statusForError(error: MemoriumError): number {
     case 'revision_conflict':
     case 'lease_conflict':
     case 'project_ambiguous':
+    case 'project_not_empty':
     case 'session_already_ended':
     case 'sync_conflict':
     case 'gate_failed':
@@ -541,6 +547,7 @@ const MCP_APPROVER_ONLY_TOOLS = new Set([
   'obsidian_export',
   'obsidian_index',
   'memory_consolidate',
+  'memory_project_delete',
 ]);
 
 const MCP_OWNER_OR_METRICS_TOOLS = new Set(['team_metrics']);
@@ -1199,6 +1206,7 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
         ...(statuses && statuses.length > 0 ? { statuses: statuses as never } : {}),
         ...(query.tag ? { tag: query.tag } : {}),
         ...(query.freshness ? { freshness: query.freshness as never } : {}),
+        ...(query.pinned === 'true' ? { pinned: true } : query.pinned === 'false' ? { pinned: false } : {}),
         ...(query.sort ? { sort: query.sort as never } : {}),
         ...(query.limit !== undefined ? { limit: Number(query.limit) } : {}),
         ...(query.offset !== undefined ? { offset: Number(query.offset) } : {}),
@@ -1344,6 +1352,32 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
     return { ok: true, data: await saveFromBody(service, request.body) };
   });
 
+  app.get('/api/v1/observations', async (request) => {
+    const auth = resolveAuth(request, false);
+    const query = request.query as Record<string, string | undefined>;
+    if (query.project) assertProjectScope(auth, query.project, false);
+    const allProjects =
+      query.all_projects === 'true' ? true : query.all_projects === 'false' ? false : query.project === undefined;
+    const scopes = splitQueryList(query.scopes);
+    const statuses = splitQueryList(query.statuses);
+    return {
+      ok: true,
+      data: makeServiceForAuth(auth).browseObservations({
+        ...(query.project ? { project: query.project } : {}),
+        allProjects,
+        ...(scopes && scopes.length > 0 ? { scopes: scopes as never } : {}),
+        ...(query.type ? { type: query.type as never } : {}),
+        ...(statuses && statuses.length > 0 ? { statuses: statuses as never } : {}),
+        ...(query.tag ? { tag: query.tag } : {}),
+        ...(query.freshness ? { freshness: query.freshness as never } : {}),
+        ...(query.pinned === 'true' ? { pinned: true } : query.pinned === 'false' ? { pinned: false } : {}),
+        ...(query.sort ? { sort: query.sort as never } : {}),
+        ...(query.limit !== undefined ? { limit: Number(query.limit) } : {}),
+        ...(query.offset !== undefined ? { offset: Number(query.offset) } : {}),
+      }),
+    };
+  });
+
   app.get('/api/v1/observations/:id', async (request) => {
     const auth = resolveAuth(request, false);
     const params = request.params as { id: string };
@@ -1439,6 +1473,7 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
         ...(strArray(body.scopes) !== undefined ? { scopes: strArray(body.scopes) as never } : {}),
         ...(str(body.type) !== undefined ? { type: str(body.type) as never } : {}),
         ...(strArray(body.statuses) !== undefined ? { statuses: strArray(body.statuses) as never } : {}),
+        ...(bool(body.pinned) !== undefined ? { pinned: bool(body.pinned) } : {}),
         ...(num(body.limit) !== undefined ? { limit: num(body.limit) } : {}),
       }),
     };
@@ -1502,6 +1537,7 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
         ...(query.scopes ? { scopes: query.scopes.split(',') as never } : {}),
         ...(query.type ? { type: query.type as never } : {}),
         ...(query.statuses ? { statuses: query.statuses.split(',') as never } : {}),
+        ...(query.pinned === 'true' ? { pinned: true } : query.pinned === 'false' ? { pinned: false } : {}),
         ...(query.since ? { since: query.since } : {}),
         ...(query.until ? { until: query.until } : {}),
         ...(query.limit ? { limit: Number(query.limit) } : {}),
@@ -1512,7 +1548,19 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
 
   app.get('/api/v1/projects', async (request) => {
     const auth = resolveAuth(request, false);
-    return { ok: true, data: makeServiceForAuth(auth).listProjects() };
+    const query = request.query as Record<string, string | undefined>;
+    return {
+      ok: true,
+      data: makeServiceForAuth(auth).listProjects({
+        includeArchived: query.include_archived === 'true' || query.include_archived === '1',
+      }),
+    };
+  });
+
+  app.get('/api/v1/projects/:id/aliases', async (request) => {
+    const auth = resolveAuth(request, false);
+    const params = request.params as { id: string };
+    return { ok: true, data: makeServiceForAuth(auth).listProjectAliases(params.id) };
   });
 
   app.post('/api/v1/projects/aliases', async (request) => {
@@ -1524,6 +1572,68 @@ export function buildMemoriumServer(options: BuildServerOptions): MemoriumHttpSe
       data: makeServiceForAuth(auth).addProjectAlias({
         project: str(body.project) ?? '',
         alias: str(body.alias) ?? '',
+      }),
+    };
+  });
+
+  app.delete('/api/v1/projects/:id/aliases', async (request) => {
+    const auth = resolveAuth(request, true);
+    assertHttpRole(['owner', 'approver', 'member'], auth, 'remove project aliases');
+    const params = request.params as { id: string };
+    const body = withoutWorkspaceId(request.body);
+    return {
+      ok: true,
+      data: makeServiceForAuth(auth).removeProjectAlias(params.id, {
+        alias: str(body.alias) ?? '',
+      }),
+    };
+  });
+
+  app.post('/api/v1/projects/:id/archive', async (request) => {
+    const auth = resolveAuth(request, true);
+    assertHttpRole(['owner', 'approver', 'member'], auth, 'archive projects');
+    const params = request.params as { id: string };
+    return {
+      ok: true,
+      data: makeServiceForAuth(auth).archiveProject(params.id, { archived: true }),
+    };
+  });
+
+  app.post('/api/v1/projects/:id/unarchive', async (request) => {
+    const auth = resolveAuth(request, true);
+    assertHttpRole(['owner', 'approver', 'member'], auth, 'unarchive projects');
+    const params = request.params as { id: string };
+    return {
+      ok: true,
+      data: makeServiceForAuth(auth).archiveProject(params.id, { archived: false }),
+    };
+  });
+
+  app.patch('/api/v1/projects/:id', async (request) => {
+    const auth = resolveAuth(request, true);
+    assertHttpRole(['owner', 'approver', 'member'], auth, 'rename projects');
+    const params = request.params as { id: string };
+    const body = withoutWorkspaceId(request.body);
+    return {
+      ok: true,
+      data: makeServiceForAuth(auth).renameProject(params.id, {
+        name: str(body.name) ?? '',
+      }),
+    };
+  });
+
+  app.delete('/api/v1/projects/:id', async (request) => {
+    const auth = resolveAuth(request, true);
+    assertHttpRole(['owner', 'approver'], auth, 'delete projects');
+    const params = request.params as { id: string };
+    const query = request.query as Record<string, string | undefined>;
+    const force =
+      query.force === 'true' || query.force === '1' || query.purge === 'true' || query.purge === '1';
+    return {
+      ok: true,
+      data: makeServiceForAuth(auth).deleteProject(params.id, {
+        confirm: query.confirm ?? '',
+        force,
       }),
     };
   });

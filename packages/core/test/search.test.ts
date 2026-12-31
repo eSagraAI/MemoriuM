@@ -330,4 +330,40 @@ describe('search: filters and isolation', () => {
       t.close();
     }
   });
+
+  it('filters search and timeline by pinned state', () => {
+    const t = createTempDb();
+    try {
+      const pinned = t.service.save(
+        obs({ title: 'Fijada', content: 'Contenido fijadofiltro uno.' }),
+      );
+      const plain = t.service.save(
+        obs({ title: 'Normal', content: 'Contenido fijadofiltro dos.' }),
+      );
+      t.service.pinObservation(pinned.observation.id, { pinned: true });
+      const onlyPinned = t.service.search({
+        project: 'demo',
+        query: 'fijadofiltro',
+        pinned: true,
+      });
+      expect(onlyPinned.results.map((item) => item.id)).toEqual([pinned.observation.id]);
+      const onlyPlain = t.service.search({
+        project: 'demo',
+        query: 'fijadofiltro',
+        pinned: false,
+      });
+      expect(onlyPlain.results.map((item) => item.id)).toEqual([plain.observation.id]);
+      const timelinePinned = t.service.timeline({ project: 'demo', pinned: true });
+      expect(timelinePinned.observations.map((item) => item.id)).toEqual([pinned.observation.id]);
+      expect(timelinePinned.pinned).toBe(true);
+      const timelinePlain = t.service.timeline({ project: 'demo', pinned: false });
+      expect(timelinePlain.observations.map((item) => item.id)).toEqual([plain.observation.id]);
+      const browsed = t.service.browseObservations({ project: 'demo', pinned: true });
+      expect(browsed.observations.map((item) => item.id)).toEqual([pinned.observation.id]);
+      expect(browsed.pinned).toBe(true);
+      expect(browsed.observations[0]?.pinned_at).not.toBeNull();
+    } finally {
+      t.close();
+    }
+  });
 });

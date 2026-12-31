@@ -118,7 +118,7 @@ node "$MEMORIUM_CLI" health --json
 
 ## 4. Connect an agent via MCP
 
-MCP is the primary interface and works with **any MCP-capable agent** using stdio. Profiles: `core` (8 tools, minimal), **`agent` (44 tools, default — use this)**, `admin` (69 tools, full administration).
+MCP is the primary interface and works with **any MCP-capable agent** using stdio. Profiles: `core` (8 tools, minimal), **`agent` (48 tools, default — use this)**, `admin` (74 tools, full administration).
 
 ### Automatic host configuration (recommended)
 
@@ -180,7 +180,7 @@ args = ["<absolute-path-to-cli>/dist/index.js", "mcp", "--profile", "agent", "--
 ### Verify the MCP connection
 
 1. Restart the host/client.
-2. Confirm `memorium` appears as an MCP server and its tools load (for `agent`, the list includes `memory_assist`, `memory_save`, `memory_search`, `memory_session_finalize`, `skill_create`, `skill_tree`, `work_inbox`, `memory_ledger`, `memory_decision_for`; 44 tools total).
+2. Confirm `memorium` appears as an MCP server and its tools load (for `agent`, the list includes `memory_assist`, `memory_save`, `memory_search`, `memory_session_finalize`, `memory_pin`, `memory_unpin`, `skill_create`, `skill_tree`, `work_inbox`, `memory_ledger`, `memory_decision_for`; 48 tools total).
 3. From the agent, call `memory_assist` (with an `intent`/`project` when relevant) or `memory_search` and confirm a structured response. `memory_doctor` reports the active profile and version.
 4. If tools are missing, verify the profile, absolute paths, Node ≥ 22 LTS, and restart the host again. The host caches `tools/list`.
 

@@ -436,16 +436,31 @@ describe('observations: update, pin, delete and review gates', () => {
     }
   });
 
-  it('pins and unpins observations locally', () => {
+  it('pins and unpins observations natively with idempotent no-ops', () => {
     const t = createTempDb();
     try {
       const created = t.service.save(baseSave({ title: 'Fijable', content: 'Contenido fijable.' }));
+      expect(created.observation.pinned_at).toBeNull();
+      expect(created.observation.pinned_by).toBeNull();
       const pinned = t.service.pinObservation(created.observation.id, { pinned: true });
       expect(pinned.observation.pinned).toBe(true);
+      expect(pinned.observation.pinned_at).not.toBeNull();
+      expect(pinned.observation.pinned_by).toBeNull();
       expect(pinned.observation.revision).toBe(2);
+      expect(t.service.ledger({ eventType: 'pin', entityId: created.observation.id }).events).toHaveLength(1);
+      const pinnedAgain = t.service.pinObservation(created.observation.id, { pinned: true });
+      expect(pinnedAgain.observation.revision).toBe(2);
+      expect(pinnedAgain.observation.pinned_at).toBe(pinned.observation.pinned_at);
+      expect(t.service.ledger({ eventType: 'pin', entityId: created.observation.id }).events).toHaveLength(1);
       const unpinned = t.service.pinObservation(created.observation.id, { pinned: false });
       expect(unpinned.observation.pinned).toBe(false);
+      expect(unpinned.observation.pinned_at).toBeNull();
+      expect(unpinned.observation.pinned_by).toBeNull();
       expect(unpinned.observation.revision).toBe(3);
+      expect(t.service.ledger({ eventType: 'pin', entityId: created.observation.id }).events).toHaveLength(2);
+      const unpinnedAgain = t.service.pinObservation(created.observation.id, { pinned: false });
+      expect(unpinnedAgain.observation.revision).toBe(3);
+      expect(t.service.ledger({ eventType: 'pin', entityId: created.observation.id }).events).toHaveLength(2);
       t.service.deleteObservation(created.observation.id);
       expect(() => t.service.pinObservation(created.observation.id, { pinned: true })).toThrowError(
         /Observation not found/,

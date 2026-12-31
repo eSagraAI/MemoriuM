@@ -479,7 +479,7 @@ describe('Fase 2 — idempotencia, prompts opt-in, stats y ledger', () => {
       t.service.search({ project: 'demo', query: 'contenido' });
       t.service.assist({ project: 'demo' });
       const stats = t.service.stats();
-      expect(stats.schema_version).toBe(7);
+      expect(stats.schema_version).toBe(8);
       expect(stats.workspace_slug).toBe('personal');
       expect(stats.projects).toBe(1);
       expect(stats.counts.observations).toBe(1);
@@ -490,7 +490,7 @@ describe('Fase 2 — idempotencia, prompts opt-in, stats y ledger', () => {
 
       const report = t.service.doctorReport('agent');
       expect(report.healthy).toBe(true);
-      expect(report.schema_version).toBe(7);
+      expect(report.schema_version).toBe(8);
       expect(report.profile).toBe('agent');
       expect(report.memory_version).toBeTruthy();
 

@@ -107,7 +107,10 @@ const ObservationSyncPayloadSchema = z.object({
   revision_count: z.number().int().min(1).optional(),
   duplicate_count: z.number().int().min(0).optional(),
   last_seen_at: z.string().optional(),
+  pinned: z.boolean().optional(),
   pinned_local: z.union([z.boolean(), z.number().int().min(0).max(1)]).optional(),
+  pinned_at: z.string().nullable().optional(),
+  pinned_by: z.string().nullable().optional(),
   review_after: z.string().nullable().optional(),
   last_confirmed_at: z.string().optional(),
   created_at: z.string().optional(),
@@ -291,7 +294,10 @@ export function buildObservationSyncPayload(
     revision_count: row.revision_count,
     duplicate_count: row.duplicate_count,
     last_seen_at: row.last_seen_at,
+    pinned: row.pinned_local === 1,
     pinned_local: row.pinned_local,
+    pinned_at: row.pinned_at,
+    pinned_by: row.pinned_by,
     review_after: row.review_after,
     last_confirmed_at: row.last_confirmed_at,
     created_at: row.created_at,
@@ -1131,6 +1137,26 @@ function applyObservationMutation(
     }
   }
   const requestedStatus = payload.status ?? 'approved';
+  const legacyPinned =
+    payload.pinned_local === true
+      ? true
+      : payload.pinned_local === false
+        ? false
+        : typeof payload.pinned_local === 'number'
+          ? payload.pinned_local === 1
+          : undefined;
+  const pinnedValue = payload.pinned ?? legacyPinned ?? (existing?.pinned_local === 1);
+  const pinnedLocal = pinnedValue ? 1 : 0;
+  const pinnedAt = pinnedValue
+    ? payload.pinned_at !== undefined
+      ? payload.pinned_at
+      : existing?.pinned_at ?? null
+    : null;
+  const pinnedBy = pinnedValue
+    ? payload.pinned_by !== undefined
+      ? payload.pinned_by
+      : existing?.pinned_by ?? null
+    : null;
   const row: ObservationRow = {
     id: payload.id,
     workspace_id: workspaceId,
@@ -1151,14 +1177,9 @@ function applyObservationMutation(
     revision_count: Math.max(payload.revision_count ?? revision, revision),
     duplicate_count: payload.duplicate_count ?? existing?.duplicate_count ?? 0,
     last_seen_at: payload.last_seen_at ?? updatedAt,
-    pinned_local:
-      payload.pinned_local === true
-        ? 1
-        : payload.pinned_local === false
-          ? 0
-          : typeof payload.pinned_local === 'number'
-            ? payload.pinned_local
-            : existing?.pinned_local ?? 0,
+    pinned_local: pinnedLocal,
+    pinned_at: pinnedAt,
+    pinned_by: pinnedBy,
     review_after: payload.review_after === undefined ? existing?.review_after ?? null : payload.review_after,
     last_confirmed_at: payload.last_confirmed_at ?? existing?.last_confirmed_at ?? updatedAt,
     created_at: createdAt,
@@ -3961,6 +3982,53 @@ export function recordLocalSkillDeletion(
     const seq = nextServerSeq(repo, workspaceId);
     recordMutation(repo, workspaceId, mutation, seq, nodeId, null, 'applied', row.version, null, now);
     upsertTombstone(repo, workspaceId, mutation, now, hard, row.version, seq, payload, now);
+  } catch {
+    // Sync bookkeeping must never break local deletes.
+  }
+}
+
+/**
+ * Records a local hard-delete tombstone for entities without a dedicated sync
+ * mutation path (project_context, decision_rule, prompt, project). The migration
+ * 008 CHECK allows 'project' in sync_tombstones.
+ */
+export function recordLocalEntityTombstone(options: {
+  repo: MemoryRepository;
+  workspaceId: string;
+  entity: 'project_context' | 'decision_rule' | 'prompt' | 'project';
+  entityId: string;
+  payload: Record<string, unknown>;
+  revision?: number | null;
+  hard?: boolean;
+  now: string;
+}): void {
+  try {
+    const db = options.repo.database();
+    ensureNodeIdentity(options.repo, options.now);
+    const hard = options.hard ?? true;
+    const revision = options.revision ?? null;
+    const mutationId = `local_${options.entity}_${options.entityId}_${hard ? 'hard' : 'soft'}_${options.now}`;
+    db.run(
+      `INSERT INTO sync_tombstones
+        (workspace_id, entity, entity_id, origin_node, deleted_at, hard_delete, revision, server_seq, mutation_id, payload_json, updated_at)
+       VALUES (?, ?, ?, 'local', ?, ?, ?, 0, ?, ?, ?)
+       ON CONFLICT(workspace_id, entity, entity_id) DO UPDATE SET
+         origin_node = excluded.origin_node,
+         deleted_at = excluded.deleted_at,
+         hard_delete = MAX(sync_tombstones.hard_delete, excluded.hard_delete),
+         revision = excluded.revision,
+         payload_json = excluded.payload_json,
+         updated_at = excluded.updated_at`,
+      options.workspaceId,
+      options.entity,
+      options.entityId,
+      options.now,
+      hard ? 1 : 0,
+      revision,
+      mutationId,
+      JSON.stringify(options.payload),
+      options.now,
+    );
   } catch {
     // Sync bookkeeping must never break local deletes.
   }

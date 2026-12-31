@@ -101,7 +101,8 @@ const PROBLEMS = {
   revision_conflict: msg('Alguien lo ha cambiado mientras tanto. Vuelve a abrirlo.'), lease_conflict: msg('Otra persona o agente lo tiene reservado'), session_already_ended: msg('La sesión ya estaba cerrada'), approval_required: msg('Necesita una aprobación'),
   gate_failed: msg('Todavía no cumple las condiciones'), secret_detected: msg('Contiene un secreto y no se puede guardar'), privacy_blocked: msg('La política de privacidad no lo permite'), scope_forbidden: msg('Ese ámbito no está permitido aquí'), token_revoked: msg('Ese token ya no vale'),
   unauthorized: msg('Ese token no es válido'), forbidden: msg('Tu rol no puede hacer esto'), budget_exceeded: msg('Es demasiado grande'), sync_conflict: msg('Hay un conflicto de sincronización'), integrity_failed: msg('Los datos no superan la comprobación'), import_failed: msg('No se ha podido importar'),
-  ambiguous_id: msg('Ese identificador corresponde a varios elementos'), database_error: msg('La base de datos ha fallado'), unavailable: msg('No está disponible ahora mismo'), rate_limited: msg('Demasiadas peticiones seguidas. Espera un momento.')
+  ambiguous_id: msg('Ese identificador corresponde a varios elementos'), database_error: msg('La base de datos ha fallado'), unavailable: msg('No está disponible ahora mismo'), rate_limited: msg('Demasiadas peticiones seguidas. Espera un momento.'),
+  project_not_empty: msg('El proyecto no está vacío')
 };
 function errorBox(err, onRetry) {
   const known = err && PROBLEMS[err.code] ? t(PROBLEMS[err.code]) : '';

@@ -81,9 +81,9 @@ describe('contrato MCP v0 y perfiles', () => {
     ]));
     expect(PROFILE_TOOLS.agent).not.toContain('memory_consolidate');
     expect(PROFILE_TOOLS.agent).not.toContain('obsidian_export');
-    expect(PROFILE_TOOLS.agent.length).toBe(44);
-    expect(PROFILE_TOOLS.agent).toHaveLength(44);
-    expect(PROFILE_TOOLS.admin.length).toBe(69);
+    expect(PROFILE_TOOLS.agent.length).toBe(48);
+    expect(PROFILE_TOOLS.agent).toHaveLength(48);
+    expect(PROFILE_TOOLS.admin.length).toBe(74);
     expect(PROFILE_TOOLS.admin).toEqual(expect.arrayContaining([
       'memory_delete',
       'memory_ledger',

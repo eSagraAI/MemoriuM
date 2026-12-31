@@ -260,4 +260,143 @@ describe('project detection', () => {
       expect(memoriumError.remediation).toContain('--project');
     }
   });
+
+  it('manages project lifecycle: archive/unarchive, rename, aliases and guarded deletion', () => {
+    const root = temp();
+    const { repo, service } = openService(temp(), root);
+    const workspaceId = service.workspaceId;
+    const alphaObs = service.save({
+      project: 'alpha',
+      title: 'Alpha nota',
+      content: 'Contenido de alpha.',
+    });
+    service.save({ project: 'beta', title: 'Beta nota', content: 'Contenido de beta.' });
+
+    const archived = service.archiveProject('alpha', { archived: true });
+    expect(archived.archived).toBe(true);
+    expect(archived.project.archived_at).not.toBeNull();
+    expect(service.listProjects().projects.map((p) => p.canonical_name)).not.toContain('alpha');
+    expect(
+      service
+        .listProjects({ includeArchived: true })
+        .projects.find((p) => p.canonical_name === 'alpha')?.archived_at,
+    ).not.toBeNull();
+    expect(service.archiveProject('alpha', { archived: true }).changed).toBe(false);
+    expect(service.archiveProject('alpha', { archived: false }).project.archived_at).toBeNull();
+
+    service.addProjectAlias({ project: 'alpha', alias: 'alias-alpha' });
+    service.addProjectAlias({ project: 'alpha', alias: 'gamma' });
+    expect(service.listProjectAliases('alpha').aliases.map((a) => a.alias)).toEqual(
+      expect.arrayContaining(['alias-alpha', 'gamma']),
+    );
+    expect(() => service.renameProject('alpha', { name: 'beta' })).toThrowError(/already exists/i);
+    const renamed = service.renameProject('alias-alpha', { name: 'Gamma' });
+    expect(renamed.project.canonical_name).toBe('gamma');
+    expect(renamed.previous_name).toBe('alpha');
+    expect(service.listProjectAliases('gamma').aliases.some((a) => a.alias === 'gamma')).toBe(false);
+    expect(service.resolveProject({ project: 'gamma' }).name).toBe('gamma');
+    const aliasRemoved = service.removeProjectAlias('gamma', { alias: 'alias-alpha' });
+    expect(aliasRemoved.removed).toBe(true);
+    expect(() => service.removeProjectAlias('gamma', { alias: 'alias-alpha' })).toThrowError(
+      /alias not found/i,
+    );
+
+    try {
+      service.deleteProject('gamma', { confirm: 'gamma' });
+      expect.unreachable('non-empty project must not be deleted without force');
+    } catch (error) {
+      const err = error as MemoriumError;
+      expect(err.code).toBe('project_not_empty');
+      expect(err.details.counts).toMatchObject({ observations: 1, observations_live: 1 });
+      expect(err.details.suggestion).toBe('archive_or_export');
+    }
+    expect(() => service.deleteProject('gamma', { confirm: 'wrong', force: true })).toThrowError(
+      /confirmation/i,
+    );
+
+    service.skillCreate({
+      project: 'gamma',
+      name: 'Skill gamma',
+      trigger: 'cuando toca gamma',
+      steps: ['paso uno'],
+      checks: ['check uno'],
+      why: 'porque gamma se prueba',
+      scope: 'project',
+    });
+    service.projectContextSave({
+      project: 'gamma',
+      name: 'Contexto gamma',
+      goals: ['objetivo gamma'],
+      scope: 'project',
+    });
+    service.decisionRuleCreate({
+      project: 'gamma',
+      ifText: 'si gamma',
+      thenText: 'entonces gamma',
+      action: 'apply',
+      priority: 1,
+    });
+    const started = service.sessionStart({ project: 'gamma', agent: 'test' });
+    try {
+      service.deleteProject('gamma', { confirm: 'gamma', force: true });
+      expect.unreachable('active sessions must block purge');
+    } catch (error) {
+      const err = error as MemoriumError;
+      expect(err.code).toBe('project_not_empty');
+      expect(err.details.reason).toBe('active_sessions');
+    }
+    service.sessionEnd({ sessionId: started.session.id });
+
+    const purged = service.deleteProject('gamma', { confirm: 'gamma', force: true });
+    expect(purged.mode).toBe('purged');
+    expect(purged.deleted_counts).toMatchObject({
+      observations: 1,
+      skills: 1,
+      project_contexts: 1,
+      decision_rules: 1,
+    });
+    expect(repo.listProjects(workspaceId).some((p) => p.canonical_name === 'gamma')).toBe(false);
+    expect(repo.getObservation(workspaceId, alphaObs.observation.id)).toBeNull();
+    const tombstoneEntities = new Set(
+      repo
+        .database()
+        .all(
+          "SELECT entity FROM sync_tombstones WHERE workspace_id = ? AND entity IN ('project','observation','skill','project_context','decision_rule')",
+          workspaceId,
+        )
+        .map((row) => String(row.entity)),
+    );
+    expect(tombstoneEntities).toEqual(
+      new Set(['project', 'observation', 'skill', 'project_context', 'decision_rule']),
+    );
+    const deleteEvents = service.ledger({ eventType: 'project_delete', limit: 20 }).events;
+    expect(deleteEvents.length).toBeGreaterThanOrEqual(1);
+    const auditActions = repo
+      .listAuditEntries(workspaceId)
+      .filter((entry) => entry.action.startsWith('project.'))
+      .map((entry) => entry.action);
+    expect(auditActions).toEqual(
+      expect.arrayContaining([
+        'project.archive',
+        'project.unarchive',
+        'project.rename',
+        'project.delete',
+      ]),
+    );
+
+    const emptyObs = service.save({
+      project: 'vacio',
+      title: 'Temporal',
+      content: 'Se borra antes de eliminar el proyecto.',
+    });
+    service.deleteObservation(emptyObs.observation.id, { hard: true });
+    const emptyDeleted = service.deleteProject('vacio', { confirm: 'vacio' });
+    expect(emptyDeleted.mode).toBe('empty');
+    expect(emptyDeleted.deleted_counts.observations).toBe(0);
+
+    service.save({ project: 'protegido', title: 'Protegido', content: 'Contenido protegido.' });
+    const guarded = repo.getProjectByCanonicalName(workspaceId, 'protegido');
+    expect(guarded).not.toBeNull();
+    expect(() => repo.hardDeleteProject(workspaceId, guarded!.id)).toThrowError(/project_not_empty/);
+  });
 });

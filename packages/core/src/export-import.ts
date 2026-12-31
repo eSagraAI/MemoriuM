@@ -134,7 +134,10 @@ export const ExportObservationSchema = z
     revision_count: z.number().int().min(1),
     duplicate_count: z.number().int().min(0),
     last_seen_at: z.string(),
-    pinned_local: z.number().int().min(0).max(1),
+    pinned_local: z.number().int().min(0).max(1).optional(),
+    pinned: z.boolean().optional(),
+    pinned_at: z.string().nullable().optional(),
+    pinned_by: z.string().nullable().optional(),
     review_after: z.string().nullable(),
     last_confirmed_at: z.string(),
     created_at: z.string(),
@@ -487,7 +490,13 @@ export type ExportPayloadWithoutChecksum = Omit<ExportPayloadV2, 'checksum'>;
 
 export function toExportObservation(row: ObservationRow): ExportObservation {
   const { tags: _tags, ...rest } = row;
-  return rest;
+  return {
+    ...rest,
+    pinned_local: row.pinned_local,
+    pinned: row.pinned_local === 1,
+    pinned_at: row.pinned_at ?? null,
+    pinned_by: row.pinned_by ?? null,
+  };
 }
 
 function canonicalize(value: unknown): unknown {

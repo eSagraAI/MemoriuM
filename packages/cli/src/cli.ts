@@ -198,6 +198,21 @@ function scopesFromOption(raw: string | undefined): Scope[] | undefined {
   return scope ? [scope] : undefined;
 }
 
+function pinnedFromOptions(values: Values): boolean | undefined {
+  const pinned = boolValue(values, 'pinned');
+  const unpinned = boolValue(values, 'unpinned');
+  if (pinned && unpinned) {
+    throw new MemoriumError(
+      'invalid_argument',
+      'Use either --pinned or --unpinned, not both.',
+      'Run "memorium search --help" or "memorium timeline --help".',
+    );
+  }
+  if (pinned) return true;
+  if (unpinned) return false;
+  return undefined;
+}
+
 function exportScopeFromOption(raw: string | undefined): Scope | 'all' | undefined {
   if (raw === undefined || raw === 'all') return raw;
   return scopeFromOption(raw);
@@ -655,6 +670,8 @@ async function cmdSearch(args: string[], io: CliIO): Promise<number> {
     type: { type: 'string' },
     status: { type: 'string' },
     mode: { type: 'string' },
+    pinned: { type: 'boolean' },
+    unpinned: { type: 'boolean' },
     limit: { type: 'string' },
   });
   if (boolValue(values, 'help')) return showHelp(io, 'search');
@@ -688,6 +705,8 @@ async function cmdSearch(args: string[], io: CliIO): Promise<number> {
     if (statuses !== undefined) input.statuses = statuses;
     const mode = modeFromOption(stringValue(values, 'mode'));
     if (mode !== undefined) input.mode = mode;
+    const pinned = pinnedFromOptions(values);
+    if (pinned !== undefined) input.pinned = pinned;
     const limit = intValue(values, 'limit');
     if (limit !== undefined) input.limit = limit;
     const result = await service.searchAsync(input);
@@ -812,6 +831,8 @@ function cmdTimeline(args: string[], io: CliIO): number {
     scope: { type: 'string' },
     type: { type: 'string' },
     status: { type: 'string' },
+    pinned: { type: 'boolean' },
+    unpinned: { type: 'boolean' },
     since: { type: 'string' },
     until: { type: 'string' },
     limit: { type: 'string' },
@@ -844,6 +865,8 @@ function cmdTimeline(args: string[], io: CliIO): number {
     if (type !== undefined) input.type = type;
     const statuses = statusesFromOption(stringValue(values, 'status'));
     if (statuses !== undefined) input.statuses = statuses;
+    const pinned = pinnedFromOptions(values);
+    if (pinned !== undefined) input.pinned = pinned;
     const since = stringValue(values, 'since');
     if (since !== undefined) input.since = since;
     const until = stringValue(values, 'until');
@@ -1066,8 +1089,8 @@ function cmdPin(args: string[], io: CliIO, pinned: boolean): number {
     } else {
       io.stdout(
         pinned
-          ? `Observación ${result.observation.id} fijada localmente.\n`
-          : `Observación ${result.observation.id} desfijada localmente.\n`,
+          ? `Observación ${result.observation.id} fijada.\n`
+          : `Observación ${result.observation.id} desfijada.\n`,
       );
     }
     return 0;
@@ -2139,22 +2162,47 @@ function cmdSettings(args: string[], io: CliIO): number {
 function cmdProject(args: string[], io: CliIO): number {
   const { values, positionals } = parseCliArgs(args, {
     project: { type: 'string' },
+    name: { type: 'string' },
+    'include-archived': { type: 'boolean' },
+    confirm: { type: 'string' },
+    force: { type: 'boolean' },
+    purge: { type: 'boolean' },
   });
   if (boolValue(values, 'help')) return showHelp(io, 'project');
   const json = boolValue(values, 'json');
   const subcommand = positionals[0] ?? 'list';
-  if (subcommand !== 'list' && subcommand !== 'alias') {
+  const allowedSubcommands = [
+    'list',
+    'alias',
+    'aliases',
+    'alias-remove',
+    'rename',
+    'archive',
+    'unarchive',
+    'delete',
+  ] as const;
+  if (!allowedSubcommands.includes(subcommand as (typeof allowedSubcommands)[number])) {
     throw new MemoriumError(
       'invalid_argument',
       'Unknown project subcommand.',
-      'Use "memorium project list" or "memorium project alias <alias> --project <nombre>".',
+      'Use "memorium project <list|alias|aliases|alias-remove|rename|archive|unarchive|delete>".',
     );
   }
+  const needOne = (sub: string, usage: string): string => {
+    if (positionals.length !== 2) {
+      throw new MemoriumError(
+        'invalid_argument',
+        `project ${sub} requires exactly one project argument.`,
+        usage,
+      );
+    }
+    return positionals[1] ?? '';
+  };
   if (subcommand === 'list' && positionals.length > 1) {
     throw new MemoriumError(
       'invalid_argument',
       'project list does not accept extra positional arguments.',
-      'Run "memorium project list".',
+      'Run "memorium project list [--include-archived]".',
     );
   }
   if (subcommand === 'alias' && positionals.length !== 2) {
@@ -2172,13 +2220,15 @@ function cmdProject(args: string[], io: CliIO): number {
     const repo = new SqliteRepository(db);
     const service = new MemoryService({ repository: repo, cwd: io.cwd, env: io.env });
     if (subcommand === 'list') {
-      const result = service.listProjects();
+      const result = service.listProjects({
+        includeArchived: boolValue(values, 'include-archived'),
+      });
       if (json) {
         io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
       } else {
         const lines = result.projects.map(
           (project) =>
-            `- ${project.canonical_name} (${project.id}) · ${project.observation_count} observación(es)`,
+            `- ${project.canonical_name} (${project.id}) · ${project.observation_count} observación(es)${project.archived_at ? ` · archivado ${project.archived_at}` : ''}`,
         );
         if (lines.length === 0) lines.push('Sin proyectos.');
         lines.push('');
@@ -2186,23 +2236,129 @@ function cmdProject(args: string[], io: CliIO): number {
       }
       return 0;
     }
-    const projectName = stringValue(values, 'project');
-    if (projectName === undefined) {
+    if (subcommand === 'alias') {
+      const projectName = stringValue(values, 'project');
+      if (projectName === undefined) {
+        throw new MemoriumError(
+          'invalid_argument',
+          'Missing --project for project alias.',
+          'Run "memorium project alias <alias> --project <nombre>".',
+        );
+      }
+      const result = service.addProjectAlias({
+        alias: positionals[1] ?? '',
+        project: projectName,
+      });
+      if (json) {
+        io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+      } else {
+        io.stdout(
+          `Alias "${result.alias}" ${result.added ? 'añadido' : 'ya existía'} para el proyecto "${result.project.canonical_name}".\n`,
+        );
+      }
+      return 0;
+    }
+    if (subcommand === 'aliases') {
+      const projectRef = needOne('aliases', 'Run "memorium project aliases <nombre|id>".');
+      const result = service.listProjectAliases(projectRef);
+      if (json) {
+        io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+      } else {
+        const lines = result.aliases.map(
+          (alias) => `- ${alias.alias} (${alias.kind}) · ${alias.created_at}`,
+        );
+        if (lines.length === 0) lines.push(`El proyecto "${result.project.canonical_name}" no tiene alias.`);
+        lines.push('');
+        io.stdout(lines.join('\n'));
+      }
+      return 0;
+    }
+    if (subcommand === 'alias-remove') {
+      const alias = needOne(
+        'alias-remove',
+        'Run "memorium project alias-remove <alias> --project <nombre>".',
+      );
+      const projectName = stringValue(values, 'project');
+      if (projectName === undefined) {
+        throw new MemoriumError(
+          'invalid_argument',
+          'Missing --project for project alias-remove.',
+          'Run "memorium project alias-remove <alias> --project <nombre>".',
+        );
+      }
+      const result = service.removeProjectAlias(projectName, { alias });
+      if (json) {
+        io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+      } else {
+        io.stdout(`Alias "${result.alias}" eliminado del proyecto.\n`);
+      }
+      return 0;
+    }
+    if (subcommand === 'rename') {
+      const projectRef = needOne('rename', 'Run "memorium project rename <nombre|id> --name <nuevo>".');
+      const name = stringValue(values, 'name');
+      if (name === undefined) {
+        throw new MemoriumError(
+          'invalid_argument',
+          'Missing --name for project rename.',
+          'Run "memorium project rename <nombre|id> --name <nuevo>".',
+        );
+      }
+      const result = service.renameProject(projectRef, { name });
+      if (json) {
+        io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+      } else {
+        io.stdout(
+          result.renamed
+            ? `Proyecto renombrado: "${result.previous_name}" -> "${result.project.canonical_name}".\n`
+            : `El proyecto ya se llama "${result.project.canonical_name}".\n`,
+        );
+      }
+      return 0;
+    }
+    if (subcommand === 'archive' || subcommand === 'unarchive') {
+      const projectRef = needOne(subcommand, `Run "memorium project ${subcommand} <nombre|id>".`);
+      const result = service.archiveProject(projectRef, {
+        archived: subcommand === 'archive',
+      });
+      if (json) {
+        io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
+      } else {
+        if (!result.changed) {
+          io.stdout(
+            `El proyecto "${result.project.canonical_name}" ya estaba ${subcommand === 'archive' ? 'archivado' : 'desarchivado'}.\n`,
+          );
+        } else {
+          io.stdout(
+            `Proyecto "${result.project.canonical_name}" ${subcommand === 'archive' ? 'archivado' : 'desarchivado'}.\n`,
+          );
+        }
+      }
+      return 0;
+    }
+    const projectRef = needOne(
+      'delete',
+      'Run "memorium project delete <nombre|id> --confirm <nombre> [--force|--purge]".',
+    );
+    const confirm = stringValue(values, 'confirm');
+    if (confirm === undefined) {
       throw new MemoriumError(
         'invalid_argument',
-        'Missing --project for project alias.',
-        'Run "memorium project alias <alias> --project <nombre>".',
+        'Missing --confirm for project delete.',
+        'Pass --confirm with the exact project canonical name; for non-empty projects add --force or --purge.',
       );
     }
-    const result = service.addProjectAlias({
-      alias: positionals[1] ?? '',
-      project: projectName,
+    const result = service.deleteProject(projectRef, {
+      confirm,
+      force: boolValue(values, 'force') || boolValue(values, 'purge'),
     });
     if (json) {
       io.stdout(okOutput(result, { workspace_id: service.workspaceId }));
     } else {
       io.stdout(
-        `Alias "${result.alias}" ${result.added ? 'añadido' : 'ya existía'} para el proyecto "${result.project.canonical_name}".\n`,
+        result.mode === 'purged'
+          ? `Proyecto "${result.canonical_name}" purgado: observaciones=${result.deleted_counts.observations}, skills=${result.deleted_counts.skills}, contextos=${result.deleted_counts.project_contexts}, reglas=${result.deleted_counts.decision_rules}, prompts=${result.deleted_counts.prompts}.\n`
+          : `Proyecto vacío "${result.canonical_name}" eliminado.\n`,
       );
     }
     return 0;

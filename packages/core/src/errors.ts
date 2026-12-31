@@ -24,6 +24,7 @@ export type ErrorCode =
   | 'unsupported_version'
   | 'ambiguous_id'
   | 'database_error'
+  | 'project_not_empty'
   | 'unavailable';
 
 export interface ErrorJSON {
