@@ -2,6 +2,22 @@
 
 Todos los cambios relevantes se documentan aquí. Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); versionado semántico.
 
+## [Unreleased]
+
+### Añadido
+
+- **Pin nativo y sincronizado de observaciones (esquema v8, migración aditiva `008`):** columnas `observations.pinned_at` y `pinned_by` manteniendo `pinned_local` como almacenamiento compatible. La semántica pública es `pinned` + `pinned_at` + `pinned_by` en vistas, CLI, REST y MCP. `pinObservation` es idempotente (si el estado ya coincide es no-op sin bump de revisión, `updated_at` ni evento de ledger); al cambiar incrementa revisión/`updated_at`, asigna o limpia `pinned_at`/`pinned_by` (actor autenticado en servidor, `null` en local), registra ledger `pin` y encola sync local. Sync acepta `pinned` y `pinned_local` legado, emite `pinned`/`pinned_at`/`pinned_by` (+ `pinned_local` por compatibilidad) y mantiene la regla de revisión/`updated_at` más reciente; export/import v2 acepta `pinned_local` legado y añade `pinned`/`pinned_at`/`pinned_by` opcionales. ADR interno: `docs/decisions/2026-12-31-pin-nativo-sincronizado.md`.
+- **Tools MCP `memory_pin` y `memory_unpin`** (`agent` y `admin`; `core` sigue en 8) con input estricto `{id: obs_<ULID>, cwd?}`; `memory_search`/`memory_timeline` aceptan filtro `pinned`; `memory_list_projects` acepta `include_archived`. Perfiles resultantes: `core` 8, `agent` 48, `admin` 74.
+- **Filtro `pinned` en todas las superficies:** CLI `memorium search|timeline --pinned|--unpinned`, API `POST /api/v1/search`, `GET /api/v1/timeline`, nuevo `GET /api/v1/observations` y `GET /api/v1/dashboard/observations`; dashboard con filtro «Fijadas» (ES/EN).
+- **Ciclo de vida de proyectos:** archivar/desarchivar reversible con `archived_at` (`archiveProject`/`unarchive`, `include_archived` en listados, insignia en dashboard); renombrar con validación y detección de conflictos de nombre/alias (`renameProject`); listar y quitar alias `key` (`listProjectAliases`, `removeProjectAlias`); borrado normal solo de proyectos vacíos (0 observaciones vivas o soft-deleted, 0 skills, 0 `project_contexts`, 0 `decision_rules`, 0 sesiones activas) con confirmación exacta del `canonical_name`; error estructurado `project_not_empty` (HTTP 409) con recuentos y sugerencia de archivar/exportar; purga explícita de no vacíos solo con `confirm=<canonical_name>` + `force`/`purge`, roles `owner`/`approver`, sin sesiones activas, en transacción, con audit `project.delete`, ledger `project_delete` y sync tombstones por entidad eliminada + tombstone `project` (CHECK ampliado en migración 008). Trigger `projects_ad_requires_empty` impide cascadas silenciosas. ADR interno: `docs/decisions/2026-12-31-ciclo-vida-proyectos.md`.
+- **Superficies de proyectos:** REST `GET /api/v1/projects/:id/aliases`, `DELETE /api/v1/projects/:id/aliases`, `POST /api/v1/projects/:id/archive|unarchive`, `PATCH /api/v1/projects/:id`, `DELETE /api/v1/projects/:id?confirm=…[&force=true]`; CLI `memorium project list|alias|aliases|alias-remove|rename|archive|unarchive|delete` (ayuda ES/EN); MCP `memory_project_archive`, `memory_project_rename` (`agent`/`admin`) y `memory_project_delete` solo `admin` (además bloqueado a `member`/`reader`/`metrics` en servidor); dashboard con renombrar, archivar/desarchivar, gestionar alias, eliminar con confirmación escrita y purgar como acción separada, explicando recuentos si el proyecto no está vacío.
+
+### Cambiado
+
+- **Esquema SQLite v8:** `LATEST_SCHEMA_VERSION` 7 → 8; `docs/architecture.md`, `docs/administration.md`, `docs/dashboard.md`, `docs/protocol/mcp-contract.md` y snapshots `mcp-v0.json`, `mcp-v1.json`, `openapi-v1.json` actualizados. Corregida la nota de `docs/architecture.md` que afirmaba que el pin no se sincronizaba.
+- **MCP error codes:** añadido `project_not_empty` a los códigos estructurados del contrato.
+- **Auditoría breve de paridad (31-dic-2026):** CLI/API/REST/dashboard/MCP/docs alineados para pin, filtros y proyectos; notas de huecos razonables (gestión de alias sin tool MCP propia, `project` sin entidad de sync independiente, prompts/candidatos de proyecto vacío pasan a `project_id=NULL`) documentadas en el ADR de proyectos.
+
 ## [1.1.0] - 2026-12-28
 
 ### Añadido

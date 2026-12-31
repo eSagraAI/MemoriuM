@@ -334,7 +334,7 @@ describe('CLI Fase 4 — workspaces, RBAC, aprobaciones, privacidad, audit, back
       runCli(dir, ['restore', backupFile], { env: { MEMORIUM_BACKUP_PASSPHRASE: passphrase } }),
     );
     expect(restored.restored).toBe(true);
-    expect(restored.schema_version).toBe(7);
+    expect(restored.schema_version).toBe(8);
     expect(restored.previous_database_saved).toBe(true);
 
     const foundOld = dataOf<{ results: Array<{ id: string; title: string }> }>(

@@ -121,3 +121,23 @@ memorium embeddings status              # proveedor local opt-in (off por defect
 | Mensual | drill de restore en un data-dir temporal; `audit --verify`; revisar tokens/memberships |
 | Tras cambio de rol | reemitir tokens del actor afectado (los antiguos quedan inválidos por diseño) |
 | Tras actualizar | `pnpm release:check`; backup; seguir [upgrade-rollback.md](upgrade-rollback.md) |
+
+## 9. Proyectos: archivo, renombrado, alias y borrado
+
+Los proyectos se normalizan (NFC, minúsculas, espacios) y son únicos por workspace. Su ciclo de vida está protegido en núcleo, API, CLI, dashboard y MCP (ADR interno: `docs/decisions/2026-12-31-ciclo-vida-proyectos.md`):
+
+- **Archivar/desarchivar (vía reversible por defecto):** usa `archived_at`. Los proyectos archivados se ocultan de `listProjects`/`GET /api/v1/projects`/`memorium project list`/`memory_list_projects` salvo `include_archived=true` (`--include-archived` en CLI, `?include_archived=true` en REST, `{include_archived:true}` en MCP); el dashboard pide `include_archived=true` para gestionarlos y muestra la insignia. Siguen resolviéndose para lectura y pueden desarchivarse.
+  ```bash
+  memorium project archive <nombre|id>
+  memorium project unarchive <nombre|id>
+  ```
+- **Renombrar:** `memorium project rename <nombre|id> --name <nuevo>` / `PATCH /api/v1/projects/:id` / `memory_project_rename` (`agent`/`admin`). Normaliza/valida y rechaza conflictos con nombres canónicos o alias de otro proyecto; conserva los alias (elimina un alias propio redundante que coincida con el nuevo nombre). El nombre anterior deja de resolver el proyecto (no se añade como alias automáticamente).
+- **Alias:** `memorium project aliases <nombre|id>`, `memorium project alias-remove <alias> --project <nombre>`, `GET/DELETE /api/v1/projects/:id/aliases`, gestión en dashboard → Proyectos. Solo se quitan alias `key`; los alias `cwd`/`git_remote` los mantiene la detección.
+- **Borrado normal (solo proyecto vacío):** requiere `confirm` exactamente igual al `canonical_name`. Criterio de vacuidad: **0 observaciones (vivas o soft-deleted), 0 skills, 0 `project_contexts`, 0 `decision_rules` y 0 sesiones activas**. Si no está vacío devuelve el error estructurado `project_not_empty` (HTTP 409) con `details.counts` y sugerencia de archivar/exportar. Prompts, sesiones terminadas, candidatos o journal no bloquean (quedan con `project_id=NULL` por FK).
+  ```bash
+  memorium project delete <nombre|id> --confirm <canonical_name> --json
+  ```
+- **Purga explícita (proyecto no vacío):** solo con `--confirm <canonical_name> --force` (o `--purge`), roles `owner`/`approver` en servidor (CLI local sin rol sigue permitido) y **0 sesiones activas** (si las hay, `project_not_empty` con `details.reason="active_sessions"`). En una transacción borra observaciones, skills, contextos, reglas, prompts y candidatos del proyecto, registra tombstones de sync (`hard_delete` por entidad y tombstone `project`, entidad ampliada en la migración 008), limpia la cola offline de esas entidades, audita `project.delete` y registra ledger `project_delete`; las sesiones terminadas/journal/consolidaciones quedan desvinculadas (`project_id=NULL`). En API: `DELETE /api/v1/projects/:id?confirm=<canonical_name>&force=true`; en MCP: `memory_project_delete` solo en perfil `admin` (bloqueado además para `member`/`reader`/`metrics` en servidor). En el dashboard la confirmación exige escribir el nombre canónico; si `project_not_empty`, explica los recuentos y ofrece archivar o exportar desde Sistema → Datos.
+- **Trigger de guarda (esquema v8):** `projects_ad_requires_empty` impide borrar la fila `projects` mientras existan observaciones, skills, contextos o reglas del proyecto, incluso por SQL directo: no hay cascadas silenciosas de memoria.
+
+**Pin nativo:** `memorium pin|unpin <id>`, `POST /api/v1/observations/:id/pin`, `memory_pin`/`memory_unpin` (perfiles `agent`/`admin`) y el botón del dashboard fijan/desfijan de forma idempotente (si el estado ya coincide no incrementa revisión ni registra evento); al cambiar asignan/limpian `pinned_at`/`pinned_by` (actor autenticado en servidor, `null` en local) y se sincronizan. Filtro `pinned` disponible en búsqueda/timeline/listado (CLI `--pinned`/`--unpinned`, REST, MCP y dashboard).

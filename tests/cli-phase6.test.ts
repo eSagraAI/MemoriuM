@@ -218,7 +218,7 @@ describe('CLI Fase 6 — sync Git, migración Engram, export cifrado, repair y s
     const doctor = okJson<{ healthy: boolean; schema_version: number; checks: Array<{ id: string; ok: boolean }> }>(
       run(['doctor', '--json'], { dir: dataA, cwd }),
     );
-    expect(doctor.schema_version).toBe(7);
+    expect(doctor.schema_version).toBe(8);
     expect(doctor.checks.some((check) => check.id === 'sync_conflicts' && check.ok)).toBe(true);
 
     // Encrypted export/import: passphrase env/file/stdin, never argv.

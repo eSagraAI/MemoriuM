@@ -29,7 +29,7 @@ Defaults:
 
 - Host: `127.0.0.1` (loopback only).
 - Port: `8788` (so it can run alongside `memorium serve` on `8787`).
-- Data directory: `MEMORIUM_DATA_DIR` or `~/.memorium` (same SQLite database, schema v7; the dashboard never requires `memorium init` first).
+- Data directory: `MEMORIUM_DATA_DIR` or `~/.memorium` (same SQLite database, schema v8; the dashboard never requires `memorium init` first).
 - Browser: opened automatically only in an interactive TTY and when `--json` is not used.
 - Stop: `Ctrl+C` closes the server and releases the port cleanly.
 
@@ -160,9 +160,9 @@ The interface has five sections. Each one groups its views in tabs, and every ea
 
 | View | Route | What you can do |
 | --- | --- | --- |
-| Memories | `#/observations`, `#/observations/obs_…` | Search (lexical or hybrid) and filter next to the open memory: content, trust and freshness, history, relations, pin, edit with optimistic lock and reason, confirm, approve, scan, soft delete and owner hard delete with typed ID. `#/search` opens this view. |
+| Memories | `#/observations`, `#/observations/obs_…` | Search (lexical or hybrid) and filter next to the open memory (including pinned state: «Fijadas» → pinned only / not pinned): content, trust and freshness, history, relations, native pin (idempotent, with `pinned_at`/`pinned_by`), edit with optimistic lock and reason, confirm, approve, scan, soft delete and owner hard delete with typed ID. `#/search` opens this view. |
 | Sessions | `#/sessions`, `#/sessions/ses_…` | Start, end and finalize; structured summary, linked memories, handoffs, ledger events and finalization journal. Closing without finalizing is warned. |
-| Projects | `#/projects` | Per-project counts, filter the panel by a project, add aliases. |
+| Projects | `#/projects` | Per-project counts (archived projects shown with badge via `include_archived=true`), filter the panel by a project, add/manage/remove aliases, rename, archive/unarchive, delete empty projects (typed canonical-name confirmation) and purge non-empty projects (separate danger action with typed confirmation). If deletion returns `project_not_empty`, shows the counts and offers archiving or exporting from System → Data. |
 | Graph | `#/graph` | Map of visible memories and relations with zoom, relation filter and an equivalent list for keyboard and screen readers. |
 | Prompts | `#/prompts` | Opt-in, redacted prompts when policy allows; owner hard delete with audit. |
 | Assistance | `#/assist` | The same budgeted context an agent receives (`start|stuck|workflow`). |
@@ -204,7 +204,7 @@ All `/api/v1` routes return `{ ok: true, data }` or `{ ok: false, error: { code,
 | Method and path | Auth / role | Purpose |
 | --- | --- | --- |
 | `GET /api/v1/dashboard/overview` | Any authenticated role | Aggregates visible observations, sessions, skills, relations/conflicts, activity series and windows, queues, weak topics, recent metadata events and backup health. Query: `project`, `all_projects`, `days` (1–90). Governance queue counts are `null` for non-governance roles. |
-| `GET /api/v1/dashboard/observations` | Any authenticated role | Filtered/sorted observation summaries. Query: `project`, `all_projects`, `scopes`, `type`, `statuses`, `tag`, `freshness` (`all|fresh|needs_review`), `sort` (`updated_desc|created_desc|created_asc|title_asc|pinned_updated_desc|review_due_asc`), `limit` (1–200), `offset`. Respects token scopes/project allowlist. |
+| `GET /api/v1/dashboard/observations` | Any authenticated role | Filtered/sorted observation summaries. Query: `project`, `all_projects`, `scopes`, `type`, `statuses`, `tag`, `freshness` (`all|fresh|needs_review`), `pinned` (`true|false`), `sort` (`updated_desc|created_desc|created_asc|title_asc|pinned_updated_desc|review_due_asc`), `limit` (1–200), `offset`. Respects token scopes/project allowlist. |
 | `GET /api/v1/dashboard/sessions` | Any authenticated role | Session list with `active/ended/finalized` counts and summary titles. Query: `project`, `all_projects`, `status`, `limit`, `offset`. |
 | `GET /api/v1/dashboard/sessions/:id` | Any authenticated role | Session detail: summary observation, finalization journal, linked observations, project handoffs and ledger events. |
 | `GET /api/v1/dashboard/prompts` | `owner`, `approver` | Lists redacted prompts only when policy allows (local mode or `shared_transport_allow_prompts`); otherwise `{allowed:false, reason, policy:'disabled'}` and no records. |
@@ -214,7 +214,14 @@ All `/api/v1` routes return `{ ok: true, data }` or `{ ok: false, error: { code,
 | `GET /api/v1/skills/:id/export-md` | Any authenticated role (private needs explicit flag + author/approver) | Exports one permitted skill as redacted portable `SKILL.md` (`?include_private=true`). |
 | `POST /api/v1/skills/import-md` | `owner`, `approver`, `member` | Validates a portable `SKILL.md` and creates a draft (never approves/publishes); duplicate slug conflict is explicit (`revision_conflict`, or `on_conflict=skip`). |
 | `POST /api/v1/skills/:id/refresh` | `owner`, `approver`, `member` | Guided partial refresh of selected or expired fields (`blocks`), creating a new version while preserving the rest of the skill and its freshness. |
-| `POST /api/v1/observations/:id/pin` | `owner`, `approver`, `member` | Pins/unpins an observation locally (`{ pinned: boolean }`), incrementing its revision. |
+| `GET /api/v1/observations` | Any authenticated role | Observation summary list with the same filters as the dashboard (`project`, `all_projects`, `scopes`, `type`, `statuses`, `tag`, `freshness`, `pinned`, `sort`, `limit`, `offset`). |
+| `POST /api/v1/observations/:id/pin` | `owner`, `approver`, `member` | Pins/unpins an observation natively (`{ pinned: boolean }`): idempotent no-op if unchanged; otherwise increments revision, sets/clears `pinned_at`/`pinned_by` and records a `pin` ledger event. |
+| `GET /api/v1/projects` | Any authenticated role | Lists projects; `?include_archived=true` also returns archived projects (`archived_at`). |
+| `GET /api/v1/projects/:id/aliases` | Any authenticated role | Lists aliases (`kind`, `alias`, `alias_hash`, `created_at`) for a project referenced by canonical name, alias or `prj_` ID. |
+| `POST /api/v1/projects/:id/archive` / `unarchive` | `owner`, `approver`, `member` | Reversible archive using `archived_at`; updates `project.archive`/`project.unarchive` audit and `project_archive` ledger. |
+| `PATCH /api/v1/projects/:id` | `owner`, `approver`, `member` | Renames the project canonical name (`{ name }`), rejecting conflicts with other canonical names or aliases. |
+| `DELETE /api/v1/projects/:id/aliases` | `owner`, `approver`, `member` | Removes a `key` alias (`{ alias }`). |
+| `DELETE /api/v1/projects/:id` | `owner`, `approver` | Deletes an empty project or purges a non-empty one. Query: `confirm=<canonical_name>` (required, exact) and `force=true`/`purge=true` for explicit purge; returns `project_not_empty` (409) with counts when non-empty without force, and blocks purge while active sessions exist. Audited (`project.delete`) with sync tombstones. |
 | `GET /api/v1/work/items/:queue/:id/context` | `owner`, `approver`, `member`, `reader` | Read-only, redacted context of an open inbox item (item, policy, context), the same data as the MCP tool `work_inspect`. Returns `404` when the item is closed or outside the caller's queues, scopes or projects. |
 
 Non-API asset routes (not part of OpenAPI): `GET /dashboard`, `GET /dashboard/`, `GET /dashboard.css`, `GET /dashboard.js`, `GET /favicon.ico` (the MemoriuM mark as SVG). The existing `/`, `/ui.css` and `/ui.js` static curation UI from `memorium serve` remains unchanged.
@@ -241,6 +248,7 @@ Deterministic tests:
 - `tests/api-dashboard.test.ts`: English translation of every interface text, strict CSP/headers, cookie attributes, no secrets in HTML, no external resources or DOM XSS sinks in JS/CSS, Host anti-DNS-rebinding, trust-proxy remote IP not receiving a session, loopback local session + CSRF, overview/browse metrics and filters, project-scoped token isolation, RBAC per role, prompts local vs shared policy, session list/detail/finalize, XSS payloads rendered as data, backup passphrase validation/no echo/encryption/audit, non-loopback downgrade, unknown workspace.
 - `tests/cli-dashboard.test.ts`: `dashboard` and `--dashboard` startup on ephemeral ports, project cookie, help, clean shutdown, `--no-auth` bootstrap login, busy port structured error, flag/workspace validation.
 - `tests/api-automation.test.ts`: work inbox, item context, leases, roles and scopes over REST and MCP.
+- `tests/pin-projects.test.ts`: native pin metadata/filters/idempotency over REST, MCP stdio and CLI; project archive/unarchive, rename, aliases, guarded delete (`project_not_empty`), explicit purge with roles/confirmation/force, audit, ledger and tombstones; dashboard bundle strings and i18n.
 - `tests/contract-openapi.test.ts`: verifies the OpenAPI snapshot includes every `/api/v1` route and is in sync.
 
 ```bash
