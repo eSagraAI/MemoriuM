@@ -1,7 +1,7 @@
 # Contrato MCP `mcp-v0` / `mcp-v1`
 
 - **Fecha:** 2026-12-31
-- **Estado:** congelado para `mcp-v0` y **contrato congelado v1** (`contract_version: "mcp-v1"`, `memory_version: "1.1.0"`), retrocompatible con `mcp-v0` (mismas tools/esquemas/perfiles). Actualizado el 2026-12-31 con `memory_pin`/`memory_unpin`, filtro `pinned` y tools de proyecto (esquema v8).
+- **Estado:** congelado para `mcp-v0` y **contrato congelado v1** (`contract_version: "mcp-v1"`, `memory_version: "1.2.0"`), retrocompatible con `mcp-v0` (mismas tools/esquemas/perfiles). Actualizado el 2026-12-31 con `memory_pin`/`memory_unpin`, filtro `pinned` y tools de proyecto (esquema v8).
 - **Snapshot normativo:** [mcp-v0.json](mcp-v0.json) y [mcp-v1.json](mcp-v1.json). REST v1 congelado en [openapi-v1.json](openapi-v1.json).
 - **Pruebas de contrato:** `packages/mcp/test/contract.test.ts` (v0), `contract-v1.test.ts` (v1 exacto + retrocompatibilidad con v0: tools, esquemas, descripciones, perfiles y códigos) y `tests/contract-openapi.test.ts` (snapshot exacto + cobertura bidireccional Fastify↔OpenAPI). Tras un cambio intencionado: `pnpm contract:print` (v0), `pnpm contract:print:v1` y `pnpm contract:openapi:print`, revisando el diff. Un cambio incompatible exige nueva versión mayor de contrato (p. ej. `mcp-v2`) sin romper hosts existentes.
 
@@ -35,7 +35,7 @@ Respuesta correcta (`structuredContent`, además del mismo contenido en `content
   "data": {},
   "meta": {
     "profile": "agent",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "tool": "memory_assist",
     "request_id": "req_01J...",
     "project": { "name": "memorium", "source": "git_remote" },
@@ -206,6 +206,6 @@ Límites de seguridad: `mode:'human'` no se puede reclamar desde MCP; el `human_
 
 ## Compatibilidad y cambios
 
-- Snapshot `mcp-v0.json` es la referencia histórica de contrato. `mcp-v1.json` mantiene todas las tools, esquemas, descripciones y perfiles de `mcp-v0` (`core` 8, `agent` 48, `admin` 74 tras el cambio del 2026-12-31; `memory_version` sigue 1.1.0). Cambios incompatibles (renombrar tool/campo, cambiar tipo o semántica) requieren nueva versión de contrato (`mcp-v2`) y actualización del snapshot y tests.
+- Snapshot `mcp-v0.json` es la referencia histórica de contrato. `mcp-v1.json` mantiene todas las tools, esquemas, descripciones y perfiles de `mcp-v0` (`core` 8, `agent` 48, `admin` 74 tras el cambio del 2026-12-31; `memory_version` sigue 1.2.0). Cambios incompatibles (renombrar tool/campo, cambiar tipo o semántica) requieren nueva versión de contrato (`mcp-v2`) y actualización del snapshot y tests.
 - Intercambio portable `SKILL.md`: ver [docs/skills.md](../skills.md) para mapeo YAML/Markdown, round-trip, redacción, duplicados y compuerta de borrador.
 - El protocolo de agente está en [agent-protocol.md](agent-protocol.md); los hosts y hooks en [hosts.md](hosts.md).

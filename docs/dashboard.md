@@ -50,7 +50,7 @@ Example machine-readable output:
     "bootstrap_token_file": null,
     "open_browser": false
   },
-  "meta": { "version": "1.1.0" }
+  "meta": { "version": "1.2.0" }
 }
 ```
 

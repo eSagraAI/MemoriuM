@@ -714,7 +714,7 @@ describe('Fase 3 — no-match honesto, presupuestos y ledger explicable', () => 
       const noMatch = t.service.ledger({ eventType: 'no_match' });
       expect(noMatch.filters.entity_id).toBeNull();
       expect(t.service.doctorReport('agent').schema_version).toBe(8);
-      expect(MEMORIUM_VERSION).toBe('1.1.0');
+      expect(MEMORIUM_VERSION).toBe('1.2.0');
     } finally {
       t.close();
     }

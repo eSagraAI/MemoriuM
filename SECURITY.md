@@ -2,7 +2,7 @@
 
 ## Estado
 
-Versión estable `1.1.0`. La guía operativa de hardening está en [docs/security-hardening.md](docs/security-hardening.md); el contrato de amenazas y controles aplicados se resume en ese documento y en [docs/administration.md](docs/administration.md).
+Versión estable `1.2.0`. La guía operativa de hardening está en [docs/security-hardening.md](docs/security-hardening.md); el contrato de amenazas y controles aplicados se resume en ese documento y en [docs/administration.md](docs/administration.md).
 
 ## Reportar una vulnerabilidad
 

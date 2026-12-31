@@ -1,7 +1,7 @@
 # Actualización y rollback
 
 - **Fecha:** 2026-12-27
-- **Alcance:** procedimiento seguro para actualizar MemoriuM (local y selfhost) con backup previo, migraciones y rollback. Versión actual: `v1.1.0`.
+- **Alcance:** procedimiento seguro para actualizar MemoriuM (local y selfhost) con backup previo, migraciones y rollback. Versión actual: `v1.2.0`.
 - **Referencias:** [backup-restore.md](backup-restore.md) · [administration.md](administration.md) · [selfhost.md](selfhost.md) · [CHANGELOG.md](../CHANGELOG.md).
 
 ## 1. Antes de actualizar
@@ -103,7 +103,7 @@ memorium search "prueba de humo" --project <proyecto> --json
 - **OpenAPI:** `openapi-v1.json` cubre todas las rutas REST `/api/v1` registradas por Fastify; el test falla si el servidor añade una ruta sin documentarla o si el snapshot diverge.
 - **Export/import:** `schema_version: 2` con adaptador legacy v1; import transaccional con checksum/referencias. En servidor solo `owner` y sin reemplazar settings.
 - **Esquema SQLite:** versión actual 8 (v7 añadió `work_leases`, `automation_runs`, `automation_decisions`; v8 añade `observations.pinned_at`/`pinned_by`, `project` en `sync_tombstones` y el trigger `projects_ad_requires_empty`; migración ascendente con checksum); toda migración nueva debe ser ascendente, con checksum y test de preservación.
-- **Versión de producto:** `1.1.0`.
+- **Versión de producto:** `1.2.0`.
 
 ## 7. Release local (sin publicación automática)
 
