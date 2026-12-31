@@ -817,7 +817,7 @@ describe('Fase 4 — identidad, tokens, RBAC, gobernanza y privacidad (núcleo)'
     expect(healthBefore.healthy).toBe(true);
     expect(healthBefore.checks.find((check) => check.id === 'ledger')?.ok).toBe(true);
     expect(healthBefore.checks.some((check) => check.id === 'audit_chain')).toBe(true);
-    expect(healthBefore.version).toBe('1.1.0');
+    expect(healthBefore.version).toBe('1.2.0');
     // La sonda de persistencia se guarda en ledger y es visible.
     expect(healthBefore.probe_event_id).toBeTruthy();
 

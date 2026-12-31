@@ -29,7 +29,7 @@ describe('Contrato MCP v1 congelado (Fase 7)', () => {
     expect(snapshot.contract).toBe('memorium.mcp');
     expect(snapshot.contract_version).toBe(CONTRACT_VERSION_V1);
     expect(snapshot.memory_version).toBe(MEMORIUM_VERSION);
-    expect(snapshot.memory_version).toBe('1.1.0');
+    expect(snapshot.memory_version).toBe('1.2.0');
   });
 
   it('mcp-v1 es retrocompatible con mcp-v0: tools, esquemas, descripciones y perfiles se conservan', () => {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { commandHelp, mainHelp, resolveCliLang, type HelpContext } from '../src/i18n.js';
 
 const CONTEXT: HelpContext = {
-  version: '1.1.0',
+  version: '1.2.0',
   observationTypes: ['decision', 'discovery'],
   profileNames: ['core', 'agent', 'admin'],
   hookEvents: ['session-start', 'session-end'],
